@@ -1,27 +1,58 @@
 # filmlab
 
-Open a folder of photos, try SOLBE's film looks on them in the browser, export the ones you pick. Local only (127.0.0.1); originals are never written to.
+A local photo library and film darkroom in the browser, on top of `solbe-film`. Import folders into projects, rate and flag, develop each photo through a film stock with every parameter adjustable, crop, save presets, export in batches, and tell an AI what to do in one sentence. Local only (127.0.0.1). Originals stay where they are and are never written to.
 
 ```sh
 cd ios/Packages/SpektrafilmCore && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release   # once
-python3 tools/filmlab/filmlab.py serve /path/to/photos            # opens http://127.0.0.1:8795/
+python3 tools/filmlab/filmlab.py serve            # opens http://127.0.0.1:8795/ ; add a folder path to import it on start
 ```
 
-- Left: the photos. Middle: the look on the current photo; drag sideways to compare with the photo before film, hold Space to see only that. For a RAW file "before film" is a plain decode without the camera's own colour, so it looks flatter than the camera JPEG. Right: all 20 film stocks rendered on this photo, then paper, scanner, exposure, film format, grain.
-- 选定这张 remembers the look for that photo (Enter does the same, arrow keys change photo). 套用到全部 gives the current look to every photo. 导出已选 writes full-size JPEGs to `~/Pictures/filmlab/<folder>/` (or `--out DIR`).
-- AI 推荐 starts a headless `claude -p` that reads the small previews of the current photo and names three stocks with a reason each, plus one to avoid. If `~/.claude/skills/fineart-retouch/preference.md` exists it reads that first.
-- Defaults differ from the SOLBE app in two places, both switchable: Adaptation Surface is off (on, deep-blue skies turn purple) and slides use the drum scanner (the minilab scanners auto-balance colour by image content).
-- Previews are cached in `~/.cache/filmlab/`; delete it any time.
+Needs macOS, Chrome (the page uses `object-view-box` for crops), `exiftool` for EXIF, and the `claude` CLI for the AI parts.
+
+## Library (图库)
+
+- 导入: native folder or file picker, or paste a path. A project is a list of paths; 移出项目 and 删除项目 never touch files.
+- Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating.
+- `0`–`5` rate, `P` keep, `X` reject, `U` unflag. Double-click or Enter opens a photo in 修图.
+- With a selection: paste an effect, apply a preset, AI 定片 (the AI picks a stock for each photo), clear, export.
+
+## Develop (修图)
+
+- 胶片: all 20 stocks rendered on this photo. 调整: paper or scanner, then every slider (exposure, white balance, diffusion filter, film contrast, couplers, grain, halation, print exposure and filtration, scanner tone, sharpening). Orange means changed; double-click a name to go back to that stock's default.
+- Wheel zooms at the pointer, drag pans, double-click toggles fit and 100%. Zoomed in, the full-size render is loaded so grain can be judged.
+- 对比 shows a line with a round handle to drag; hold Space to see only the photo before film. For a RAW file that is a plain decode without the camera's own colour, so it looks flatter than the camera JPEG.
+- 裁切 (`C`): drag the box and its handles, pick a ratio, Enter to apply. The crop is applied to the finished image, so it never changes metering, colour balance or grain.
+- ⌘Z undo, ⌘C / ⌘V copy and paste an effect (without the crop), 预设 saves the current effect by name.
+- Edits save themselves a moment after each change.
+
+## AI
+
+- The bar at the top takes one sentence, for example “把逆光的几张提亮半档，换 Portra 160” or “给最好的 5 张打 5 星并选中”. A headless `claude -p` gets the photo table, may look at the small previews, and answers with a list of operations (edit, clear, rate, select, export). The server checks every value against the same table that drives the sliders, then runs them. With photos selected it acts on those only.
+- AI 推荐 in the AI tab names three stocks for the current photo with a reason each.
+- If `~/.claude/skills/fineart-retouch/preference.md` exists the AI reads it first.
+
+## Where things are
+
+- `~/Library/Application Support/filmlab/filmlab.db`: projects, ratings, edits, presets, export settings.
+- `~/.cache/filmlab/`: previews, safe to delete.
+- Defaults that differ from the SOLBE app, both adjustable: Adaptation Surface is off (on, deep-blue skies turn purple) and slides use the drum scanner (the minilab scanners rebalance colour by image content).
+- No portrait retouching: the engine does film, not skin or shape.
 
 ## For agents
 
-Everything the page does is a JSON call. POST needs `Content-Type: application/json`.
+Everything the page does is a JSON call. POST needs `Content-Type: application/json` and returns the new state.
 
 | Call | Does |
 |---|---|
-| `GET /api/state` | folder, photos, films, papers, scanners, picks, export job, AI advice |
-| `GET /img?photo=<index or name>&film=<id or orig>&size=sm\|lg[&print=&scan=1&scanner=&grain=0&surface=1&ev=0.3&mm=60]` | a JPEG preview, rendered on first request |
-| `POST /api/open {"dir": "..."}` | switch folder |
-| `POST /api/pick {"photo": 2, "look": {"film": "kodak_gold_200"}}` | pick; omit `look` to clear; `{"all": true, "look": {...}}` for every photo |
-| `POST /api/export {"format": "jpg\|tiff\|heic", "out": "..."}` | export the picks in the background; poll `job` in the state |
-| `POST /api/ai {"photo": 2}` | ask for advice on one photo (about 20 s) |
+| `GET /api/state[?project=]` | projects, assets (id, path, meta, rating, flag, edit, ai), presets, films, papers, scanners, slider schema, jobs, export settings |
+| `GET /img?id=&size=sm\|lg\|full&look=edit\|orig\|<JSON look>` | a JPEG preview, uncropped, rendered on first request |
+| `GET /api/defaults?look=<JSON>` | each schema path's default for that film and paper or scanner |
+| `POST /api/import {"paths": [...]}` or `{"choose": "folder"\|"files"}` | add photos; `"new": true` makes a project |
+| `POST /api/project {"name"}` / `{"id"}` / `{"id","name"}` / `{"id","delete":true}` | new, open, rename, delete |
+| `POST /api/edit {"ids": [...], "look": {...}\|null}` or `{"ids", "patch": {...}}` | replace or clear the edit, or merge keys onto each photo's own edit |
+| `POST /api/rate {"ids", "rating": 0-5, "flag": 1\|0\|-1}` | rate and flag |
+| `POST /api/preset {"name", "look"}` / `{"id","delete":true}` | save or delete a preset |
+| `POST /api/export {"ids", "format": "jpg\|tiff\|heic\|png", "quality", "long_edge", "p3", "out"}` | export in the background; poll `job.export` |
+| `POST /api/ai/command {"text", "ids"}`, `/api/ai/auto {"ids"}`, `/api/ai/recommend {"id"}` | the AI features; poll `job.ai` for the first two |
+
+A look: `{"film": "kodak_gold_200", "scan": false, "print": "kodak_portra_endura", "scanner": "drum", "ev": 0.3, "mm": 35, "p": {"wb.temp": 300, "film_render.halation.halation_amount": 2}, "crop": [x, y, w, h]}`. The paths allowed in `p` are in `schema`.

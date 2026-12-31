@@ -2,6 +2,8 @@
 //   solbe-film in.ARW -o out.tiff [--film kodak_portra_400] [--print kodak_portra_endura | --scan] [--scanner hs1800|sp3000|flextight_x5|drum]
 //              [--ev 0.3] [--no-auto-exposure] [--no-grain] [--film-mm 60] [--long-edge 3000] [--p3] [--quality 0.94]
 //              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film]
+//              [--params patch.json] [--crop x,y,w,h] [--out-long-edge 3000]
+//   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
 //   solbe-film --list
 // Output format follows the extension of -o: .tiff/.tif (16-bit), .png (16-bit), .jpg, .heic.
 import Foundation
@@ -57,16 +59,50 @@ let noSpatial = flag("--no-spatial") // no blur, scatter or halation, so flat pa
 let tap = value("--tap")           // collect a pipeline tap (e.g. cmy_film) and write raw Float32 to -o, for diagnosis
 let noFilm = flag("--no-film")      // write the decoded RAW as the film stage receives it, for diagnosis
 let quality = number("--quality") ?? 0.94
-guard let outPath = value("-o") else { die("missing -o <output file>; see the header of main.swift or --list") }
-guard args.count == 1, !args[0].hasPrefix("-") else { die("expected exactly one input file, got: \(args)") }
-let input = URL(fileURLWithPath: args[0])
+let paramsFile = value("--params")   // JSON {"params": {"film_render": {...}, ...}, "raw": {...}, "wb": {"temp": 300, "tint": 5}} merged onto the defaults
+let cropArg = value("--crop")        // x,y,w,h as fractions of the output, applied after the film stage
+let outLongEdge = number("--out-long-edge").map { Int($0) }   // resize the result; unlike --long-edge the film still sees every pixel
+let dump = flag("--dump-params")
+
+// Deep-merge a JSON patch onto a Codable value. Sections are patched one by one because the
+// film and paper profiles hold NaN, which JSON cannot carry.
+func merged(_ base: Any, _ patch: Any) -> Any {
+    guard let b = base as? [String: Any], let p = patch as? [String: Any] else { return patch }
+    var out = b
+    for (k, v) in p { out[k] = b[k].map { merged($0, v) } ?? v }
+    return out
+}
+func json<T: Encodable>(_ v: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) }
+func patched<T: Codable>(_ v: T, _ patch: Any?) throws -> T {
+    guard let patch else { return v }
+    return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: merged(try json(v), patch)))
+}
+func cropped(_ b: ImageBuffer, _ r: [Double]) -> ImageBuffer {
+    let x = min(max(Int((r[0] * Double(b.width)).rounded()), 0), b.width - 1), y = min(max(Int((r[1] * Double(b.height)).rounded()), 0), b.height - 1)
+    let w = min(max(Int((r[2] * Double(b.width)).rounded()), 1), b.width - x), h = min(max(Int((r[3] * Double(b.height)).rounded()), 1), b.height - y)
+    var data = [Float](); data.reserveCapacity(w * h * b.channels)
+    for row in y..<(y + h) { let i = (row * b.width + x) * b.channels; data.append(contentsOf: b.data[i..<(i + w * b.channels)]) }
+    return ImageBuffer(width: w, height: h, channels: b.channels, data: data)
+}
+func finished(_ b: ImageBuffer) -> ImageBuffer {      // crop, then resize, as asked on the command line
+    var out = b
+    if let c = cropArg?.split(separator: ",").compactMap({ Double($0) }), c.count == 4 { out = cropped(out, c) } else if cropArg != nil { die("--crop needs x,y,w,h") }
+    if let e = outLongEdge, e > 0, max(out.width, out.height) > e {
+        let k = Double(e) / Double(max(out.width, out.height))
+        out = out.downscaled(toWidth: max(1, Int((Double(out.width) * k).rounded())), height: max(1, Int((Double(out.height) * k).rounded())))
+    }
+    return out
+}
+guard let outPath = value("-o") ?? (dump ? "dump.json" : nil) else { die("missing -o <output file>; see the header of main.swift or --list") }
+guard dump || (args.count == 1 && !args[0].hasPrefix("-")) else { die("expected exactly one input file, got: \(args)") }
+let input = URL(fileURLWithPath: args.first ?? "/")
 let output = URL(fileURLWithPath: outPath)
 
 let formats: [String: ExportFormat] = ["tiff": .tiff16, "tif": .tiff16, "png": .png16, "jpg": .jpeg, "jpeg": .jpeg, "heic": .heic]
-guard let format = formats[output.pathExtension.lowercased()] ?? (tap != nil ? .png16 : nil) else {
+guard let format = formats[output.pathExtension.lowercased()] ?? (tap != nil || dump ? .png16 : nil) else {
     die("unknown output extension '.\(output.pathExtension)'; use tiff, png, jpg or heic")
 }
-guard FileManager.default.fileExists(atPath: input.path) else { die("no such file: \(input.path)") }
+guard dump || FileManager.default.fileExists(atPath: input.path) else { die("no such file: \(input.path)") }
 
 do {
     var params = try ParamsBuilder.createParams(filmProfile: film, printProfile: paper)
@@ -88,12 +124,38 @@ do {
     if let upsampling { params.settings.rgbToRawMethod = upsampling }
     if let filmMM { params.camera.filmFormatMM = filmMM }
     if noGrain { params.filmRender.grain.active = false }
+    var rawParams = ProRAWDecodeParams()
+    if let paramsFile {
+        guard let root = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: paramsFile))) as? [String: Any] else { die("--params: not a JSON object") }
+        let p = root["params"] as? [String: Any] ?? [:]
+        params.filmRender = try patched(params.filmRender, p["film_render"])
+        params.printRender = try patched(params.printRender, p["print_render"])
+        params.camera = try patched(params.camera, p["camera"])
+        params.enlarger = try patched(params.enlarger, p["enlarger"])
+        params.scanner = try patched(params.scanner, p["scanner"])
+        params.io = try patched(params.io, p["io"])
+        params.settings = try patched(params.settings, p["settings"])
+        rawParams = try patched(rawParams, root["raw"])
+        if let wb = root["wb"] as? [String: Any], let shot = try? ProRAWDecoder.inspect(url: input), let t = shot.asShotTemperature, let tint = shot.asShotTint {
+            // white balance as a shift from as-shot, so one look can be reused across photos; RAW only
+            rawParams.temperature = t + ((wb["temp"] as? NSNumber)?.doubleValue ?? 0)
+            rawParams.tint = tint + ((wb["tint"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        params.camera.autoExposure = false
+    }
+    if dump {
+        let all: [String: Any] = ["film_render": try json(params.filmRender), "print_render": try json(params.printRender), "camera": try json(params.camera),
+                                  "enlarger": try json(params.enlarger), "scanner": try json(params.scanner), "io": try json(params.io),
+                                  "settings": try json(params.settings), "raw": try json(rawParams)]
+        print(String(decoding: try JSONSerialization.data(withJSONObject: ["params": all], options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+        exit(0)
+    }
 
     // Same decode path as the app: a DNG's embedded profile is applied when it has one, and
     // exposure is metered on a small zero-EV decode, then applied by the RAW decoder.
-    let applier = DNGProfileApplier(profile: DNGProfileExtractor.extract(url: input), bypassFilm: false, params: ProRAWDecodeParams())
+    let applier = DNGProfileApplier(profile: DNGProfileExtractor.extract(url: input), bypassFilm: false, params: rawParams)
     func decode(ev: Double, maxLongEdge: Int?, forMetering: Bool) throws -> (DecodedImageResult, ImageBuffer) {
-        let raw = ProRAWDecodeParams(exposureEV: ev)
+        var raw = rawParams; raw.exposureEV = ev
         let d = try ProRAWDecoder.decode(url: input, params: applier?.decodeParams(raw) ?? raw, maxLongEdge: maxLongEdge,
                                          preferLatestDecoder: !forMetering, rawInDisplayP3: applier != nil || noFilm, forMetering: forMetering)
         return (d, try applier?.apply(to: d.buffer) ?? d.buffer)
@@ -118,7 +180,7 @@ do {
         let p3Buffer = decoded.inputColorSpace == "Display P3" ? buffer : ImageBuffer(
             width: buffer.width, height: buffer.height, channels: buffer.channels,
             doubleData: ColorSpace.rgbToRGB(buffer.asDoubleArray(), from: decoded.inputColorSpace, to: "Display P3"))
-        try ImageExporter.exportFile(buffer: p3Buffer, to: output, options: ExportOptions(
+        try ImageExporter.exportFile(buffer: finished(p3Buffer), to: output, options: ExportOptions(
             format: format, colorSpace: .displayP3, isDisplayEncoded: false, quality: quality, metadata: decoded.metadata))
         print("\(output.path): decoded RAW only, \(buffer.width)x\(buffer.height) Display P3, metered EV \(String(format: "%+.2f", meteredEV))")
         exit(0)
@@ -130,15 +192,16 @@ do {
         print("\(output.path): tap \(tap!), Float32 \(result.image.width)x\(result.image.height)x\(result.image.channels)")
         exit(0)
     }
+    let image = finished(result.image)
     try ImageExporter.exportFile(
-        buffer: result.image, to: output,
+        buffer: image, to: output,
         options: ExportOptions(format: format, colorSpace: space, isDisplayEncoded: true, quality: quality, metadata: decoded.metadata)
     )
     let m = decoded.metadata
     print("""
     \(input.lastPathComponent): \(decoded.kind.rawValue), \(m.cameraModel ?? "?"), native \(decoded.nativeWidth)x\(decoded.nativeHeight), input \(decoded.inputColorSpace)
     \(film) -> \(params.io.scanFilm ? "scan" : paper), backend \(result.backendName), metered EV \(noAuto ? "off" : String(format: "%+.2f", meteredEV)), DNG profile \(applier == nil ? "none" : "applied")
-    \(output.path): \(result.image.width)x\(result.image.height) \(space.rawValue), decode \(String(format: "%.1f", tDecode))s, film \(String(format: "%.1f", result.totalElapsedTime))s
+    \(output.path): \(image.width)x\(image.height) \(space.rawValue), decode \(String(format: "%.1f", tDecode))s, film \(String(format: "%.1f", result.totalElapsedTime))s
     """)
 } catch {
     die("\(error.localizedDescription)")
