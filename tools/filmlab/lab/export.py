@@ -2,8 +2,9 @@
 import json
 from pathlib import Path
 
+from . import engine
 from .looks import auto, command, develop, run
-from .store import BIN, CACHE, JOB, asset, bump, db
+from .store import BIN, CACHE, JOB, RAW, asset, bump, db
 
 
 def export_name(a, L, fmt, out, twins):
@@ -25,7 +26,9 @@ def export(ids, o):
         for r in db().execute('SELECT path FROM asset WHERE project_id=?', (p,)): twins.setdefault(Path(r['path']).stem.lower(), set()).add(Path(r['path']).suffix.lower())
     for a in rows:
         try:
-            L = json.loads(a['edit'] or 'null'); f = export_name(a, L, o['format'], out, twins)
+            L = json.loads(a['edit'] or 'null')
+            if not L and Path(a['path']).suffix.lower() in RAW and engine.available(): L = dict(v=2, film=None, p={})        # an unedited RAW goes out as the page shows it: the default develop
+            f = export_name(a, L, o['format'], out, twins)
             extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else []) + (['--border', str(o['border'])] if o.get('border') else [])
             if L and L.get('v') == 2:           # LightCraft develops the whole frame into a 16-bit TIFF; solbe-film cuts the crop out of it and encodes
                 tmp = CACHE / 'export' / f'{a["id"]}.tiff'; tmp.parent.mkdir(parents=True, exist_ok=True)

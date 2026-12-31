@@ -9,7 +9,7 @@ from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
 from .library import choose, import_, ls, state
-from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit
+from .looks import catalog, defaults, label, look_of, parallel, preview, reference, set_edit
 from .match import match
 from .schema import MASK_ADJUST, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
@@ -71,9 +71,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, dict(checks=sorted((out[i] for i in ids), key=lambda r: ORDER[r['level']]), note=NOTE))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
-                L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
-                angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1)
-                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle).read_bytes(), 'image/jpeg')
+                L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look in ('orig', 'default') else look_of(json.loads(look))
+                angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1); size = q.get('size') if q.get('size') in SIZES else 'sm'
+                # no look: the default develop ("default", and an unedited photo's "edit"), or the plain decode ("orig"); angle turns either
+                f = preview(a, L, size) if L else reference(a, dict(p={'finish.angle': angle}), size, flat=look == 'orig')
+                return self.send(200, f.read_bytes(), 'image/jpeg')
             self.static(u.path)
         except Exception as e: self.send(400, dict(error=str(e)))
 
@@ -147,8 +149,8 @@ def describe():
         endpoints=[
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
-            E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
-            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions, without it the subject rules are na'),
+            E('GET', '/img?id=&size=sm|lg|full&look=edit|default|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request; default = the default develop without a film (also what edit gives for an unedited photo), orig = the plain decode'),
+            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the default develop of the photo (no film, no adjustments), inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions, without it the subject rules are na'),
             E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/engine', None, 'the two engines: solbe-film and LightCraft, their paths, whether they are there, how to build what is missing'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),

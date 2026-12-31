@@ -237,6 +237,14 @@ def preview(a, L, size, angle=0):
     return out
 
 
+def reference(a, L=None, size='lg', flat=False):
+    """the picture an edit is compared with, in the compare view and in the checks, and what an unedited photo shows:
+    the default develop without a film, turned like the edit L. flat (or no LightCraft): the plain decode instead."""
+    angle = round(((L or {}).get('p') or {}).get(ANGLE) or 0, 1)
+    if flat or not engine.available(): return preview(a, None, size, angle)
+    return preview(a, dict(v=2, film=None, p={ANGLE: angle} if angle else {}), size)
+
+
 def prune(keep=8000):
     """slider drags leave a lot of one-off previews: keep the newest"""
     files = sorted((CACHE / 'previews').rglob('*.jpg'), key=lambda f: f.stat().st_mtime, reverse=True)

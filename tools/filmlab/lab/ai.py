@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .export import export
 from .library import state
-from .looks import look_of, parallel, preview, set_edit
+from .looks import look_of, parallel, preview, reference, set_edit
 from .schema import ITEMS, LOOK_KEYS, SCANNERS
 from .store import FILMS, JOB, PAPERS, asset, bump, chat, db, export_settings, rate, row
 
@@ -35,9 +35,9 @@ def knobs():
 def recommend(a):
     """which stocks suit this photo: a headless Claude reads the small previews"""
     looks = [look_of(dict(film=f['id'])) for f in FILMS if 'push' not in f['id']]
-    parallel(lambda L: preview(a, L, 'sm'), looks + [None])
+    parallel(lambda L: preview(a, L, 'sm'), looks); ref = reference(a, size='sm')
     files = '\n'.join(f'- {L["film"]}: {preview(a, L, "sm")}' for L in looks)
-    r = claude(f'''这是同一张照片过不同胶片的小样。先 Read 对照图 {preview(a, None, "sm")}（没过胶片；RAW 的话是不带相机调色的平解码，本来就偏平偏灰，不要拿它当“好看”的标准），再 Read 下面每一张：
+    r = claude(f'''这是同一张照片过不同胶片的小样。先 Read 对照图 {ref}（没过胶片的默认显影），再 Read 下面每一张：
 {files}
 {taste()}
 选出最适合这张照片的 3 个，按好到差排。判断标准：颜色还像真的（天空、水、皮肤、羽毛不变成假色），主体清楚，有味道而不是更闷。

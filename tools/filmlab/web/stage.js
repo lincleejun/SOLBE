@@ -42,7 +42,8 @@ export function drawStage() {
     after.dataset.photo = S.cur; after.dataset.want = url; load(after, url)
   }
   const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = b }
-  $('#tagL').textContent = S.L && S.L.v === 2 ? '默认显影' : a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
+  $('#refSel').hidden = !a.raw || !!S.st.lightcraft; $('#refSel').value = S.flat ? 'flat' : 'def'
+  $('#tagL').textContent = S.st.lightcraft || S.flat ? (a.raw ? 'RAW 解码' : '原片') : '默认显影'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
   layout(); drawChecks()
 }
 export function drawFoot() {
@@ -72,6 +73,7 @@ function fit() { V.z = 1; V.x = V.y = 0; layout() }
 function to100(e) { const s = $('#stage').getBoundingClientRect(), z = Math.max(1, V.z / scale()), f = z / V.z
   const cx = e ? e.clientX : s.left + s.width / 2, cy = e ? e.clientY : s.top + s.height / 2
   V.x -= (cx - (s.left + s.width / 2 + V.x)) * (f - 1); V.y -= (cy - (s.top + s.height / 2 + V.y)) * (f - 1); V.z = z; layout() }
+$('#refSel').onchange = e => { S.flat = e.target.value === 'flat'; drawStage() }
 $('#zFit').onclick = fit; $('#z100').onclick = () => to100()
 $('#split').onclick = () => { V.split = V.split > 0 && V.split < 1 ? 0 : .5; layout(); drawFoot() }
 new ResizeObserver(() => S.view === 'dev' && S.cur != null && layout()).observe($('#stage'))

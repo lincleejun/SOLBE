@@ -61,7 +61,8 @@
         <span id="normal" style="display:contents">
           <button class="btn" id="zFit" title="适合窗口（双击画面切换）">适合</button>
           <button class="btn" id="z100">100%</button>
-          <button class="btn" id="split" title="对比：拖中间的圆钮；按住空格只看调整之前的（默认显影，不过胶片）">对比</button>
+          <button class="btn" id="split" title="对比：拖中间的圆钮；按住空格只看调整之前的">对比</button>
+          <select id="refSel" aria-label="和什么对比" title="和什么对比。默认显影：不过胶片、什么都没调的样子，检查也是和它比。RAW 解码：不带任何调色的平解码，只作参考"><option value="def">比 默认显影</option><option value="flat">比 RAW 解码</option></select>
           <button class="btn" id="cropBtn" title="裁切（C）">裁切</button>
           <button class="btn" id="undo" title="撤销（⌘Z）">撤销</button>
           <button class="btn" id="copy" title="复制效果（⌘C），不含裁切">复制</button>
@@ -119,7 +120,7 @@
     <span class="dim">白边</span><div class="row"><input type="number" id="xBorder" min="0" max="20" step="0.5" style="width:110px"><span class="dim">长边的百分之几，0 = 不加</span></div>
     <span class="dim">存到</span><div class="row"><input type="text" id="xOut" spellcheck="false"><button class="btn" id="xChoose">选择…</button></div>
   </div>
-  <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”，不过胶片的是“原名__develop”。已有同名文件时自动加序号，不覆盖。没有效果的照片按原样导出。</p>
+  <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”，不过胶片的是“原名__develop”。已有同名文件时自动加序号，不覆盖。没有效果的 RAW 按默认显影导出，其他格式按原样。</p>
   <p id="xCheck" hidden style="margin:10px 0 0;color:var(--bad)"></p>
   <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="xGo">导出</button></div>
 </dialog>

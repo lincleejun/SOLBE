@@ -886,6 +886,19 @@ def export_of_a_developed_look():
 
 
 @check
+def the_reference_is_the_default_develop():
+    """what an unedited photo shows, the "before" picture and what the checks measure against: the default develop, not the plain decode"""
+    lightcraft(); a = T.ids['chart.png']; call('/api/edit', dict(ids=[a], look=None))
+    def pic(look, **kw): f = T.dir / 'shots' / f'{next(T.shots)}.jpg'; f.write_bytes(call('/img?' + urllib.parse.urlencode(dict(id=a, size='sm', look=look, **kw)), raw=True)); return read_jpg(f)
+    ok(pic('default').v == shot(a, dev()).v == pic('edit').v, 'look=default, and look=edit of an unedited photo, should be the default develop')
+    ok(pic('default', angle=3).v == shot(a, dev({'finish.angle': 3})).v != pic('default').v, 'look=default&angle=3 should be the default develop turned 3 degrees')
+    chk = lambda L: call('/api/check?id=%d&look=%s' % (a, urllib.parse.quote(json.dumps(L))))['checks'][0]
+    same = chk(dev()); ok(same['level'] == 'ok' and abs(same['m']['stops']) < .01 and same['m']['cast'] < .1 and abs(same['m']['dense'] - 1) < .01, f'the default develop measured against the reference should be no change at all: {same["m"]}')
+    up = chk(dev({'light.exposure': 1, 'finish.angle': 3})); tone = next(k for k in up['rules'] if k['id'] == 'tone')
+    ok(.6 < up['m']['stops'] < 1.4 and '默认显影' in tone['text'] and '过胶片前' not in json.dumps(up, ensure_ascii=False), f'one stop over the default develop: {up["m"]["stops"]} stops, "{tone["text"]}"')
+
+
+@check
 def lightcraft_is_restarted():
     pid = lightcraft()['pid'] or ok(False, 'LightCraft should be running after the checks above'); a = T.ids['chart.png']
     os.kill(pid, signal.SIGKILL); time.sleep(.2)
@@ -902,6 +915,8 @@ def raw_develops_without_a_film():
         cool = shot(i, dev({'wb.temp': -3000})); rb = lambda x: mean(x.channel(0)) / max(mean(x.channel(2)), 1e-6)
         ok(rb(cool) < rb(p) * .97, f'{a["name"]}: wb.temp -3000 should be cooler without a film too, red/blue went {rb(p):.3f} -> {rb(cool):.3f}')
         down = shot(i, dev({'light.exposure': -2})); ok(mean(down.luma()) < m - .05, 'exposure -2 should darken the default develop')
+        flat = shot(i, None); ok(apart(flat, p) > .02, f'{a["name"]}: the default develop of a RAW should not be its plain decode (mean difference {apart(flat, p):.3f})')
+        f, = export([i], format='jpg', long_edge=400); x = mean(read_jpg(f).luma()); ok(f.name.endswith('__develop.jpg') and abs(x - m) < .02 < abs(x - mean(flat.luma())), f'an unedited RAW should be exported as its default develop: {f.name}, brightness {x:.3f} against {m:.3f} on the page')
         url = lambda q: '/img?' + urllib.parse.urlencode(dict(id=i, size='lg', look=json.dumps(q)))
         t = time.time(); call(url(dev()), raw=True); cold = time.time() - t; times = []
         for k in range(1, 6): t = time.time(); call(url(dev({'light.shadows': 10 * k, 'mixer.blue.sat': -5 * k, 'curve.master': [[0, 0], [.5, .5 + .02 * k], [1, 1]]})), raw=True); times.append(time.time() - t)

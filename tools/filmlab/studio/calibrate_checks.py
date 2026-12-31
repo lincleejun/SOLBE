@@ -1,15 +1,27 @@
 """Replay filmlab's check rules (lab/check.py) on the owner's fast-24c job: the 24 versions he accepted and the 23 that were
-dropped, each against its neutral frame, with the job's crops and subject boxes. Reads only.
+dropped, each against its neutral frame (the job's own default develop, which is what filmlab's reference now is too),
+with the job's crops and subject boxes. Reads only. It replays the rules on the job's files: it does not render with filmlab.
 A rule that flags accepted work is wrong for this owner: loosen it. The dropped ones show how little the rules see.
 usage: python3 tools/filmlab/studio/calibrate_checks.py [--raw]      --raw prints every version's numbers"""
 import json, sys
 from collections import Counter
 from pathlib import Path
 from PIL import Image
-sys.dont_write_bytecode = True                 # nothing may be written next to the owner's measure.py
-sys.path.insert(0, str(Path(__file__).resolve().parents[1])); sys.path.insert(0, str(Path.home() / '.claude/skills/fineart-retouch'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lab.check import measure, judge, worst
-from measure import fit
+
+
+def fit(box, w, h, inset=.012, R=None):
+    """the job's crop convention (the 3:2 / 2:3 fit of fineart-retouch's measure.py, copied: nothing is imported from the skill)"""
+    l, t, r, b = box; R = R or (1.5 if (r - l) * w >= (b - t) * h else 2 / 3)
+    cx, cy, cw, ch = (l + r) / 2 * w, (t + b) / 2 * h, (r - l) * w, (b - t) * h
+    if cw / ch > R: ch = cw / R
+    else: cw = ch * R
+    k = min(1, w * (1 - 2 * inset) / cw, h * (1 - 2 * inset) / ch); cw *= k; ch *= k
+    x = min(max(cx - cw / 2, inset * w), w - inset * w - cw); y = min(max(cy - ch / 2, inset * h), h - inset * h - ch)
+    return x / w, y / h, (x + cw) / w, (y + ch) / h
+
+
 J = Path('/Volumes/Media/fineart-jobs/fast-24c'); box = json.loads((J / 'boxes.json').read_text()); old = json.loads((J / 'check.json').read_text())
 kept = {f"{p['id']}__{v['version']}": v['verdict'] == '留' for p in json.loads((J / 'manifest.json').read_text()) for v in p['versions']}
 RULES = ('black', 'white', 'tone', 'light', 'cast', 'dense', 'noise', 'sharp', 'subject', 'cutout'); flags, tot, worsts, theirs = Counter(), Counter(), Counter(), Counter()

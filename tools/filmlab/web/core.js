@@ -8,6 +8,7 @@ export const S = {
   clip: null, tab: 'films',                   // the copied look; the open right-hand tab
   L: null, defs: {}, undo: [],                // develop: the look being edited (v: 2 = developed by LightCraft, film or not), its defaults, earlier looks as JSON
   saveT: null, drawT: null, fullT: null,      // timers: save, redraw of the 风格 cards, loading the full-size render
+  flat: false,                                // compare against the plain decode, not the default develop
   cropping: null,                             // { box } while the crop tool is open
   checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
 }
@@ -18,12 +19,12 @@ export const strip = l => { if (!l) return null; const { crop, ...r } = l; retur
 // what goes from one photo to another: not the crop, and not a mask drawn for this photo (an object mask's matte)
 export const portable = l => { const r = strip(l); if (r.masks) r.masks = r.masks.filter(m => m.kind !== 'object'); return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
-export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
+export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'default'}`      // no look: the default develop
 // a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
 export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0
-// the "before" picture, turned like the edit so the two line up: for a version 2 look the default develop without a film, else the plain decode
-export const orig = (id, size, l) => l && l.v === 2 ? img(id, { v: 2, film: null, p: angleOf(l) ? { 'finish.angle': angleOf(l) } : {} }, size) : img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')
+// the "before" picture, turned like the edit so the two line up: the default develop without a film (what the checks measure against), or the plain decode when S.flat
+export const orig = (id, size, l) => img(id, null, size).replace(/default$/, S.flat ? 'orig' : 'default') + (angleOf(l) ? '&angle=' + angleOf(l) : '')
 // a look's version: new edits are version 2 unless LightCraft is not there (S.st.lightcraft then says what is missing)
 export const v2 = l => l ? l.v === 2 : !S.st.lightcraft
 export const items = () => S.st.schema.flatMap(g => g.items)

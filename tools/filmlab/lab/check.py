@@ -1,17 +1,20 @@
-"""Checks: numbers on the rendered result against the same photo before film, and a verdict per rule.
+"""Checks: numbers on the rendered result against the reference, and a verdict per rule. The reference is the photo's
+default develop (no film, no adjustments: looks.reference), which is what the owner's rules were written against (his
+"neutral frame"); without LightCraft it is the plain decode.
 
-The light, colour density and subject rules and their limits are the owner's, ported from fineart-retouch (measure.py,
-preference.md 一 to 三). The cast rule keeps his limits but counts a change of hue only, so it is looser than his.
-The ones marked "ours" below have no owner feedback behind them and only ever warn.
+The light, cast, colour density and subject rules and their limits are the owner's, ported from fineart-retouch
+(measure.py, preference.md 一 to 三). The ones marked "ours" below have no owner feedback behind them and only ever warn.
 studio/calibrate_checks.py replays all of them on his fast-24c job: 0 of 24 accepted versions flagged, 8 of 23 dropped ones.
 They catch clear failures and miss taste: a pass does not mean the picture is good.
 Not here: horizon tilt (no line detector we trust; a wrong warning is worse than none) and skin (needs a face box)."""
 import hashlib, json
+from pathlib import Path
 
-from .looks import preview
-from .store import CACHE, asset
+from . import engine
+from .looks import preview, reference
+from .store import CACHE, RAW, asset
 
-VERSION = 6                                    # part of the cache key: raise it when a rule or a limit changes
+VERSION = 7                                    # part of the cache key: raise it when a rule or a limit changes
 NOTE = '机器只能拦明显的问题，判断不了好不好看；全部通过不等于这张好。'
 ORDER = dict(bad=0, err=1, warn=2, ok=3)       # worst first
 # owner's limits (preference.md 一.1, 二.4, 三.8; measure.py LIMITS and judge)
@@ -28,15 +31,14 @@ def lab(a, np):
 
 
 def measure(O, R, box=None):
-    """O: the photo before film, R: the result, two PIL images of the same part of the frame (the crop already applied);
+    """O: the reference (the default develop), R: the result, two PIL images of the same part of the frame (the crop already applied);
     box: the subject as [left, top, right, bottom] in fractions of that part, or None.
     black, white = percent of pixels at luma <= 2 and >= 253, as the page's histogram counts them (0 is the reference's)
     lost  = percent of the frame that is near black in the result (luma under 30) and kept under 40% of the texture the reference has there:
             film on paper stops well above luma 2, so blocked shadows do not show in black
     stops = result against reference at the median, in stops; light = how bright the brightest 5% outside the subject stays (1 = unchanged)
-    cast  = how far the mean colour outside the subject moved off its own hue, in Lab units; more or less of the same hue does not count
-            (measure.py also counts more of the same hue; here the reference of a RAW is a flat decode, so every stock would fail)
-    dense = colour density against the reference; blue = share of the frame that is blue now and was not even half as blue before
+    cast  = colour added outside the subject, in Lab units: how far the mean colour moved, less of the same hue not counted (measure.py)
+    dense = colour density against the reference; blue = share of the frame that turned blue
     noise = luma spread (8-bit levels) in the reference's flattest 5% of blocks; sharp = edge strength in its busiest 5%, result / reference
     sub_* and sep (stops the subject gained over its surroundings) only with a box"""
     import numpy as np
@@ -68,43 +70,43 @@ def measure(O, R, box=None):
             B = Q; wo, wr = O[S].min(1) > 250, R[S].min(1) > 250
             m |= dict(sub_L0=np.median(Lo[S]), sub_L=np.median(Lr[S]), sub_up=g(Yr, S) - g(Yo, S), sub_clip=wr.mean() - wo.mean(), sep=(g(Yr, S) - g(Yo, S)) - (g(Yr, B) - g(Yo, B)))
     Co, Cr = np.hypot(ao, bo), np.hypot(ar, br); p0 = np.percentile(Lo[B], 95)
-    p, q = np.array([ao[B].mean(), bo[B].mean()]), np.array([ar[B].mean(), br[B].mean()]); k = max(p @ q / max(p @ p, 1e-6), 0)
-    d = lambda C, L: np.average(C / np.maximum(L, 12)); blue = lambda a, b, C, f=1: ((a < 8) & (b < -14 * f) & (C > 16 * f)).mean()
+    p, q = np.array([ao[B].mean(), bo[B].mean()]), np.array([ar[B].mean(), br[B].mean()]); k = min(max(p @ q / max(p @ p, 1e-6), 0), 1)
+    d = lambda C, L: np.average(C / np.maximum(L, 12)); blue = lambda a, b, C: ((a < 8) & (b < -14) & (C > 16)).mean()
     m |= dict(med0=np.median(Lo), med=np.median(Lr), sun0=np.percentile(Lo, 99.9), sun=np.percentile(Lr, 99.9), p95_0=p0, light=np.percentile(Lr[B], 95) / max(p0, 1),
-              stops=g(Yr, np.ones((H, W), bool)) - g(Yo, np.ones((H, W), bool)), cast=np.hypot(*(q - k * p)), dense=d(Cr, Lr) / max(d(Co, Lo), .12), blue=blue(ar, br, Cr) - blue(ao, bo, Co, .5))
+              stops=g(Yr, np.ones((H, W), bool)) - g(Yo, np.ones((H, W), bool)), cast=np.hypot(*(q - k * p)), dense=d(Cr, Lr) / max(d(Co, Lo), .12), blue=blue(ar, br, Cr) - blue(ao, bo, Co))
     return {k: round(float(v), 3) for k, v in m.items()}
 
 
-def judge(m):
-    """-> [{id, name, level: ok | warn | bad | na, text}]; text says what is wrong and what to try"""
+def judge(m, ref='默认显影'):
+    """-> [{id, name, level: ok | warn | bad | na, text}]; text says what is wrong and what to try; ref names the reference"""
     L = LIMITS; o = []; lv = lambda bad, warn: 'bad' if bad else 'warn' if warn else 'ok'
     add = lambda id, name, level, text: o.append(dict(id=id, name=name, level=level, text=text))
     lost = m.get('lost', 0); blocked = m['black'] - m['black0'] > L['black_warn'] or lost > L['lost_warn']
-    add('black', '暗部', lv(0, blocked), f"死黑占画面 {m['black']:.1f}%（过胶片前 {m['black0']:.1f}%）" + (f"，另有 {lost:.1f}% 压到接近全黑、原片在那里的纹理没了" if lost >= .5 else '')
+    add('black', '暗部', lv(0, blocked), f"死黑占画面 {m['black']:.1f}%（{ref} {m['black0']:.1f}%）" + (f"，另有 {lost:.1f}% 压到接近全黑、{ref}在那里有的纹理没了" if lost >= .5 else '')
         + ('：暗部堵住了。把“阴影”往右提，或把对比、胶片反差降一点' if blocked else ''))
     d = m['white'] - m['white0']
-    add('white', '高光溢出', lv(0, d > L['white_warn']), f"高光溢出占画面 {m['white']:.1f}%（过胶片前 {m['white0']:.1f}%）" + ('：亮部没层次了。加“压高光”，或把曝光降一点' if d > L['white_warn'] else ''))
+    add('white', '高光溢出', lv(0, d > L['white_warn']), f"高光溢出占画面 {m['white']:.1f}%（{ref} {m['white0']:.1f}%）" + ('：亮部没层次了。把“高光”往左拉，或把曝光降一点' if d > L['white_warn'] else ''))
     dim = m['med0'] > 8 and m['med'] < .45 * m['med0']; grey = m['sun0'] > 97 and m['sun'] < 91
-    add('tone', '整体亮度', lv(0, dim or grey), f"比过胶片前{'亮' if m['stops'] >= 0 else '暗'}了 {abs(m['stops']):.1f} 档"
-        + ('：暗了很多。不是有意做低调，就把曝光加上去' if dim else '') + ('；最亮处变灰了（太阳、反光应该是白的），把“压高光”往回收' if grey else ''))
-    if m['p95_0'] <= 25: add('light', '周围有光', 'na', '原片本身几乎全黑（夜景、极暗光），这条不适用，请看图判断')
-    else: add('light', '周围有光', lv(m['light'] < L['light_fail'], m['light'] < L['light_warn']), f"{'主体以外' if 'sep' in m else '画面'}的亮部剩过胶片前的 {m['light']:.0%}"
+    add('tone', '整体亮度', lv(0, dim or grey), f"比{ref}{'亮' if m['stops'] >= 0 else '暗'}了 {abs(m['stops']):.1f} 档"
+        + ('：暗了很多。不是有意做低调，就把曝光加上去' if dim else '') + ('；最亮处变灰了（太阳、反光应该是白的），把“高光”往回收' if grey else ''))
+    if m['p95_0'] <= 25: add('light', '周围有光', 'na', f'{ref}本身几乎全黑（夜景、极暗光），这条不适用，请看图判断')
+    else: add('light', '周围有光', lv(m['light'] < L['light_fail'], m['light'] < L['light_warn']), f"{'主体以外' if 'sep' in m else '画面'}的亮部剩{ref}的 {m['light']:.0%}"
               + (f"（低于 {L['light_warn']:.0%} 提醒，低于 {L['light_fail']:.0%} 算问题）：可以暗，但不能整片塌黑。加曝光，或把印相曝光、暗角往回收" if m['light'] < L['light_warn'] else ''))
     add('cast', '偏色', lv(m['cast'] > L['cast_fail'], m['cast'] > L['cast_warn']), f"环境色偏移 {m['cast']:.1f}"
-        + (f"（超过 {L['cast_warn']} 提醒，超过 {L['cast_fail']} 算问题）：颜色离原片太远，不像真的。换一种胶片，或把色温、滤色调回来" if m['cast'] > L['cast_warn'] else ''))
-    hot = [t for t, b in ((f"颜色浓度是过胶片前的 {m['dense']:.1f} 倍", m['dense'] > L['dense_warn']), (f"新增 {m['blue']:.0%} 的画面变成蓝色", m['blue'] > L['blue_warn'])) if b]
-    add('dense', '颜色浓度', lv(0, hot), '；'.join(hot) + '：太浓了。把饱和度、耦合剂降一点' if hot else f"颜色浓度是过胶片前的 {m['dense']:.1f} 倍")
+        + (f"（超过 {L['cast_warn']} 提醒，超过 {L['cast_fail']} 算问题）：颜色离{ref}太远，不像真的。换一种胶片，或把色温、滤色调回来" if m['cast'] > L['cast_warn'] else ''))
+    hot = [t for t, b in ((f"颜色浓度是{ref}的 {m['dense']:.1f} 倍", m['dense'] > L['dense_warn']), (f"新增 {m['blue']:.0%} 的画面变成蓝色", m['blue'] > L['blue_warn'])) if b]
+    add('dense', '颜色浓度', lv(0, hot), '；'.join(hot) + '：太浓了。把饱和度、耦合剂降一点' if hot else f"颜色浓度是{ref}的 {m['dense']:.1f} 倍")
     if 'noise' in m:
         bad = m['noise'] > L['noise_warn'] and m['noise'] > L['noise_x'] * m['noise0']
-        add('noise', '噪点和颗粒', lv(0, bad), f"最平的地方亮度起伏 {m['noise']:.1f} 级（过胶片前 {m['noise0']:.1f} 级）" + ('：天空、纯色背景上能看出颗粒。把颗粒调小、关掉，或换大片幅' if bad else ''))
-        add('sharp', '细节', lv(0, m['sharp'] < L['soft_warn']), f"细节最多的地方，边缘强度是过胶片前的 {m['sharp']:.0%}（相对值，不判断有没有对上焦）" + ('：比原片软了不少。关掉柔焦、镜头柔化，或开一点锐化' if m['sharp'] < L['soft_warn'] else ''))
+        add('noise', '噪点和颗粒', lv(0, bad), f"最平的地方亮度起伏 {m['noise']:.1f} 级（{ref} {m['noise0']:.1f} 级）" + ('：天空、纯色背景上能看出颗粒。把颗粒调小、关掉，或换大片幅' if bad else ''))
+        add('sharp', '细节', lv(0, m['sharp'] < L['soft_warn']), f"细节最多的地方，边缘强度是{ref}的 {m['sharp']:.0%}（相对值，不判断有没有对上焦）" + (f'：比{ref}软了不少。关掉柔焦、镜头柔化，或开一点锐化' if m['sharp'] < L['soft_warn'] else ''))
     if 'sep' not in m:
         add('subject', '主体亮度', 'na', '需要主体框：给了主体的位置才能查主体是不是太亮或太暗')
         add('cutout', '抠图感', 'na', '需要主体框：给了主体的位置才能查主体是不是像贴上去的')
     else:
         hot = m['sub_L'] > L['sub_hot'] and m['sub_L'] > m['sub_L0'] + 4 or m['sub_clip'] > .02; dark = m['sub_up'] < L['sub_dark'] and m['sub_L'] < 30
         add('subject', '主体亮度', lv(0, hot or dark), f"主体亮度 {m['sub_L0']:.0f} 变成 {m['sub_L']:.0f}"
-            + (f"：太亮了，接受过的鸟兽多在 40–63，再亮羽毛会发白。把曝光降一点" if hot else '：主体比原片暗了一档以上，看不清了。加曝光，或提“阴影”' if dark else ''))
+            + (f"：太亮了，接受过的鸟兽多在 40–63，再亮羽毛会发白。把曝光降一点" if hot else f'：主体比{ref}暗了一档以上，看不清了。加曝光，或提“阴影”' if dark else ''))
         cut = m['p95_0'] > 25 and (m['sep'] > L['cut_fail'] or m['sep'] > L['cut_sep'] and m['light'] < L['cut_light'])
         add('cutout', '抠图感', lv(cut, m['sep'] > L['sep_look']), f"主体比周围多亮了 {m['sep']:.1f} 档"
             + ('：主体像贴上去的。少提主体、少压背景' if cut else f"：超过 {L['sep_look']} 档要看图，轮廓有没有亮边、光的方向对不对；数值小也不代表没有抠图感" if m['sep'] > L['sep_look'] else ''))
@@ -121,13 +123,14 @@ def check(i, L='edit', box=None):
         a = asset(i); out = dict(id=a['id'], name=a['name'])
         if L == 'edit': L = json.loads(a['edit'] or 'null')
         if not L: return dict(out, level='ok', rules=[], say='还没有效果，没有可比的')
-        ren = preview(a, L, 'lg'); org = preview(a, None, 'lg', round(L['p'].get('finish.angle') or 0, 1)); c = L.get('crop') or [0, 0, 1, 1]
+        ren = preview(a, L, 'lg'); org = reference(a, L, 'lg'); c = L.get('crop') or [0, 0, 1, 1]
+        ref = '默认显影' if engine.available() else 'RAW 解码' if Path(a['path']).suffix.lower() in RAW else '原片'
         f = CACHE / 'checks' / (hashlib.sha1(f'{VERSION}|{ren.name}|{org.name}|{c}|{box}'.encode()).hexdigest()[:20] + '.json')
         if f.exists(): return dict(out, **json.loads(f.read_text()))
         try: from PIL import Image; import numpy
         except ImportError: raise ValueError('检查用不了：需要 numpy 和 Pillow（pip3 install numpy pillow）')
         cut = lambda p: (lambda im: im.crop((round(c[0] * im.width), round(c[1] * im.height), round((c[0] + c[2]) * im.width), round((c[1] + c[3]) * im.height))))(Image.open(p))
-        m = measure(cut(org), cut(ren), [(box[k] - c[k % 2]) / c[2 + k % 2] for k in range(4)] if box else None); rules = judge(m)
+        m = measure(cut(org), cut(ren), [(box[k] - c[k % 2]) / c[2 + k % 2] for k in range(4)] if box else None); rules = judge(m, ref)
         r = dict(level=worst(rules), rules=rules, m=m, box=box); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(r, ensure_ascii=False))
         return dict(out, **r)
     except Exception as e: return dict(out, level='err', rules=[], say=str(e))
