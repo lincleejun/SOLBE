@@ -139,6 +139,7 @@ func instances(person: Bool) -> Found {
         found.chosen = [found.instances.max { ($0.score, $0.area) < ($1.score, $1.area) }!.index]
         if found.instances.count > 1 { found.warnings.append("\(found.instances.count) instances found, the most salient was chosen; use --pick or --all for another choice") }
     }
+    for i in found.instances where person && found.chosen.contains(i.index) && i.area < 0.01 { found.warnings.append("person \(i.index) covers only \(String(format: "%.1f", i.area * 100))% of the frame: it may be a false detection (Vision marked the tail of a gull this way)") }
     for i in found.instances where found.chosen.contains(i.index) && i.touchesEdge { found.warnings.append("\(person ? "person" : "subject") \(i.index) touches the frame edge") }
 
     // ---- pass 2: the outline, one full-resolution crop per chosen instance ----

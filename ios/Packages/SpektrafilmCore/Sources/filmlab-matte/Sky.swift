@@ -1,7 +1,7 @@
 // The sky, without a model: Vision has no sky request and no sky model is on this machine. This is a heuristic on
 // the 2048 px copy and it says how far to trust it (`confidence`, warnings). The sky is taken to be the smooth region
-// connected to the top edge: tone edges (ridges, roofs, trees) stop it, gaps narrower than 5 px do not let it through,
-// what it fully encloses (cloud edges) is filled, and whatever Vision calls a subject is taken out.
+// connected to the top edge: tone edges (ridges, roofs, trees, cloud edges) stop it, gaps narrower than 5 px do not
+// let it through, what it fully encloses is filled, and whatever Vision calls a subject is taken out.
 // Known limits: a horizon lost in haze lets it run down onto distant ridges or water; any smooth out-of-focus
 // background that reaches the top edge (water, a wall) is taken for sky; sky seen through branches is left out; a sky
 // that does not reach the top edge is not found; clouds on the horizon and sky under a cloud layer are left out.
