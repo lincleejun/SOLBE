@@ -16,6 +16,8 @@ export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.a
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
 export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
+// a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
+export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0
 export const orig = (id, size, l) => img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')      // turned like the edit, so the two line up
 export const viewBox = c => c ? `inset(${c[1] * 100}% ${(1 - c[0] - c[2]) * 100}% ${(1 - c[1] - c[3]) * 100}% ${c[0] * 100}%)` : 'none'

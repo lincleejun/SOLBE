@@ -23,7 +23,7 @@ export async function browse(mode, fresh, start) {
 }
 async function go(path) {
   // a sleeping disk can take seconds to list: say so, and keep the old list from being clicked meanwhile
-  const turn = go.turn = (go.turn || 0) + 1, list = $('#bList'); $('#bInfo').textContent = '读取中…'; list.style.pointerEvents = 'none'; list.style.opacity = .45
+  const turn = go.turn = (go.turn || 0) + 1, list = $('#bList'); $('#bInfo').textContent = '读取中…（硬盘在休眠的话要等几秒）'; list.style.pointerEvents = 'none'; list.style.opacity = .45
   let d; try { d = await api('/api/ls' + (path ? '?path=' + encodeURIComponent(path) : '')) } catch (e) { toast(e.message) }
   if (turn !== go.turn) return
   list.style.pointerEvents = ''; list.style.opacity = ''

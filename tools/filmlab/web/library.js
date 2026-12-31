@@ -1,5 +1,5 @@
 // 图库: the grid, filters, selection, the bar for the selection, and the header.
-import { $, $$, call, el, film, img, S, stars, toast, viewBox } from './core.js'
+import { $, $$, call, el, film, img, pending, S, stars, toast, viewBox } from './core.js'
 import { drawStrip, open } from './develop.js'
 import { chatVisible, drawChat, pollAI } from './tab-ai.js'
 import { browse } from './dialogs.js'
@@ -19,7 +19,7 @@ export function drawLib() {
     el('p', { textContent: '原片留在原地，不会被改动。' }), Object.assign(el('button', { className: 'btn primary', textContent: '导入照片…' }), { onclick: () => $('#importBtn').click() })))
   for (const a of list) {
     const c = el('div', { className: 'cell' + (S.sel.has(a.id) ? ' sel' : '') + (a.flag === -1 ? ' rej' : ''), title: [a.name, a.meta.camera, a.meta.lens, a.meta.mm && a.meta.mm + 'mm', a.meta.iso && 'ISO ' + a.meta.iso, a.meta.date].filter(Boolean).join('\n') })
-    const pic = el('img', { className: 'pic', src: img(a.id, a.edit), loading: 'lazy', alt: a.name, draggable: false }); pic.style.objectViewBox = viewBox(a.edit && a.edit.crop)
+    const pic = el('img', { className: 'pic', src: img(a.id, a.edit), loading: 'lazy', alt: a.name, draggable: false }); pic.style.objectViewBox = viewBox(a.edit && a.edit.crop); pending(c, pic)
     c.append(pic, el('div', { className: 'meta' }, el('span', { className: 'name', textContent: a.name }), stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(drawLib)),
       el('span', { className: 'film', textContent: a.edit ? film(a.edit.film).name : '未修' })))
     if (a.flag) c.append(el('span', { className: 'flag ' + (a.flag > 0 ? 'p' : 'x'), textContent: a.flag > 0 ? '留用' : '淘汰' }))

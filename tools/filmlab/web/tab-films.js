@@ -1,4 +1,4 @@
-import { $, byId, call, el, film, img, S, strip } from './core.js'
+import { $, byId, call, el, film, img, pending, S, strip } from './core.js'
 import { carry, edit, flush, setFilm } from './develop.js'
 import { browse } from './dialogs.js'
 
@@ -6,7 +6,7 @@ import { browse } from './dialogs.js'
 function card(look, title, note, on, pick, extra) {
   const c = el('div', { className: 'card' + (on ? ' on' : ''), title: title + (note ? '：' + note : ''), role: 'button', tabIndex: 0 },
     el('img', { src: img(S.cur, look), loading: 'lazy', alt: title }), el('span', { className: 't' }, el('b', { textContent: title }), el('span', { textContent: note || ' ' })))
-  c.style.cursor = 'pointer'; c.onclick = pick; c.onkeydown = e => { if (e.key === 'Enter') pick() }
+  pending(c, c.firstChild); c.style.cursor = 'pointer'; c.onclick = pick; c.onkeydown = e => { if (e.key === 'Enter') pick() }
   if (extra) c.append(extra); return c
 }
 const same = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b))

@@ -1,5 +1,5 @@
 // 修图: opening a photo, the film strip, and how an edit is made, saved and undone.
-import { $, api, byId, el, film, img, lookName, S, strip, toast, V, viewBox } from './core.js'
+import { $, api, byId, el, film, img, lookName, pending, S, strip, toast, V, viewBox } from './core.js'
 import { drawHead, drawLib, shown } from './library.js'
 import { drawFoot, drawStage } from './stage.js'
 import { endCrop } from './crop.js'
@@ -22,7 +22,7 @@ export async function loadDefs() { if (!S.L) { S.defs = {}; return } try { S.def
 export function drawStrip() {
   $('#strip').replaceChildren(...shown().map(a => {
     const im = el('img', { src: img(a.id, a.edit), loading: 'lazy', alt: a.name }); im.style.objectViewBox = viewBox(a.edit && a.edit.crop)
-    const b = el('button', { className: 'thumb' + (a.id === S.cur ? ' on' : ''), title: a.name }, im, a.edit ? el('i') : null); b.onclick = () => open(a.id); b.dataset.id = a.id; return b
+    const b = el('button', { className: 'thumb' + (a.id === S.cur ? ' on' : ''), title: a.name }, im, a.edit ? el('i') : null); b.onclick = () => open(a.id); b.dataset.id = a.id; pending(b, im); return b
   }))
   const on = $('.thumb.on'); if (on) on.scrollIntoView({ block: 'nearest' })
 }
