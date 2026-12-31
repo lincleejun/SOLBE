@@ -222,7 +222,7 @@ def run():
         with ThreadPoolExecutor(WORKERS) as ex:
             for k, ((a, d), r) in enumerate(zip(part, ex.map(one, part))):
                 keep(a, d, r)
-                if k % 400 == 399: c.commit(); bump()        # the page fills in as the job goes
+                if (k + 1) % max(400, len(part) // 6) == 0: c.commit(); bump()       # the page fills in as the job goes: a few reloads, however long the shoot
         c.commit(); bump(); return len(part)
     def kept1(a, d, r): d['p1'] = 1; save(a, d, None if isinstance(r, Exception) else r)
     def kept2(a, d, r): d.update(dict(score=None, err=repr(r)[:80]) if isinstance(r, Exception) else r); save(a, d)
