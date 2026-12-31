@@ -2,7 +2,7 @@
 import json, subprocess, time
 from pathlib import Path
 
-from .looks import look_of
+from .looks import look_of, trim_of
 from .schema import BUILTINS, SCANNERS, SCHEMA
 from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, db, export_settings, kv, row
 
@@ -47,12 +47,12 @@ def exif(files):
     meta = {}
     for k in range(0, len(files), 400):
         r = subprocess.run(['exiftool', '-n', '-j', '-Model', '-LensModel', '-ISO', '-ExposureTime', '-FNumber', '-FocalLength', '-DateTimeOriginal',
-                            '-ImageWidth', '-ImageHeight', '-Orientation', *map(str, files[k:k + 400])], capture_output=True, text=True)
+                            '-ImageWidth', '-ImageHeight', '-Orientation', '-Software', *map(str, files[k:k + 400])], capture_output=True, text=True)
         for d in json.loads(r.stdout or '[]'):
             w, h = d.get('ImageWidth'), d.get('ImageHeight')
             if d.get('Orientation') in (5, 6, 7, 8): w, h = h, w
             meta[d['SourceFile']] = {k: v for k, v in dict(camera=d.get('Model'), lens=d.get('LensModel'), iso=d.get('ISO'), shutter=d.get('ExposureTime'),
-                                     f=d.get('FNumber'), mm=d.get('FocalLength'), date=d.get('DateTimeOriginal'), w=w, h=h).items() if v is not None}
+                                     f=d.get('FNumber'), mm=d.get('FocalLength'), date=d.get('DateTimeOriginal'), w=w, h=h, software=d.get('Software')).items() if v is not None}
     return meta
 
 
@@ -64,7 +64,24 @@ def import_(project, paths, recursive=True):
     c = db(); before = c.total_changes
     c.executemany('INSERT OR IGNORE INTO asset(project_id, path, name, meta, added) VALUES(?,?,?,?,?)',
                   [(project, str(f), f.name, json.dumps(meta.get(str(f), {})), time.time()) for f in files])
-    c.commit(); return c.total_changes - before, len(files)
+    added = c.total_changes - before
+    for f in files:             # a photo that was already here: take what the file says about itself now (Software came later)
+        r = c.execute('SELECT id, meta, edit FROM asset WHERE project_id=? AND path=?', (project, str(f))).fetchone()
+        new, old = meta.get(str(f)), json.loads(r['meta'] or '{}')
+        if not new or new == old: continue
+        c.execute('UPDATE asset SET meta=?, edit=? WHERE id=?', (json.dumps(new), retrimmed(r['edit'], new, trim_of(f, old), trim_of(f, new)), r['id']))
+    c.commit(); return added, len(files)
+
+
+def retrimmed(edit, meta, t0, t1):
+    """the edit with its crop moved so it frames the same picture area when the trim of the frame changes from t0 to t1 pixels
+    (crops are fractions of the trimmed frame, which is what previews and exports show)"""
+    L = json.loads(edit or 'null'); W, H = meta.get('w'), meta.get('h')
+    if t0 == t1 or not L or not L.get('crop') or not W or not H: return edit
+    x, y, w, h = L['crop']
+    k = lambda v, size, n: ((t0 + v * (size - 2 * t0) - t1) if n else v * (size - 2 * t0)) / (size - 2 * t1)
+    L['crop'] = [round(min(max(v, 0), 1), 5) for v in (k(x, W, 1), k(y, H, 1), k(w, W, 0), k(h, H, 0))]
+    return json.dumps(L)
 
 
 def state(project=None):

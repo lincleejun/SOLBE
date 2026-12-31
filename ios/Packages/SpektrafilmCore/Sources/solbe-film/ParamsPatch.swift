@@ -1,6 +1,8 @@
 // --params: a JSON patch merged onto the defaults of a stock.
 //   {"params": {"film_render": {...}, "camera": {...}, ...}, "raw": {...}, "wb": {"temp": 300, "tint": 5}, "finish": {...}}
 // "params" patches the film engine, "raw" and "wb" the RAW decode, "finish" is handed back for Finish.swift.
+// "raw" keys are those of ProRAWDecodeParams, e.g. colorNoiseReduction, luminanceNoiseReduction (0...1; the older
+// noiseReduction sets both when they are absent), shadowBias, saturation, vibrance.
 import Foundation
 import SpektrafilmCore
 

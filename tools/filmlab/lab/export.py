@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .looks import command, run
+from .looks import auto, command, run
 from .store import JOB, asset, bump, db
 
 
@@ -27,7 +27,7 @@ def export(ids, o):
         try:
             L = json.loads(a['edit'] or 'null'); f = export_name(a, L, o['format'], out, twins)
             extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else []) + (['--border', str(o['border'])] if o.get('border') else [])
-            run(command(a['path'], f, L, extra=extra)); job['files'].append(str(f))
+            run(command(a['path'], f, L, extra=extra, auto=auto(a))); job['files'].append(str(f))
         except Exception as e: job['failed'].append(f'{a["name"]}: {e}')
         job['done'] += 1; bump()
     job['running'] = False; bump()

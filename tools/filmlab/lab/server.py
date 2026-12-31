@@ -60,7 +60,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == '/api/describe': return self.send(200, describe())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
-            if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look']))))
+            if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look'])), asset(q['id']) if q.get('id') else None))
             if u.path == '/api/check':             # id= or ids=1,2; look= as for /img but its crop counts; box=l,t,r,b of the subject in the full frame
                 ids = [int(i) for i in (q.get('ids') or q['id']).split(',')]; L = look_of(json.loads(q['look'])) if q.get('look', 'edit') != 'edit' else 'edit'
                 box = [float(v) for v in q['box'].split(',')] if q.get('box') else None; out = {}
@@ -138,7 +138,7 @@ def describe():
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
             E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions, without it the subject rules are na'),
-            E('GET', '/api/defaults?look=<JSON>', None, 'default of every schema path for that film and paper or scanner'),
+            E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
             E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
             E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),

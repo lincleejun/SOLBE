@@ -460,6 +460,26 @@ final class ProRAWAndExportTests: XCTestCase {
             ] as [String: Any],
         ])
         XCTAssertTrue(stackedMeta.isStackedLinearRAW)
+        // No BlackLevel (DxO PureRAW): the decoder's shadow bias would cut real shadows, so it is turned off.
+        XCTAssertTrue(stackedMeta.isLinearRAWWithZeroBlack)
+        func linear(black: Any) -> ImageMetadata {
+            ImageMetadata(rawProperties: [
+                kCGImagePropertyDNGDictionary as String: [kCGImagePropertyDNGBlackLevel as String: black],
+                kCGImagePropertyTIFFDictionary as String: [kCGImagePropertyTIFFPhotometricInterpretation as String: 34892] as [String: Any],
+            ])
+        }
+        XCTAssertTrue(linear(black: [0, 0, 0]).isLinearRAWWithZeroBlack)
+        XCTAssertFalse(linear(black: [528, 528, 528]).isLinearRAWWithZeroBlack)   // Apple ProRAW keeps the decoder's default
+        XCTAssertFalse(linear(black: 64).isLinearRAWWithZeroBlack)
+        // Old parameter JSON without the split noise reduction and shadow bias still decodes.
+        var oldParams = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ProRAWDecodeParams(noiseReduction: 0.4))) as! [String: Any]
+        XCTAssertNil(oldParams["colorNoiseReduction"])
+        oldParams["luminanceNoiseReduction"] = 0.3
+        let splitParams = try JSONDecoder().decode(ProRAWDecodeParams.self, from: JSONSerialization.data(withJSONObject: oldParams))
+        XCTAssertEqual(splitParams.noiseReduction, 0.4)
+        XCTAssertEqual(splitParams.luminanceNoiseReduction, 0.3)
+        XCTAssertNil(splitParams.colorNoiseReduction)
+        XCTAssertNil(splitParams.shadowBias)
 
         let bayerCFAMeta = ImageMetadata(rawProperties: [
             kCGImagePropertyDNGDictionary as String: ["DNGVersion": "1.7", "CFALayout": 1] as [String: Any],

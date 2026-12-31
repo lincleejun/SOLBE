@@ -18,7 +18,7 @@ export function open(id) {
   const a = byId(id); S.L = a.edit ? structuredClone(a.edit) : null; S.undo = []; V.z = 1; V.x = V.y = 0; clearTimeout(S.fullT)
   drawHead(); drawStrip(); drawStage(); drawFoot(); loadDefs().then(() => S.cur === id && drawDev())      // the picture first; the sliders need the stock's defaults
 }
-export async function loadDefs() { if (!S.L) { S.defs = {}; return } try { S.defs = await api('/api/defaults?look=' + encodeURIComponent(JSON.stringify(strip(S.L)))) } catch (e) { toast(e.message) } }
+export async function loadDefs() { if (!S.L) { S.defs = {}; return } try { S.defs = await api('/api/defaults?id=' + S.cur + '&look=' + encodeURIComponent(JSON.stringify(strip(S.L)))) } catch (e) { toast(e.message) } }
 export function drawStrip() {
   $('#strip').replaceChildren(...shown().map(a => {
     const im = el('img', { src: img(a.id, a.edit), loading: 'lazy', alt: a.name }); im.style.objectViewBox = viewBox(a.edit && a.edit.crop)

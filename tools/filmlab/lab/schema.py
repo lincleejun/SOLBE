@@ -25,7 +25,9 @@ SCHEMA = [
         dict(path='wb.tint', label='色调偏移（+ 洋红，仅 RAW）', min=-60, max=60, step=1, default=0),
         dict(path='raw.saturation', label='进片前饱和度', min=0, max=2, step=0.02, default=1),
         dict(path='raw.vibrance', label='进片前自然饱和度', min=-1, max=1, step=0.02, default=0),
-        dict(path='raw.noiseReduction', label='RAW 降噪', min=0, max=1, step=0.02, default=0),
+        # no fixed default: looks.auto() gives each RAW its own by ISO; above 0.6 luminance smears feathers
+        dict(path='raw.colorNoiseReduction', label='彩色降噪（仅 RAW）', min=0, max=1, step=0.02),
+        dict(path='raw.luminanceNoiseReduction', label='亮度降噪（仅 RAW，高了细节会糊）', min=0, max=0.6, step=0.02),
         dict(path='camera.diffusion_filter.active', label='柔焦滤镜', kind='bool'),
         dict(path='camera.diffusion_filter.filter_family', label='柔焦类型', kind='choice',
              options=[['black_pro_mist', 'Black Pro-Mist'], ['pro_mist', 'Pro-Mist'], ['glimmerglass', 'Glimmerglass'], ['cinebloom', 'CineBloom']]),
@@ -91,4 +93,9 @@ BUILTINS = [
     ('高调黑白', dict(film='kodak_portra_160', ev=0.5, p={'finish.bw': True, 'finish.shadows': 0.3})),
 ]
 LOOK_KEYS = ('ev', 'mm')
+NR = ('raw.colorNoiseReduction', 'raw.luminanceNoiseReduction')
+# DxO PureRAW corrects lens distortion and leaves a black wedge at every edge of its DNG. Measured on 11 files: 9 to 20 px
+# on 14 MP frames, 40 to 47 px on 33 MP ones.
+# ponytail: one constant that covers those 11; measure the wedge per file at import if another lens needs more or 1% is too much
+DXO_TRIM = 48
 SURFACE = 'settings.apply_hanatos2025_adaptation_surface'
