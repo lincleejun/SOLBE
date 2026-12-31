@@ -664,6 +664,102 @@ def matte_agrees_with_the_stored_eagle_box():
     return f'overlap {overlap(j["box"], EAGLE_BOX):.2f}, {j["seconds"]} s'
 
 
+# ---- 7. culling: camera previews, bursts, focus scores, proposals ---------------------------------
+
+def frame(path, blur=0, bg=(40, 60, 90), at=(450, 300), when=None, turn=None):
+    """a 900x600 JPEG of a speckled disc on a plain ground, blurred by so many pixels, with a capture time and an orientation in its EXIF"""
+    import random
+    from PIL import Image, ImageDraw, ImageFilter
+    rnd = random.Random(5); im = Image.new('RGB', (900, 600), bg); d = ImageDraw.Draw(im); cx, cy = at; r = 110
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(215, 200, 170))
+    for _ in range(900):                                    # fine detail inside the disc only
+        x, y = rnd.randint(cx - r, cx + r), rnd.randint(cy - r, cy + r)
+        if (x - cx) ** 2 + (y - cy) ** 2 < (r - 4) ** 2: d.rectangle([x, y, x + 2, y + 2], fill=(60, 50, 40))
+    if blur: im = im.filter(ImageFilter.GaussianBlur(blur))
+    im.save(path, quality=92)
+    r = subprocess.run(['exiftool', '-q', '-overwrite_original', f'-DateTimeOriginal={when[0]}', f'-SubSecTimeOriginal={when[1]}', *([f'-Orientation#={turn}'] if turn else []), str(path)], capture_output=True, text=True)
+    ok(r.returncode == 0, f'exiftool could not write the fixture: {r.stderr}')
+
+
+def jpeg_size(b):
+    import io
+    from PIL import Image
+    ok(b[:2] == b'\xff\xd8', 'not a JPEG'); return Image.open(io.BytesIO(b)).size
+
+
+@check
+def cull_thumbnails_are_the_file_not_a_develop():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    if not shutil.which('exiftool'): raise Skip('exiftool is not installed')
+    d = T.dir / 'cull'; d.mkdir(); day = '2026:12:12 09:00:'
+    for k, blur in enumerate((2.5, 1.2, 0, 1.6, 5)): frame(d / f'a{k}.jpg', blur, when=(day + '01', f'{k}00'))           # one burst, 0.1 s apart, a2 the sharp one
+    for k in range(2): frame(d / f'b{k}.jpg', 0, bg=(190, 200, 180), at=(250, 380), when=(day + '01', f'{5 + k}00'))  # no pause, another scene
+    for k, blur in enumerate((0, 2)): frame(d / f'c{k}.jpg', blur, when=(day + f'2{k}', '000'))                         # 10 s later, 1 s apart
+    frame(d / 'tall.jpg', 0, when=(day + '50', '000'), turn=6)                                                          # stored on its side
+    renders = lambda: sum(1 for _ in (T.dir / 'cache' / 'previews').rglob('*.jpg'))
+    before = renders(); s = call('/api/import', dict(paths=[str(d)], new=True)); ok(s['imported'] == 10, f'imported {s["imported"]} of 10')
+    T.cull = {a['name']: a['id'] for a in s['assets']}; j = job('cull', 60); ok(not j.get('error') and j['took'] is not None, f'the cull job: {j}')
+    w, h = jpeg_size(call(f'/img?id={T.cull["a2.jpg"]}&size=sm&look=emb', raw=True)); ok((w, h) == (440, 293), f'the thumbnail is {w}x{h}')
+    w, h = jpeg_size(call(f'/img?id={T.cull["tall.jpg"]}&size=sm&look=emb', raw=True)); ok((w, h) == (293, 440), f'a frame stored on its side came out {w}x{h}')
+    ok(jpeg_size(call(f'/img?id={T.cull["tall.jpg"]}&size=full&look=emb', raw=True)) == (600, 900), 'the full-size picture of a turned frame is not upright')
+    ok(call(f'/img?id={T.cull["a2.jpg"]}&size=full&look=emb', raw=True) == (d / 'a2.jpg').read_bytes(), 'an upright JPEG should be served as it is')
+    w, h = jpeg_size(call(f'/img?id={T.ids["chart.png"]}&size=sm&look=emb', raw=True)); ok(w == 300, f'a PNG as its own thumbnail is {w} px wide')
+    ok(renders() == before, f'{renders() - before} preview(s) were developed for thumbnails')
+    return f'job {j["took"]} s'
+
+
+@check
+def cull_bursts_scores_and_proposals():
+    if not getattr(T, 'cull', None): raise Skip('the culling fixtures were not made')
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    r = call('/api/bursts'); B = r['bursts']; ids = T.cull; name = {v: k for k, v in ids.items()}
+    ok([[name[i] for i in b['ids']] for b in B] == [['a0.jpg', 'a1.jpg', 'a2.jpg', 'a3.jpg', 'a4.jpg'], ['b0.jpg', 'b1.jpg'], ['c0.jpg', 'c1.jpg'], ['tall.jpg']],
+       f'bursts: {[[name[i] for i in b["ids"]] for b in B]}')            # a to b is a change of scene without a pause; c0 to c1 is one second
+    a = B[0]; F = {name[f['id']]: f for f in a['frames']}
+    ok(a['scored'] and name[a['best'][0]] == 'a2.jpg' and F['a2.jpg']['rel'] == 1, f'the sharp frame is not the proposal: {[name[i] for i in a["best"]]}')
+    ok([name[i] for i in a['best']] == ['a2.jpg', 'a1.jpg', 'a3.jpg', 'a0.jpg', 'a4.jpg'], f'frames are not ordered by blur: {[(name[i], F[name[i]]["rel"]) for i in a["best"]]}')
+    ok('soft' in F['a4.jpg']['flags'] and not F['a2.jpg']['flags'], f'flags: {[(n, f["flags"]) for n, f in F.items()]}')
+    b = F['a2.jpg']['box']; ok(abs(b[0] - 340 / 900) < .03 and abs(b[3] - 410 / 600) < .03 and b[0] < F['a2.jpg']['c'][0] < b[2], f'the subject box is {b}')
+    ok(abs(a['t1'] - a['t0'] - .4) < .01 and name[B[2]['best'][0]] == 'c0.jpg', 'sub-second times or the second burst are off')
+    c = r['counts']; ok(c == dict(photos=10, kept=0, rejected=0, undecided=10, bursts=4, bursts_undecided=4), f'counts: {c}')
+    s = call('/api/state'); ok(len(s['bursts']) == 4 and s['bursts'][0]['best'] == a['best'] and next(x for x in s['assets'] if x['name'] == 'a4.jpg')['cull']['flags'] == ['soft'], 'the state does not carry bursts and flags')
+    ok([len(b['ids']) for b in call('/api/bursts?gap=.5')['bursts']] == [5, 2, 1, 1, 1] and len(call('/api/cull', dict(gap=.05))['bursts']) == 10, 'the gap does not regroup the bursts')
+    call('/api/cull', dict(gap=2))
+    # proposals: reading changes nothing; applying keeps and never rejects unless told to
+    p = call('/api/cull?keep=2')['proposals']; ok([[name[i] for i in x['keep']] for x in p] == [['a2.jpg'], ['b0.jpg', 'b1.jpg'], ['c0.jpg'], ['tall.jpg']], f'proposals: {[x["keep_names"] for x in p]}')       # a second frame only when it is not flagged soft
+    ok(all(x['flag'] == 0 for x in call('/api/state')['assets']), 'reading the proposals flagged something')
+    call('/api/rate', dict(ids=[ids['a2.jpg']], flag=-1)); p = call('/api/cull?keep=1')['proposals']; ok(p[0]['keep_names'] == ['a1.jpg'], 'a rejected frame was proposed')
+    call('/api/rate', dict(ids=[ids['a2.jpg']], flag=0)); call('/api/rate', dict(ids=[ids['c1.jpg']], flag=1))
+    r = call('/api/cull', dict(keep=1, brief=True)); ok(set(r) == {'rev', 'proposals', 'applied'} and r['applied'] and len(r['proposals']) == 3, f'a brief answer: {sorted(r)}')
+    flags = {x['name']: x['flag'] for x in call('/api/state')['assets']}
+    ok(flags == {**dict.fromkeys(flags, 0), 'a2.jpg': 1, 'b0.jpg': 1, 'c1.jpg': 1, 'tall.jpg': 1}, f'after applying: {flags}')        # the burst decided by hand keeps its choice
+    c = call('/api/bursts')['counts']; ok((c['kept'], c['rejected'], c['bursts_undecided']) == (4, 0, 0), f'counts after applying: {c}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    call('/api/rate', dict(ids=list(ids.values()), flag=0)); r = cli('cull', '--propose'); ok(r.returncode == 0 and r.stdout.count('\n') == 4 and 'a2.jpg' in r.stdout, f'filmlab cull --propose: {r.stdout}{r.stderr}')
+    ok(all(x['flag'] == 0 for x in call('/api/state')['assets']), 'filmlab cull --propose flagged something')
+    r = cli('cull', '--apply-proposals', '--reject-rest'); flags = {x['name']: x['flag'] for x in call('/api/state')['assets']}
+    ok(r.returncode == 0 and sum(v == 1 for v in flags.values()) == 4 and sum(v == -1 for v in flags.values()) == 6 and flags['a2.jpg'] == 1, f'--apply-proposals --reject-rest: {flags} {r.stderr}')
+    r = cli('bursts'); ok(r.returncode == 0 and r.stdout.count('\n') == 4 and '最清晰 a2.jpg' in r.stdout and '留 1' in r.stdout, f'filmlab bursts: {r.stdout}{r.stderr}')
+    ok(any(e['path'].startswith('/api/bursts') for e in call('/api/describe')['endpoints']), '/api/bursts is not described')
+    call('/api/project', dict(id=T.project))
+    return f'a2 {F["a2.jpg"]["rel"]}, a1 {F["a1.jpg"]["rel"]}, a4 {F["a4.jpg"]["rel"]}'
+
+
+@check
+def cull_reads_the_pictures_inside_a_raw():
+    f = next((Path(p) for p in ([os.environ['FILMLAB_SELFTEST_RAW']] if os.environ.get('FILMLAB_SELFTEST_RAW') else []) + RAW_DEFAULTS if Path(p).suffix.lower() == '.arw' and Path(p).is_file()), None)
+    if not f or not shutil.which('exiftool'): raise Skip('no Sony ARW at hand, or no exiftool')
+    s = call('/api/import', dict(paths=[str(f)], new=True)); a = s['assets'][0]; job('cull', 60)
+    emb = lambda tag: subprocess.run(['exiftool', '-b', '-' + tag, str(f)], capture_output=True).stdout
+    ok(call(f'/img?id={a["id"]}&size=lg&look=emb', raw=True) == emb('PreviewImage'), 'lg is not the embedded preview')
+    full = call(f'/img?id={a["id"]}&size=full&look=emb', raw=True); ok(full == emb('JpgFromRaw') and len(full) > 500000, 'full is not the full-size embedded JPEG')
+    b = call('/api/bursts')['bursts'][0]; fr = b['frames'][0]; note = ''
+    if f == Path(EAGLE) and MATTE.exists(): ok(overlap(fr['box'], EAGLE_BOX) > .7 and b['scored'], f'the eagle is at {EAGLE_BOX}, the preview gave {fr.get("box")}'); note = f'box overlap {overlap(fr["box"], EAGLE_BOX):.2f}'
+    call('/api/project', dict(id=s['project'], delete=True)); call('/api/project', dict(id=T.project))
+    return note
+
+
 # ---- last: removal ------------------------------------------------------------------------------
 
 @check
