@@ -56,3 +56,37 @@ Evidence: `studio/evidence/engine2-accepted-vs-filmlab.jpg`. The lead looked at 
 | F14 | Turning the shadow bias off for DxO DNGs brought the eagle's body back but made the whole frame flatter (ΔE 2.8 to 5.3 against accepted). The default baseline was fitted on three A7 IV files before that change. Sony ARW still clips its deepest shadows the same way. | DSC00176 |
 | F15 | The "before" picture and the checks still compare against the flat decode, not the default develop, so every picture looks like a big improvement and 检查 measures against the wrong reference. | all |
 | F16 | Masks, spot removal and the DxO denoise job have no page. Curve has no per-channel editing. White balance takes 0.3 to 0.5 s per change, everything else about 20 ms. | tool |
+
+## Round 3 (2026-12-31): the earlier cases redone on the current tool
+
+The owner asked for the bad spots of the past runs to be collected, fixed, and redone by the retoucher. One-click on the 24 accepted photos was run again (`studio/oneclick_fit.py --ratio 16:9`, sources the ARW files) and every sheet looked at: `studio/evidence/round3-oneclick-{animal,person,landscape}.jpg` (left accepted, right one-click).
+
+| | n | ΔE wave 3 | ΔE now | mean abs ΔL wave 3 | now | crop overlap |
+|---|---:|---:|---:|---:|---:|---:|
+| all | 24 | 7.4 | 5.4 | 3.4 | 2.0 | 0.81 |
+| 鸟兽 | 10 | 7.4 | 4.8 | 4.4 | 1.5 | 0.74 |
+| 风光 | 9 | 6.7 | 5.5 | 2.6 | 2.3 | 0.87 |
+| 人物 | 5 | 8.5 | 6.6 | 2.7 | 2.4 | 0.83 |
+
+Closed in this round (redone, looked at):
+
+| # | Was | Now |
+|---|---|---|
+| R1 | Birds darker and flatter than accepted (S2). The default develop is flatter than Lightroom's neutral frame, which every recipe number was written on. | A tone curve and saturation that stand in for that frame (`LR_TONE`, `LRN` in `lab/auto.py`); exposure solved inside the crop. Birds' lightness gap 4.4 to 1.5. |
+| R2 | Night heron (DSC9128): bird too dark, greens too loud. The dark-subject rule fitted on this very photo stopped firing when the measuring frame changed (its limit of 75 was set on the flat decode). | Limit follows `white_top`; a "busy background" rule from the owner's bird-busy recipe (greens and yellows held back, background mask). ΔE 7.1 to 5.9. |
+| R3 | The two photos judged "wrong" in wave 3. | Both fixed by R1 (DSC05487 grey-sky rule, DSC5380). |
+| R4 | The one-click checks in `selftest` described the old masks and the old exposure rule. | Rewritten to the current behaviour; 65 s, all pass. |
+
+Not a fault after all: the bald eagle's body (DSC00176). The accepted natural version p3 is as black as ours (body median L 3.7 against 3.0); the lit eagle is the low-key version p2. It stays flagged, which is right.
+
+Open, ranked by what the sheets show:
+
+| # | Finding | Photo |
+|---|---|---|
+| R5 | Crop too loose for a small bird in flight: ours 0.44 of the frame high, accepted 0.27 (overlap 0.35); the pair of ibis 0.47 against 0.37. Size alone does not separate them from the hummingbird (same size, accepted 0.47), so it needs "which way it flies" or the model. | DSC06685, DSC09857 |
+| R6 | A vertical landscape is cut from the middle; accepted kept the sky and the far shore and cut the dark foreground. | DSC06053 |
+| R7 | Black and white is never proposed; two accepted finals are black and white. | DSC06277, R0010329 |
+| R8 | Blue sky behind a person is paler than accepted; the beach is cooler. | DSC5380, DSC6952 |
+| R9 | DxO denoise writes into an open Lightroom catalogue; not triggered again until the owner decides. | tool |
+| R10 | Process: agents' scratch folders filled the startup disk (57 GB) and stopped five builders; a failed selftest keeps its folder (25 were left). Builders now run one at a time, in the main checkout's test home. | process |
+| R11 | Still open from the wave 3 list: S4 to S8 and S10 not built; export with a missing photo hangs; each slider step is one undo entry; import opens on the home folder with subfolders ticked; linear and radial masks have no handles. | tool |

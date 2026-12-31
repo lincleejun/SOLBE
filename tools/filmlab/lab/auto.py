@@ -50,6 +50,9 @@ RULES = dict(
     animal=dict(p={'curve.master': C(0, 0, 50, 42, 128, 126, 204, 206, 255, 250), **hsl(green=(-10, -25, -6), yellow=(-6, -8, -2))},     # (r) bird-even
                 subject=dict(exposure=.15, shadows=8, texture=15), surround=-.3),       # (v) the accepted animals' subject masks: exposure 0.15, shadows 8, texture 15 at the median
     dark=dict(subject=dict(exposure=.25, shadows=14, texture=15)),                      # (r) bird-busy, (v) DSC9128: a subject darker than what surrounds it
+    # (r) bird-busy "主体周围有比它更亮或更鲜艳的东西", (v) DSC9128: greens and yellows held back, the background quieter. (fit, one photo) what surrounds the
+    # subject is colourful (chroma over 20) and uneven (10% to 90% of its lightness over 40 apart): the night heron in the willow is 22.6 / 53.6, the next of the accepted ten 18.3 / 1.7
+    busy=dict(at=(20, 40), p=hsl(green=(-8, -40, -18), yellow=(-6, -25, -10)), background=dict(exposure=-.12, saturation=-18, clarity=-12)),
     backlit=dict(subject=dict(exposure=1.2, shadows=60, texture=18, clarity=8, highlights=-30)),      # (r) bird-backlit "提亮主要靠主体的阴影": a black shape, only on a denoised source; (d 30) the checks stop a lift that shows
     white=dict(p={'light.whites': 4, 'curve.master': C(0, 0, 52, 42, 126, 122, 202, 208, 255, 251)},                                       # (r) bird-white
                subject=dict(shadows=4, texture=16, clarity=5, highlights=-10), surround=0),
@@ -178,10 +181,12 @@ def tone(a, u):
     white = kind == 'animal' and n.get('sub', 0) > 68 and n['sub95'] > 85; u['white'] = white; g = R['grey']
     u['grey'] = kind == 'animal' and not white and 'sub' in n and n['out'] > g[0] and n['out_c'] < g[1] and n['sub'] < n['out'] - R['dark_gap']
     r = dict(R['white' if white else kind]); p = {**R['base'], **(R[kind]['p'] if white else {}), **r['p']}; masks = []
+    busy = kind == 'animal' and not white and n.get('out_c', 0) > R['busy']['at'][0] and n['out_w'] > R['busy']['at'][1]
+    if busy: p.update(R['busy']['p']); say.append('背景杂乱：压住绿和黄，背景收一点')
     if white: say.append('白色主体：保住高光')
     if u['grey']: say.append('灰白的天或水衬着暗的主体：整体提亮，不让它发闷')
     elif kind == 'animal' and n.get('sub', 99) < R['black_subject'] and a['path'] != a['orig']: r['subject'] = R['backlit']['subject']; say.append('主体是黑的，源文件降过噪：用蒙版把暗部提出来')
-    elif kind == 'animal' and 'sub' in n and n['out'] - n['sub'] > R['dark_gap'] and n['sub95'] < 75: r['subject'] = R['dark']['subject']; say.append('主体比周围暗：多提一点')
+    elif kind == 'animal' and 'sub' in n and n['out'] - n['sub'] > R['dark_gap'] and n['sub95'] < R['white_top']: r['subject'] = R['dark']['subject']; say.append('主体比周围暗：多提一点')       # 75 was set on the flat decode; under LR_TONE the night heron's pale belly reads 88 and the rule fitted on it (DSC9128) stopped firing
     hi = next(v for lim, v in R['hi'] if n['p95'] < lim)
     if hi: p['light.highlights'] = hi; say.append(f'高光 {hi}')
     if u['matte'] and r.get('subject'):
@@ -189,6 +194,7 @@ def tone(a, u):
         if n.get('sub', 0) > R['bright_subject'] and adj.get('exposure', 0) > .1: adj['exposure'] = .1
         # a found mask, so the render makes the matte lab/masks.py's way (edge pulled inside the outline: no bright rim) and finds it again when the source changes
         masks.append(dict(kind='object', matte=u['matte'], rect=u['rect'], name='主体', adjust=adj) if u['moved'] else dict(kind='person' if kind == 'person' else 'subject', name='主体', adjust=adj))
+    if busy and masks and not u['moved']: masks.append(dict(kind='background', name='背景收敛', adjust=dict(R['busy']['background'])))
     if u['box'] and r.get('surround'):
         b = u['box']; rw, rh, k = R['radial']
         masks.append(dict(kind='radial', center=[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], rx=max(rw, k * (b[2] - b[0])) / 2, ry=max(rh, k * (b[3] - b[1])) / 2, feather=100, invert=True,
