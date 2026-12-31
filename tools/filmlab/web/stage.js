@@ -1,5 +1,5 @@
 // The picture in 修图: layout, zoom and pan, the compare line, loading renders, the caption bar, the histogram.
-import { $, api, byId, call, film, img, lookName, orig, S, stars, toast, V, viewBox } from './core.js'
+import { $, api, byId, call, el, film, img, lookName, orig, S, stars, toast, V, viewBox } from './core.js'
 import { carry } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
@@ -12,7 +12,7 @@ export function layout() {
   V.x = Math.min(Math.max(V.x, -mx), mx); V.y = Math.min(Math.max(V.y, -my), my)
   Object.assign($('#frame').style, { width: zw + 'px', height: zh + 'px', left: (s.width - zw) / 2 + V.x + 'px', top: (s.height - zh) / 2 + V.y + 'px' })
   const vb = viewBox(c); $('#after').style.objectViewBox = vb; $('#before').style.objectViewBox = vb
-  $('#before').style.clipPath = `inset(0 ${100 - V.split * 100}% 0 0)`
+  $('#before').style.clipPath = `inset(0 ${100 - V.split * 100}% 0 0)`; $('#clipov').style.objectViewBox = vb; $('#clipov').style.clipPath = `inset(0 0 0 ${V.split * 100}%)`
   $('#bar').style.left = V.split * 100 + '%'; $('#bar').hidden = S.cropping || V.split <= 0 || V.split >= 1
   $('#tagL').hidden = S.cropping || V.split < .12; $('#tagR').hidden = S.cropping || V.split > .88 || !S.L
   $('#z100').textContent = Math.round(scale() * 100) + '%'
@@ -91,7 +91,23 @@ function histogram() {
   g.clearRect(0, 0, W, Ht); g.fillStyle = '#6d685f'; g.beginPath(); g.moveTo(0, Ht)
   for (let v = 0; v < 256; v++) g.lineTo(v / 255 * W, y(H[3][v])); g.lineTo(W, Ht); g.fill()
   ;['#e0605a', '#62c46f', '#5a8fe6'].forEach((col, k) => { g.strokeStyle = col; g.lineWidth = 2; g.globalAlpha = .8; g.beginPath(); for (let v = 0; v < 256; v++) g[v ? 'lineTo' : 'moveTo'](v / 255 * W, y(H[k][v])); g.stroke() }); g.globalAlpha = 1
-  const lo = (H[3][0] + H[3][1] + H[3][2]) / n * 100, hi = (H[3][253] + H[3][254] + H[3][255]) / n * 100
-  $('#clip').textContent = (lo > .5 ? `死黑 ${lo.toFixed(1)}%` : '暗部有细节') + ' · ' + (hi > .5 ? `高光溢出 ${hi.toFixed(1)}%` : '高光没溢出')
-  $('#clip').style.color = lo > 5 || hi > 2 ? 'var(--amber)' : ''
+  // where this picture's tones end, as lab/check.py ends(): a print's black sits near 14 and its white near 216, so "0 and 255" would never fire
+  const E = V.ends = ends(H[3], n, !!(S.L && S.L.film)); let lo = 0, hi = 0; for (let v = 0; v <= E[0]; v++) lo += H[3][v]; for (let v = E[1]; v < 256; v++) hi += H[3][v]; lo *= 100 / n; hi *= 100 / n
+  g.fillStyle = '#5a8fe6'; g.fillRect(E[0] / 255 * W, 0, 2, Ht); g.fillStyle = '#e0605a'; g.fillRect(E[1] / 255 * W - 2, 0, 2, Ht)
+  $('#clip').textContent = (lo > .5 ? `暗部堵死 ${lo.toFixed(1)}%` : '暗部有层次') + ' · ' + (hi > .5 ? `高光没层次 ${hi.toFixed(1)}%` : '高光有层次')
+  $('#clip').title = `画面里挤在最暗一档（亮度 ≤ ${E[0]}）和最亮一档（≥ ${E[1]}）的比例，那里看不出层次。这张最暗到 ${E[2]}、最亮到 ${E[3]}。过了胶片，黑不会到 0、白不会到 255，所以有胶片时这两档跟着画面自己的最暗、最亮走。直方图上的蓝线、红线是这两档的位置。`
+  $('#clip').style.color = lo > 5 || hi > 2 ? 'var(--amber)' : ''; overlay()
 }
+// [darkest tone that still counts as blocked, brightest that counts as blown, the picture's own darkest and brightest tone (0.1% from each end)]
+export function ends(H, n, film) { let lo = 0, hi = 255; for (let c = H[0]; c < n * .001 && lo < 255;) c += H[++lo]; for (let c = H[255]; c < n * .001 && hi > 0;) c += H[--hi]
+  return [film && lo <= 20 ? Math.max(8, lo + 4) : 8, film && hi >= 200 ? Math.min(247, hi - 4) : 247, lo, hi] }
+// J: paint blocked shadows blue and blown highlights red on the picture, with the limits the numbers under the histogram use
+function overlay() { const ov = $('#clipov'), im = $('#after'); $('#clipBtn').classList.toggle('on', !!S.clipOn)
+  if (!S.clipOn || !im.naturalWidth || !V.ends) return ov.hidden = true
+  const w = Math.min(900, im.naturalWidth), h = Math.round(w * im.naturalHeight / im.naturalWidth), cv = el('canvas', { width: w, height: h }), g = cv.getContext('2d', { willReadFrequently: true })
+  g.drawImage(im, 0, 0, w, h); const d = g.getImageData(0, 0, w, h), p = d.data
+  for (let i = 0; i < p.length; i += 4) { const y = Math.round(.2126 * p[i] + .7152 * p[i + 1] + .0722 * p[i + 2])
+    if (y <= V.ends[0]) { p[i] = 40; p[i + 1] = 110; p[i + 2] = 255 } else if (y >= V.ends[1]) { p[i] = 255; p[i + 1] = 40; p[i + 2] = 40 } else p[i + 3] = 0 }
+  g.putImageData(d, 0, 0); ov.src = cv.toDataURL(); ov.hidden = false }
+export function toggleClip() { S.clipOn = !S.clipOn; overlay() }
+$('#clipBtn').onclick = toggleClip

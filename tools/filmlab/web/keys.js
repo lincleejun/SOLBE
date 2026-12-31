@@ -2,7 +2,7 @@
 import { $, call, S, V } from './core.js'
 import { drawLib, drawSel, shown, targets } from './library.js'
 import { carry, open, setView } from './develop.js'
-import { drawFoot, layout } from './stage.js'
+import { drawFoot, layout, toggleClip } from './stage.js'
 import { endCrop, startCrop } from './crop.js'
 
 function step(d) { const l = shown(), i = l.findIndex(a => a.id === S.cur); if (!l.length) return; const n = l[(Math.max(i, 0) + d + l.length) % l.length].id
@@ -25,5 +25,6 @@ addEventListener('keydown', async e => {
   if (k === 'Escape' || k.toLowerCase() === 'g') { if (S.view === 'dev') setView('lib'); else { S.sel.clear(); drawSel() } return }
   if (S.view !== 'dev') return
   if (k.toLowerCase() === 'c') return startCrop()
+  if (k.toLowerCase() === 'j') return toggleClip()
   if (k === ' ' && !e.repeat) { e.preventDefault(); const was = V.split; V.split = 1; layout(); addEventListener('keyup', function up(ev) { if (ev.key === ' ') { V.split = was; layout(); removeEventListener('keyup', up) } }) }
 })

@@ -575,6 +575,8 @@ def check_rules_on_made_up_frames():
     ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('需要主体框' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
     v, _, m = levels((base - 135) * 1.6); ok(v['black'] == 'warn' and m['black'] > 40 and v['white'] == 'ok', f'a crushed frame: {v}, black {m["black"]}')
     v, _, m = levels(np.where(base < 150, 13 + (base - 96) * .03, base)); ok(v['black'] == 'warn' and m['black'] < 1 and m['lost'] > 30, f'shadows blocked at paper black, above luma 2: {v}, black {m["black"]}, lost {m["lost"]}')
+    g = base.mean(2, keepdims=True); paper = pic(np.where(g < 130, 14, np.where(g > 170, 216, base))); m0, m1 = measure(O, paper), measure(O, paper, film=True)       # a print: black at 14, white at 216
+    ok(m0['black'] == m0['white'] == 0 and m1['black'] > 30 and m1['white'] > 20 and m1['black0'] == m0['black0'], f'tones piled at paper black and paper white count with a film only: {m0["black"]}, {m0["white"]} without, {m1["black"]}, {m1["white"]} with')
     v, _, m = levels(base * 2.2); ok(v['white'] == 'warn' and m['white'] > 40 and v['black'] == 'ok', f'a blown frame: {v}, white {m["white"]}')
     v, _, m = levels(base + np.array([0, 0, 60])); ok(v['cast'] == 'bad' and v['worst'] == 'bad', f'a strong blue cast: {v}, cast {m["cast"]}')
     v, _, m = levels(base * 1.3); ok(v['cast'] == 'ok', f'more of the same colour is not a cast: {v}, cast {m["cast"]}')

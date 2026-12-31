@@ -147,3 +147,4 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
 .curve svg .grid{stroke:var(--line);stroke-width:.4;fill:none}
 .curve svg polyline{stroke:var(--text);stroke-width:1;fill:none}
 .curve svg circle{fill:var(--amber);stroke:#000;stroke-width:.5;cursor:grab}
+#clipov{pointer-events:none;opacity:.85}
