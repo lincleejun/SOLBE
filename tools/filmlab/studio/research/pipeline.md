@@ -68,6 +68,10 @@ LightCraft's memory stayed near 200 MB over 30 photos at 1800 px and reached 2.2
 
 **LightCraft's crop.** LightCraft only straightens (its largest inscribed frame is the same zoom as `finish.angle`: 1.127 at 5° on 3:2 in both). The crop stays a cut from the finished picture by `solbe-film --finish`, so a preview and an export are the same pixels and the vignette does not move when the crop does. Difference from the recipes: their vignette is centred on the crop.
 
+## After the merge with `filmlab` (RAW decode changes by another builder)
+
+The numbers above were measured before `filmlab` turned Apple's shadow bias off for DxO's linear DNGs (it kept the eagle's body from going to exact black). With it off the eagle's DNG renders flatter and greyer through this pipeline: recipe numbers, 1800 px, ΔE 5.9 and ΔL +5.3 against the accepted final; with Apple's default bias (`raw.shadowBias` 5) ΔE 3.0 and ΔL +1.0, but the body is exact black again and a subject mask has nothing to lift. Lowering the baseline for that file to +0.5 EV with the bias off gives ΔE 4.0, ΔL +1.8. Not settled here: it is a choice between a truer neutral and recoverable shadows for DxO files, and it belongs with the decode. The two ARW files are unchanged (ΔL +0.1 and −2.0 through the daemon). The side-by-side in `evidence/engine2-accepted-vs-filmlab.jpg` is the merged code.
+
 ## Not measured, and known gaps
 
 - One camera body. Ricoh DNG, phone HEIC and other cameras were not compared against accepted finals.
