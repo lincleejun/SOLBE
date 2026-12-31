@@ -759,7 +759,10 @@ public enum ProRAWDecoder {
         let nativeScaleFactor: Float
         if let maxEdge = maxLongEdge, maxEdge > 0, nativeLongEdge > maxEdge {
             let scale = Float(Double(maxEdge) / Double(nativeLongEdge))
-            nativeScaleFactor = max(0.01, min(1.0, scale))
+            // Below about a quarter size the system decoder lets sensor rows outside the picture into the
+            // first row (a magenta line across a bright sky on Sony ARW at 440 and 700 px). Decode no smaller
+            // than a quarter and let the Lanczos step below do the rest.
+            nativeScaleFactor = max(0.25, min(1.0, scale))
         } else {
             nativeScaleFactor = 1.0
         }

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""filmlab: a local photo library and film darkroom in the browser, built on solbe-film.
+"""filmlabd: the filmlab daemon. A photo library and film darkroom behind a local JSON API.
 
-    python3 tools/filmlab/filmlab.py serve [folder] [--port 8795] [--no-open]
+    python3 tools/filmlab/filmlabd.py [--port 8795]        (or: tools/filmlab/filmlab daemon start)
 
-Projects, ratings, edits and presets live in ~/Library/Application Support/filmlab/filmlab.db.
-Originals are referenced where they are and never written to. Previews are a cache in
-~/.cache/filmlab that can be deleted. Everything the page does is a JSON call (README.md).
+It owns the library, renders through solbe-film and runs the AI jobs. Clients are separate: the web page in
+web/, the `filmlab` command line, and anything else that speaks the API (GET /api/describe lists it,
+GET /api/events streams changes). Data: ~/Library/Application Support/filmlab/filmlab.db. Originals are
+referenced where they are and never written to. Previews are a cache in ~/.cache/filmlab.
 """
-import argparse, hashlib, json, os, re, sqlite3, subprocess, sys, threading, time, webbrowser
+import argparse, atexit, hashlib, json, os, re, signal, sqlite3, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -82,7 +83,30 @@ SCHEMA = [
         dict(path='scanner.chroma_nr_amount', label='抑制量', min=0, max=1, step=0.02, when='scan'),
     ]),
 ]
+SCHEMA.append(('成片微调', [      # after the film, on the finished picture (solbe-film "finish")
+    dict(path='finish.shadows', label='阴影（+ 提亮暗部）', min=-1, max=1, step=0.02, default=0),
+    dict(path='finish.highlights', label='压高光', min=0, max=1, step=0.02, default=0),
+    dict(path='finish.contrast', label='对比', min=0.5, max=1.5, step=0.01, default=1),
+    dict(path='finish.saturation', label='饱和度', min=0, max=2, step=0.02, default=1),
+    dict(path='finish.vibrance', label='自然饱和度', min=-1, max=1, step=0.02, default=0),
+    dict(path='finish.bw', label='黑白', kind='bool', default=False),
+    dict(path='finish.vignette', label='暗角', min=0, max=1, step=0.02, default=0),
+    dict(path='finish.angle', label='拉直（度）', min=-15, max=15, step=0.1, default=0),
+]))
 ITEMS = {i['path']: i for _, g in SCHEMA for i in g}
+# starting points shipped with the tool; my own recipes, to be judged by eye
+BUILTINS = [
+    ('清透人像', dict(film='kodak_portra_160', ev=0.3, p={'finish.shadows': 0.25, 'finish.contrast': 0.95})),
+    ('暖调日常', dict(film='kodak_gold_200', p={'wb.temp': 300})),
+    ('浓郁风光', dict(film='kodak_ektar_100', p={'finish.highlights': 0.2, 'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.6})),
+    ('电影日光', dict(film='kodak_vision3_250d', p={'film_render.halation.halation_amount': 1.5})),
+    ('夜色光晕', dict(film='kodak_vision3_500t', p={'film_render.halation.halation_amount': 2.2, 'film_render.halation.boost_ev': 1})),
+    ('中性反转', dict(film='fujifilm_provia_100f')),
+    ('细腻中画幅', dict(film='kodak_portra_400', mm=70, p={'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.5})),
+    ('柔焦', dict(film='fujifilm_pro_400h', p={'camera.diffusion_filter.active': True, 'camera.diffusion_filter.strength': 0.8})),
+    ('经典黑白', dict(film='kodak_portra_400', p={'finish.bw': True, 'finish.contrast': 1.15})),
+    ('高调黑白', dict(film='kodak_portra_160', ev=0.5, p={'finish.bw': True, 'finish.shadows': 0.3})),
+]
 LOOK_KEYS = ('ev', 'mm')
 SURFACE = 'settings.apply_hanatos2025_adaptation_surface'
 
@@ -90,7 +114,10 @@ lock = threading.RLock()
 gpu = threading.Semaphore(4)            # solbe-film processes at once
 busy = {}                               # cache file -> Lock, so one image is rendered once
 JOB = dict(export=None, ai=None)        # background work the page polls
-FILMS, PAPERS, DEFAULTS, RENDERS = [], [], {}, [0]
+FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0], [0]
+
+
+def bump(): REV[0] += 1          # something changed: clients on /api/events reload
 
 
 # ---- store ----------------------------------------------------------------------------------
@@ -128,7 +155,7 @@ def row(r): return dict(id=r['id'], name=r['name'], path=r['path'], meta=json.lo
                         raw=Path(r['path']).suffix.lower() in RAW)
 
 
-def export_settings(): return kv('export') or dict(format='jpg', quality=0.94, long_edge=0, p3=False, out=str(Path.home() / 'Pictures/filmlab'))
+def export_settings(): return {**dict(format='jpg', quality=0.94, long_edge=0, p3=False, border=0, out=str(Path.home() / 'Pictures/filmlab')), **(kv('export') or {})}
 
 
 def state(project=None):
@@ -139,7 +166,8 @@ def state(project=None):
     assets = [row(r) for r in c.execute('SELECT * FROM asset WHERE project_id=? ORDER BY name COLLATE NOCASE', (project,))] if projects else []
     presets = [dict(id=r['id'], name=r['name'], look=json.loads(r['look'])) for r in c.execute('SELECT * FROM preset ORDER BY created')]
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
-                schema=[dict(group=g, items=i) for g, i in SCHEMA], job=JOB, export=export_settings())
+                schema=[dict(group=g, items=i) for g, i in SCHEMA], job=JOB, export=export_settings(), rev=REV[0],
+                builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS])
 
 
 # ---- import ---------------------------------------------------------------------------------
@@ -265,24 +293,30 @@ def base_args(L): return ['--film', L['film']] + (['--scan', '--scanner', L['sca
 
 def patch_file(L):
     """the solbe-film --params file for this look's p values"""
-    params, raw, wb = {}, {}, {}
+    params, raw, wb, finish = {}, {}, {}, {}
     for k, v in L['p'].items():
         if k.startswith('raw.'): raw[k[4:]] = v
         elif k.startswith('wb.'): wb[k[3:]] = v
+        elif k.startswith('finish.'): finish[k[7:]] = v
         else:
             d = params; *parents, leaf = k.split('.')
             for part in parents: d = d.setdefault(part, {})
             d[leaf] = v
-    body = json.dumps({k: v for k, v in dict(params=params, raw=raw, wb=wb).items() if v}, sort_keys=True)
+    return json_file({k: v for k, v in dict(params=params, raw=raw, wb=wb, finish=finish).items() if v})
+
+
+def json_file(obj):
+    body = json.dumps(obj, sort_keys=True)
     f = CACHE / 'patches' / (hashlib.sha1(body.encode()).hexdigest()[:16] + '.json')
     if not f.exists(): f.parent.mkdir(parents=True, exist_ok=True); f.write_text(body)
     return f
 
 
-def command(src, dst, L, long_edge=None, crop=True, extra=()):
+def command(src, dst, L, long_edge=None, crop=True, extra=(), angle=0):
     c = [str(BIN), str(src), '-o', str(dst), *extra]
     if long_edge: c += ['--long-edge', str(long_edge)]
-    if not L: return c + ['--no-film', '--no-auto-exposure']      # the file as it is; for RAW, a plain decode at the shot exposure
+    if not L:                                                     # the file as it is; for RAW, a plain decode at the shot exposure
+        return c + ['--no-film', '--no-auto-exposure'] + (['--params', str(json_file(dict(finish=dict(angle=angle))))] if angle else [])
     c += base_args(L) + ['--ev', str(L['ev']), '--film-mm', str(L['mm']), '--params', str(patch_file(L))]
     if crop and L.get('crop'): c += ['--crop', ','.join(map(str, L['crop']))]
     return c
@@ -307,15 +341,16 @@ def defaults(L):
     return DEFAULTS[k]
 
 
-def preview(a, L, size):
+def preview(a, L, size, angle=0):
+    """angle only matters without a look: the reference image turned to line up with a straightened edit"""
     src = Path(a['path']); st = src.stat()
-    name = hashlib.sha1(f'3|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{size}'.encode()).hexdigest()[:20] + '.jpg'
+    name = hashlib.sha1(f'5|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name
     with lock: one = busy.setdefault(out, threading.Lock())
     with one:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.jpg')
-            run(command(src, tmp, L, SIZES[size], crop=False)); tmp.replace(out)
+            run(command(src, tmp, L, SIZES[size], crop=False, angle=angle)); tmp.replace(out)
             RENDERS[0] += 1
             if RENDERS[0] % 300 == 0: threading.Thread(target=prune, daemon=True).start()
     with lock: busy.pop(out, None)
@@ -373,11 +408,11 @@ def export(ids, o):
     for a in rows:
         try:
             L = json.loads(a['edit'] or 'null'); f = export_name(a, L, o['format'], out, twins)
-            extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else [])
+            extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else []) + (['--border', str(o['border'])] if o.get('border') else [])
             run(command(a['path'], f, L, extra=extra)); job['files'].append(str(f))
         except Exception as e: job['failed'].append(f'{a["name"]}: {e}')
-        job['done'] += 1
-    job['running'] = False
+        job['done'] += 1; bump()
+    job['running'] = False; bump()
 
 
 # ---- AI -------------------------------------------------------------------------------------
@@ -413,6 +448,65 @@ def recommend(a):
     return r
 
 
+def lab_stats(jpg):
+    """brightness and colour of a picture as nine numbers: Lab means, spreads, and three lightness percentiles"""
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError: raise ValueError('追色需要 numpy 和 Pillow：pip3 install numpy pillow')
+    im = Image.open(jpg).convert('RGB'); im.thumbnail((256, 256))
+    a = np.asarray(im, dtype=np.float64) / 255
+    lin = np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055) ** 2.4)
+    xyz = lin @ np.array([[.4124, .3576, .1805], [.2126, .7152, .0722], [.0193, .1192, .9505]]).T / np.array([.9505, 1, 1.089])
+    f = np.where(xyz > .008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    L, A, B = 116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])
+    return np.array([L.mean(), A.mean(), B.mean(), L.std(), A.std(), B.std(), *np.percentile(L, [5, 50, 95])])
+
+
+def match(ids, ref):
+    """pick the stock and settings whose result is closest to a reference picture in overall brightness and colour.
+    Fitted on the first photo, applied to all of them. It compares statistics, not places in the frame."""
+    job = JOB['ai'] = dict(kind='match', total=5, done=0, failed=[], running=True, say='')
+    try:
+        ref = Path(ref).expanduser()
+        if not ref.is_file(): raise ValueError(f'找不到参考图：{ref}')
+        a = asset(ids[0]); jpg = CACHE / 'refs' / (hashlib.sha1(f'{ref}|{ref.stat().st_mtime_ns}'.encode()).hexdigest()[:16] + '.jpg')
+        if not jpg.exists(): jpg.parent.mkdir(parents=True, exist_ok=True); run(command(ref, jpg, None, 440))
+        target = lab_stats(jpg); weight = [1, 2, 2, 1, 1.5, 1.5, .5, .5, .5]
+        def score(q): return float((((lab_stats(preview(a, look_of(q), 'sm')) - target) * weight) ** 2).sum() ** .5)
+        def scores(qs):
+            out = [None] * len(qs)
+            def one(i): out[i] = score(qs[i])
+            parallel(one, range(len(qs))); return out
+        before = float((((lab_stats(preview(a, json.loads(a['edit'] or 'null'), 'sm')) - target) * weight) ** 2).sum() ** .5)
+        films = [dict(film=f['id'], ev=0, p={}) for f in FILMS if 'push' not in f['id']]
+        fs = scores(films); best = min(range(len(films)), key=fs.__getitem__); q, cur = films[best], fs[best]; job['done'] = 1; bump()
+        knobs = [('ev', .5), ('finish.saturation', .25), ('finish.contrast', .12), ('finish.shadows', .3), ('finish.highlights', .3)]
+        if Path(a['path']).suffix.lower() in RAW: knobs += [('wb.temp', 600), ('wb.tint', 15)]
+        def moved(q, k, d):
+            n = dict(q, p=dict(q['p'])); i = ITEMS[k]; v = (q['ev'] if k == 'ev' else q['p'].get(k, i['default'])) + d
+            v = min(max(v, i['min']), i['max'])
+            if k == 'ev': n['ev'] = v
+            else: n['p'][k] = v
+            return n
+        for rnd in range(4):                                        # try every knob both ways, keep what helps, then halve the steps
+            tries = [(k, sgn * step / 2 ** rnd) for k, step in knobs for sgn in (1, -1)]
+            got = scores([moved(q, k, d) for k, d in tries]); good = {}
+            for (k, d), sc in zip(tries, got):
+                if sc < cur - .05 and sc < good.get(k, (None, cur))[1]: good[k] = (d, sc)
+            if good:
+                both = q
+                for k, (d, _) in good.items(): both = moved(both, k, d)
+                one_k, (one_d, one_sc) = min(good.items(), key=lambda kv_: kv_[1][1]); sc = score(both)
+                q, cur = (both, sc) if sc < one_sc else (moved(q, one_k, one_d), one_sc)
+            job['done'] = 2 + rnd; bump()
+        set_edit(ids, patch=q)
+        job['say'] = (f'最接近参考图的是 {next(f["name"] for f in FILMS if f["id"] == q["film"])}。和参考图的差距从 {before:.1f} 降到 {cur:.1f}'
+                      f'（越小越像；只比整体的亮度和色调，不比画面里的具体位置）。已用到 {len(ids)} 张上，可以存成预设。')
+    except Exception as e: job['failed'].append(str(e)); job['say'] = f'追色没做成：{e}'
+    job['done'] = job['total']; job['running'] = False; bump()
+
+
 def auto(ids):
     """recommend for each photo and apply the first pick; three at a time"""
     job = JOB['ai'] = dict(kind='auto', total=len(ids), done=0, failed=[], running=True, say='')
@@ -423,10 +517,10 @@ def auto(ids):
                 r = recommend(asset(i))
                 if r['picks']: set_edit([i], patch=dict(film=r['picks'][0]['film']))
             except Exception as e: job['failed'].append(f'{i}: {e}')
-            job['done'] += 1
+            job['done'] += 1; bump()
     parallel(one, ids)
     job['say'] = f'给 {len(ids) - len(job["failed"])} 张照片各选了一种胶片' + (f'，{len(job["failed"])} 张没成：{job["failed"][0]}' if job['failed'] else '')
-    job['running'] = False
+    job['running'] = False; bump()
 
 
 def instruct(text, ids, project):
@@ -476,7 +570,7 @@ p 里可用的参数路径：
                 threading.Thread(target=export, args=(ids_, export_settings()), daemon=True).start(); done.append(f'导出 {len(ids_)} 张')
         job['say'] = (r.get('say') or '') + ('（' + '，'.join(done) + '）' if done else '（没有改动）')
     except Exception as e: job['failed'].append(str(e)); job['say'] = f'没做成：{e}'
-    job['done'] = 1; job['running'] = False
+    job['done'] = 1; job['running'] = False; bump()
 
 
 # ---- http -----------------------------------------------------------------------------------
@@ -484,23 +578,45 @@ p 里可用的参数路径：
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
+    def cors(self):                     # other local front ends (a dev server, a desktop shell) may call the API
+        o = self.headers.get('Origin') or ''
+        if re.fullmatch(r'https?://(127\.0\.0\.1|localhost)(:\d+)?', o):
+            self.send_header('Access-Control-Allow-Origin', o); self.send_header('Vary', 'Origin')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type'); self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+
+    def do_OPTIONS(self): self.send_response(204); self.cors(); self.send_header('Content-Length', '0'); self.end_headers()
+
+    def events(self):
+        """server-sent events: one line whenever the library or a job moves, so every client stays current without polling"""
+        self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Cache-Control', 'no-store'); self.cors(); self.end_headers()
+        last = None
+        try:
+            while True:
+                now = json.dumps(dict(rev=REV[0], job=JOB), ensure_ascii=False)
+                if now != last: self.wfile.write(f'data: {now}\n\n'.encode()); self.wfile.flush(); last = now
+                time.sleep(.4)
+        except (BrokenPipeError, ConnectionResetError, OSError): pass
+
     def send(self, code, body, ctype='application/json'):
         if not isinstance(body, bytes): body = json.dumps(body, ensure_ascii=False).encode()
-        self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body)))
+        self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body))); self.cors()
         self.send_header('Cache-Control', 'max-age=86400' if ctype == 'image/jpeg' else 'no-store')
         self.end_headers(); self.wfile.write(body)
 
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
-            if u.path == '/': return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+            if u.path == '/': return self.send(200, (HERE / 'web/index.html').read_bytes(), 'text/html; charset=utf-8')
+            if u.path == '/api/events': return self.events()
+            if u.path == '/api/describe': return self.send(200, describe())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
             if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look']))))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
-                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm').read_bytes(), 'image/jpeg')
+                angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1)
+                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle).read_bytes(), 'image/jpeg')
             self.send(404, dict(error='没有这个地址'))
         except Exception as e: self.send(400, dict(error=str(e)))
 
@@ -537,41 +653,64 @@ class H(BaseHTTPRequestHandler):
                 if JOB['export'] and JOB['export']['running']: raise ValueError('上一次导出还没完')
                 ids = ids_of(b)
                 if not ids: raise ValueError('没有选照片')
-                o = {**export_settings(), **{k: b[k] for k in ('format', 'quality', 'long_edge', 'p3', 'out') if k in b}}
+                o = {**export_settings(), **{k: b[k] for k in ('format', 'quality', 'long_edge', 'p3', 'border', 'out') if k in b}}
                 if o['format'] not in ('jpg', 'tiff', 'heic', 'png'): raise ValueError('格式只能是 jpg、tiff、heic、png')
-                o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); kv('export', o)
+                o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); o['border'] = min(max(float(o.get('border') or 0), 0), 20); kv('export', o)
                 threading.Thread(target=export, args=(ids, o), daemon=True).start(); time.sleep(.05)
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
-            elif p in ('/api/ai/auto', '/api/ai/command'):
+            elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
                 if JOB['ai'] and JOB['ai']['running']: raise ValueError('AI 还在忙上一件事')
-                if p.endswith('auto'): threading.Thread(target=auto, args=(ids_of(b),), daemon=True).start()
+                if p == '/api/match':
+                    if not ids_of(b): raise ValueError('没有选照片')
+                    threading.Thread(target=match, args=(ids_of(b), b['ref']), daemon=True).start()
+                elif p.endswith('auto'): threading.Thread(target=auto, args=(ids_of(b),), daemon=True).start()
                 else: threading.Thread(target=instruct, args=(b['text'], ids_of(b), project), daemon=True).start()
                 time.sleep(.05)
             else: return self.send(404, dict(error='没有这个地址'))
-            self.send(200, {**state(project), **extra})
+            bump(); self.send(200, {**state(project), **extra})
         except Exception as e: self.send(400, dict(error=str(e)))
+
+
+def describe():
+    """the API in a form a program or an AI can read"""
+    E = lambda m, path, body, does: dict(method=m, path=path, body=body, does=does)
+    return dict(name='filmlab', api=1, note='POST needs Content-Type: application/json and returns the new state. Edits are "looks"; previews are never cropped.',
+        look=dict(film='kodak_gold_200', scan=False, print='kodak_portra_endura', scanner='drum', ev=0.3, mm=35,
+                  p={'wb.temp': 300, 'finish.shadows': 0.2}, crop=[0.1, 0.1, 0.8, 0.8]),
+        endpoints=[
+            E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
+            E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
+            E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
+            E('GET', '/api/defaults?look=<JSON>', None, 'default of every schema path for that film and paper or scanner'),
+            E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
+            E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
+            E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),
+            E('POST', '/api/remove', '{ids}', 'take photos out of the project; files stay'),
+            E('POST', '/api/edit', '{ids, look|null} | {ids, patch}', 'replace or clear the edit, or merge keys onto each photo\'s own edit'),
+            E('POST', '/api/rate', '{ids, rating:0-5, flag:1|0|-1}', 'stars and keep/reject'),
+            E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
+            E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
+            E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
+            E('POST', '/api/ai/command', '{text, ids}', 'one sentence to operations; watch job.ai'),
+            E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
+            E('POST', '/api/ai/recommend', '{id}', 'three stocks for one photo with reasons'),
+        ], schema=[dict(group=g, items=i) for g, i in SCHEMA])
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument('cmd', choices=['serve']); a.add_argument('dir', nargs='?', help='import this folder into a project named after it, and open it')
-    a.add_argument('--port', type=int, default=8795); a.add_argument('--no-open', action='store_true')
+    a.add_argument('--port', type=int, default=8795)
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
-    if a.dir:
-        d = Path(a.dir).expanduser().resolve(); c = db()
-        r = c.execute('SELECT id FROM project WHERE name=?', (d.name,)).fetchone()
-        pid = r['id'] if r else c.execute('INSERT INTO project(name, created) VALUES(?,?)', (d.name, time.time())).lastrowid
-        c.commit(); kv('project', pid)
-        try: import_(pid, [d])
-        except ValueError as e: sys.exit(str(e))
     for port in range(a.port, a.port + 20):
         try: srv = ThreadingHTTPServer(('127.0.0.1', port), H); break
         except OSError: continue
     else: sys.exit(f'{a.port} 起的 20 个端口都被占用')
-    url = f'http://127.0.0.1:{port}/'
-    print(f'filmlab：{url}   （Ctrl-C 退出）', flush=True)
-    if not a.no_open: webbrowser.open(url)
+    url = f'http://127.0.0.1:{port}/'; info = HOME / 'daemon.json'
+    HOME.mkdir(parents=True, exist_ok=True); info.write_text(json.dumps(dict(pid=os.getpid(), port=port, url=url, started=time.time())))
+    atexit.register(lambda: info.unlink(missing_ok=True) if info.exists() and json.loads(info.read_text()).get('pid') == os.getpid() else None)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))          # so `filmlab daemon stop` leaves no stale daemon.json
+    print(f'filmlabd：{url}   （Ctrl-C 退出）', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
 

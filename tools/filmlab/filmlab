@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""filmlab: command line client of the filmlab daemon. Everything goes through the same JSON API the web page uses.
+
+    filmlab daemon start|stop|status          the daemon is started for you when a command needs it
+    filmlab open                              the web page
+    filmlab status | projects | films | knobs | presets | describe
+    filmlab project use <id or name> | project new <name>
+    filmlab import <folder or file>... [--new] [--flat]
+    filmlab ls [PHOTOS] [--json]
+    filmlab edit PHOTOS [--film ID] [--ev N] [--set path=value]... [--preset NAME] [--print ID | --scan [--scanner ID]] [--crop x,y,w,h] [--clear]
+    filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
+    filmlab preset save <name> --from <photo> | preset rm <name>
+    filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
+    filmlab auto PHOTOS                       the AI picks a stock for each photo
+    filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
+    filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR]
+    filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
+    filmlab api GET|POST <path> [json]        anything else in the API
+
+PHOTOS: ids, file names or globs, or all | edited | unedited | keep | rejected | stars>=N, separated by commas.
+Add --json to any command for the raw answer.
+"""
+import fnmatch, json, os, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, webbrowser
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+HOME = Path(os.environ.get('FILMLAB_HOME', Path.home() / 'Library/Application Support/filmlab'))
+INFO = HOME / 'daemon.json'
+
+
+def die(msg): sys.exit('filmlab: ' + str(msg))
+
+
+def info():
+    """the running daemon's {pid, port, url}, or None"""
+    try: d = json.loads(INFO.read_text()); os.kill(d['pid'], 0); return d
+    except (OSError, ValueError, KeyError): return None
+
+
+def start():
+    d = info()
+    if d: return d
+    HOME.mkdir(parents=True, exist_ok=True)
+    subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py')], stdout=open(HOME / 'daemon.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)
+    for _ in range(100):
+        time.sleep(.1); d = info()
+        if d:
+            try: urllib.request.urlopen(d['url'] + 'api/describe', timeout=2); return d
+            except OSError: pass
+    die(f'守护进程没起来，看 {HOME / "daemon.log"}')
+
+
+def api(path, body=None, raw=False):
+    url = start()['url'].rstrip('/') + path
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers={'Content-Type': 'application/json'} if body is not None else {})
+    try:
+        with urllib.request.urlopen(req, timeout=900) as r: data = r.read()
+    except urllib.error.HTTPError as e:
+        try: die(json.loads(e.read())['error'])
+        except (ValueError, KeyError): die(e)
+    return data if raw else json.loads(data)
+
+
+def pick(state, spec):
+    """PHOTOS -> assets"""
+    out, seen = [], set()
+    for tok in (t.strip() for t in spec.split(',') if t.strip()):
+        A = state['assets']
+        if tok == 'all': m = A
+        elif tok == 'edited': m = [a for a in A if a['edit']]
+        elif tok == 'unedited': m = [a for a in A if not a['edit']]
+        elif tok == 'keep': m = [a for a in A if a['flag'] == 1]
+        elif tok == 'rejected': m = [a for a in A if a['flag'] == -1]
+        elif tok.startswith('stars>='): m = [a for a in A if a['rating'] >= int(tok[7:])]
+        elif tok.startswith('stars='): m = [a for a in A if a['rating'] == int(tok[6:])]
+        elif tok.isdigit(): m = [a for a in A if a['id'] == int(tok)]
+        else: m = [a for a in A if fnmatch.fnmatch(a['name'].lower(), tok.lower())]
+        if not m: die(f'没有照片符合“{tok}”')
+        for a in m:
+            if a['id'] not in seen: seen.add(a['id']); out.append(a)
+    return out
+
+
+def opt(args, name, default=None, flag=False):
+    if name not in args: return False if flag else default
+    i = args.index(name)
+    if flag: args.pop(i); return True
+    if i + 1 >= len(args): die(f'{name} 后面要有值')
+    v = args[i + 1]; del args[i:i + 2]; return v
+
+
+def value(s):
+    if s in ('true', 'false'): return s == 'true'
+    try: return float(s) if '.' in s or 'e' in s.lower() else int(s)
+    except ValueError: return s
+
+
+def table(state, assets):
+    films = {f['id']: f['name'] for f in state['films']}
+    for a in assets:
+        e = a['edit']
+        print(f"{a['id']:>5}  {'★' * a['rating']:<5} {'留' if a['flag'] == 1 else '汰' if a['flag'] == -1 else ' '}  {a['name'][:34]:<34}  "
+              + (films[e['film']] + (f"  ev {e['ev']:+g}" if e['ev'] else '') + (f"  {len(e['p']) - 1} 项调整" if len(e['p']) > 1 else '') + ('  已裁切' if e.get('crop') else '') if e else '—'))
+
+
+def wait(kind, quiet=False):
+    """follow a background job to its end; returns the final state"""
+    shown = None
+    while True:
+        s = api('/api/state'); j = s['job'][kind]
+        if not j: return s
+        line = f"{j['done']}/{j['total']}"
+        if not quiet and line != shown and j['running']: print('  ' + line, file=sys.stderr); shown = line
+        if not j['running']: return s
+        time.sleep(.6)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ('-h', '--help', 'help'): print(__doc__.strip()); return
+    as_json = opt(args, '--json', flag=True); cmd, rest = args[0], args[1:]
+    out = lambda s: print(json.dumps(s, ensure_ascii=False, indent=1))
+
+    if cmd == 'daemon':
+        sub = rest[0] if rest else 'status'; d = info()
+        if sub == 'start': d = start(); print(d['url'])
+        elif sub == 'stop':
+            if d: os.kill(d['pid'], signal.SIGTERM); print('已停止')
+            else: print('没有在运行')
+        elif sub == 'status': print(f"在运行：{d['url']}（pid {d['pid']}）" if d else '没有在运行')
+        else: die('daemon start|stop|status')
+        return
+    if cmd == 'open': webbrowser.open(start()['url']); return
+    if cmd == 'describe': return out(api('/api/describe'))
+    if cmd == 'api':
+        if len(rest) < 2: die('api GET|POST <path> [json]')
+        return out(api(rest[1], json.loads(rest[2]) if len(rest) > 2 else ({} if rest[0].upper() == 'POST' else None)))
+
+    s = api('/api/state')
+    if cmd == 'status':
+        if as_json: return out(dict(daemon=info(), project=s['project'], photos=len(s['assets']), job=s['job']))
+        p = next((p for p in s['projects'] if p['id'] == s['project']), None)
+        print(f"守护进程 {info()['url']}\n项目 {p['name'] if p else '（还没有）'}：{len(s['assets'])} 张，已修 {sum(1 for a in s['assets'] if a['edit'])}，留用 {sum(1 for a in s['assets'] if a['flag'] == 1)}")
+    elif cmd == 'projects':
+        if as_json: return out(s['projects'])
+        for p in s['projects']: print(f"{'*' if p['id'] == s['project'] else ' '} {p['id']:>3}  {p['name']}（{p['count']}）")
+    elif cmd == 'project':
+        if len(rest) < 2: die('project use <id or name> | project new <name>')
+        if rest[0] == 'new': s = api('/api/project', dict(name=rest[1]))
+        else:
+            p = next((p for p in s['projects'] if str(p['id']) == rest[1] or p['name'] == rest[1]), None) or die(f'没有这个项目：{rest[1]}')
+            s = api('/api/project', dict(id=p['id']))
+        print(f"当前项目：{next(p['name'] for p in s['projects'] if p['id'] == s['project'])}")
+    elif cmd == 'films':
+        if as_json: return out(s['films'])
+        for f in s['films']: print(f"{f['id']:<26} {f['group']}  {f['name']}  {f['note']}")
+    elif cmd == 'knobs':
+        if as_json: return out(s['schema'])
+        for g in s['schema']:
+            print(g['group'])
+            for i in g['items']: print(f"  {i['path']:<52} {i['label']}" + (f"  {i['min']}…{i['max']}" if 'min' in i else ''))
+    elif cmd == 'presets':
+        if as_json: return out(dict(presets=s['presets'], builtins=s['builtins']))
+        for p in s['presets']: print(f"  {p['name']}")
+        for p in s['builtins']: print(f"  {p['name']}（内置）")
+    elif cmd == 'import':
+        new, flat = opt(rest, '--new', flag=True), opt(rest, '--flat', flag=True)
+        if not rest: die('import <folder or file>...')
+        s = api('/api/import', dict(paths=[str(Path(p).expanduser().resolve()) for p in rest], recursive=not flat, new=new))
+        if as_json: return out(dict(found=s['found'], imported=s['imported'], project=s['project']))
+        print(f"找到 {s['found']} 张，新加入 {s['imported']} 张，项目里现在 {len(s['assets'])} 张")
+    elif cmd == 'ls':
+        A = pick(s, rest[0]) if rest else s['assets']
+        out(A) if as_json else table(s, A)
+    elif cmd == 'edit':
+        if not rest: die('edit PHOTOS ...')
+        ids = [a['id'] for a in pick(s, rest[0])]; rest = rest[1:]
+        if opt(rest, '--clear', flag=True): s = api('/api/edit', dict(ids=ids, look=None))
+        else:
+            patch = {}; name = opt(rest, '--preset')
+            if name:
+                p = next((p for p in s['presets'] + s['builtins'] if p['name'] == name), None) or die(f'没有这个预设：{name}')
+                patch = dict(p['look'])
+            for k, cast in (('film', str), ('ev', float), ('print', str), ('scanner', str)):
+                v = opt(rest, '--' + k)
+                if v is not None: patch[k] = cast(v)
+            if opt(rest, '--scan', flag=True): patch['scan'] = True
+            if 'print' in patch: patch['scan'] = False
+            c = opt(rest, '--crop')
+            if c: patch['crop'] = [float(x) for x in c.split(',')]
+            p = dict(patch.get('p') or {})
+            while '--set' in rest:
+                kv = opt(rest, '--set'); k, _, v = kv.partition('=')
+                known = {i['path'] for g in s['schema'] for i in g['items']}
+                if k not in known: die(f'没有这个参数：{k}。filmlab knobs 列出全部')
+                if k in ('ev', 'mm'): patch[k] = value(v)
+                else: p[k] = value(v)
+            if p: patch['p'] = p
+            if rest: die(f'不认识的参数：{" ".join(rest)}')
+            if not patch: die('没有要改的东西；看 filmlab --help')
+            s = api('/api/edit', dict(ids=ids, patch=patch))
+        A = [a for a in s['assets'] if a['id'] in ids]
+        out(A) if as_json else table(s, A)
+    elif cmd == 'rate':
+        if not rest: die('rate PHOTOS [--stars N] [--flag keep|reject|none]')
+        ids = [a['id'] for a in pick(s, rest[0])]; stars, flag = opt(rest, '--stars'), opt(rest, '--flag')
+        body = dict(ids=ids)
+        if stars is not None: body['rating'] = int(stars)
+        if flag is not None: body['flag'] = dict(keep=1, reject=-1, none=0).get(flag) if flag in ('keep', 'reject', 'none') else die('--flag keep|reject|none')
+        s = api('/api/rate', body); A = [a for a in s['assets'] if a['id'] in ids]
+        out(A) if as_json else table(s, A)
+    elif cmd == 'preset':
+        if len(rest) >= 2 and rest[0] == 'save':
+            src = opt(rest, '--from') or die('preset save <name> --from <photo>'); a = pick(s, src)[0]
+            if not a['edit']: die(f'{a["name"]} 还没有效果')
+            api('/api/preset', dict(name=rest[1], look=a['edit'])); print(f'已保存预设：{rest[1]}')
+        elif len(rest) >= 2 and rest[0] == 'rm':
+            p = next((p for p in s['presets'] if p['name'] == rest[1]), None) or die(f'没有这个预设：{rest[1]}')
+            api('/api/preset', dict(id=p['id'], delete=True)); print(f'已删除预设：{rest[1]}')
+        else: die('preset save <name> --from <photo> | preset rm <name>')
+    elif cmd in ('match', 'auto', 'ai'):
+        if cmd == 'ai':
+            if not rest: die('ai "<one sentence>" [PHOTOS]')
+            ids = [a['id'] for a in pick(s, rest[1])] if len(rest) > 1 else []
+            api('/api/ai/command', dict(text=rest[0], ids=ids))
+        else:
+            if not rest: die(f'{cmd} PHOTOS ...')
+            ids = [a['id'] for a in pick(s, rest[0])]
+            if cmd == 'match': api('/api/match', dict(ids=ids, ref=str(Path(opt(rest, '--ref') or die('match PHOTOS --ref <picture>')).expanduser().resolve())))
+            else: api('/api/ai/auto', dict(ids=ids))
+        s = wait('ai', as_json); j = s['job']['ai']
+        if as_json: return out(j)
+        print(j['say'])
+        if j['failed']: sys.exit(1)
+        if ids: table(s, [a for a in s['assets'] if a['id'] in ids])
+    elif cmd == 'export':
+        if not rest: die('export PHOTOS ...')
+        ids = [a['id'] for a in pick(s, rest[0])]; body = dict(ids=ids)
+        for k, key, cast in (('--format', 'format', str), ('--long-edge', 'long_edge', int), ('--quality', 'quality', float), ('--border', 'border', float), ('--out', 'out', str)):
+            v = opt(rest, k)
+            if v is not None: body[key] = cast(v)
+        if opt(rest, '--p3', flag=True): body['p3'] = True
+        api('/api/export', body); j = wait('export', as_json)['job']['export']
+        if as_json: return out(j)
+        for f in j['files']: print(f)
+        for f in j['failed']: print('失败：' + f, file=sys.stderr)
+        if j['failed']: sys.exit(1)
+    elif cmd == 'render':
+        if not rest: die('render <photo> -o file.jpg [--size sm|lg|full] [--orig]')
+        a = pick(s, rest[0])[0]; o = opt(rest, '-o') or die('render 需要 -o <文件>')
+        q = urllib.parse.urlencode(dict(id=a['id'], size=opt(rest, '--size', 'lg'), look='orig' if opt(rest, '--orig', flag=True) else 'edit'))
+        Path(o).write_bytes(api('/img?' + q, raw=True)); print(o)
+    else: die(f'不认识的命令：{cmd}。filmlab --help 看用法')
+
+
+if __name__ == '__main__': main()

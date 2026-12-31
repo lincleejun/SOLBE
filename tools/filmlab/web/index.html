@@ -141,6 +141,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
       <button class="btn" data-act="paste" title="把复制的效果给选中的照片">粘贴效果</button>
       <select id="selPreset" aria-label="套用预设"></select>
       <button class="btn" data-act="auto" title="AI 给每张各选一种胶片">AI 定片</button>
+      <button class="btn" data-act="match" title="选一张参考图，自动选胶片和参数去贴近它的色调">追色</button>
       <button class="btn" data-act="clear">去掉效果</button>
       <button class="btn" data-act="pick">留用</button>
       <button class="btn" data-act="rej">淘汰</button>
@@ -176,6 +177,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
         </span>
         <span id="cropbar" hidden style="display:contents">
           <select id="ratio" aria-label="裁切比例"><option value="free">自由</option><option value="orig">原始比例</option><option value="1.5">3:2</option><option value="1.3333">4:3</option><option value="1">1:1</option><option value="1.7778">16:9</option><option value="1.25">5:4</option><option value="0.8">4:5</option><option value="0.6667">2:3</option><option value="0.5625">9:16</option></select>
+          <label class="dim" style="display:flex;align-items:center;gap:6px">拉直 <input type="range" id="angle" min="-15" max="15" step="0.1" style="width:150px;accent-color:var(--amber)"><output id="angleOut" style="width:42px;font:12px ui-monospace,Menlo,monospace"></output></label>
           <button class="btn" id="cropFull">不裁切</button>
           <button class="btn" id="cropCancel">取消</button>
           <button class="btn primary" id="cropOk">完成</button>
@@ -183,6 +185,8 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
       </div>
     </div>
     <aside>
+      <canvas id="hist" width="712" height="120" style="width:100%;height:60px;display:block;border-bottom:1px solid var(--line);background:#0a0908" title="直方图：灰色是亮度，彩线是红绿蓝"></canvas>
+      <div id="clip" class="dim" style="font-size:11.5px;padding:3px 12px;border-bottom:1px solid var(--line)"></div>
       <div id="tabs"><button data-t="films">胶片</button><button data-t="adjust">调整</button><button data-t="presets">预设</button><button data-t="ai">AI</button></div>
       <div class="pane" id="films"></div>
       <div class="pane" id="adjust" hidden></div>
@@ -219,6 +223,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
     <span class="dim">格式</span><div class="row"><select id="xFormat"><option value="jpg">JPEG</option><option value="tiff">TIFF 16 位</option><option value="heic">HEIC</option><option value="png">PNG 16 位</option></select><label class="dim">质量 <input type="number" id="xQuality" min="0.3" max="1" step="0.01" style="width:74px"></label></div>
     <span class="dim">长边</span><div class="row"><input type="number" id="xEdge" min="0" step="100" style="width:110px"><span class="dim">像素，0 = 原尺寸</span></div>
     <span class="dim">色彩</span><label><input type="checkbox" id="xP3"> Display P3（不勾是 sRGB）</label>
+    <span class="dim">白边</span><div class="row"><input type="number" id="xBorder" min="0" max="20" step="0.5" style="width:110px"><span class="dim">长边的百分之几，0 = 不加</span></div>
     <span class="dim">存到</span><div class="row"><input type="text" id="xOut" spellcheck="false"><button class="btn" id="xChoose">选择…</button></div>
   </div>
   <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”。已有同名文件时自动加序号，不覆盖。没有效果的照片按原样导出。</p>
@@ -236,6 +241,8 @@ const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 const film = id => st.films.find(f => f.id === id), byId = id => st.assets.find(a => a.id === id)
 const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
 const img = (id, look, size = 'sm') => `/img?id=${id}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
+const angleOf = l => l && l.p['finish.angle'] || 0
+const orig = (id, size, l) => img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')      // turned like the edit, so the two line up
 const viewBox = c => c ? `inset(${c[1] * 100}% ${(1 - c[0] - c[2]) * 100}% ${(1 - c[1] - c[3]) * 100}% ${c[0] * 100}%)` : 'none'
 const lookName = l => { if (!l) return '没有效果'; const f = film(l.film); return f.name + (l.scan ? ' · ' + st.scanners[l.scanner] : ' → ' + (st.papers.find(p => p.id === l.print) || {}).name) }
 const toast = m => { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, 6000) }
@@ -281,7 +288,8 @@ function drawLib() {
 function drawSel() {
   for (const c of $$('.cell')) c.classList.toggle('sel', sel.has(+c.dataset.id))
   $('#selbar').hidden = !sel.size; $('#selN').textContent = `已选 ${sel.size} 张`
-  $('#selPreset').replaceChildren(el('option', { value: '', textContent: st.presets.length ? '套用预设…' : '还没有预设' }), ...st.presets.map(p => el('option', { value: p.id, textContent: p.name })))
+  $('#selPreset').replaceChildren(el('option', { value: '', textContent: st.presets.length ? '套用预设…' : '还没有预设' }), ...st.presets.map(p => el('option', { value: p.id, textContent: p.name })), ...st.builtins.map((p, i) => el('option', { value: 'b' + i, textContent: p.name + '（内置）' })))
+  $('#selPreset').options[0].textContent = '套用预设…'
   drawHead()
 }
 function drawHead() {
@@ -300,9 +308,10 @@ $('#selbar').onclick = async e => {
   if (act === 'pick' || act === 'rej') await call('/api/rate', { ids, flag: act === 'pick' ? 1 : -1 })
   if (act === 'remove') { await call('/api/remove', { ids }); sel.clear() }
   if (act === 'auto') { await call('/api/ai/auto', { ids }); return pollAI() }
+  if (act === 'match') return browse('ref')
   drawLib()
 }
-$('#selPreset').onchange = async e => { const p = st.presets.find(p => p.id === +e.target.value); if (!p) return; await call('/api/edit', { ids: targets(), patch: p.look }); drawLib() }
+$('#selPreset').onchange = async e => { const v = e.target.value, p = v[0] === 'b' ? st.builtins[+v.slice(1)] : st.presets.find(p => p.id === +v); if (!p) return; await call('/api/edit', { ids: targets(), patch: p.look }); drawLib() }
 for (const id of ['fRating', 'fFlag', 'fEdit', 'fSort']) $('#' + id).onchange = () => view === 'lib' ? drawLib() : drawStrip()
 $('#fText').oninput = () => view === 'lib' ? drawLib() : drawStrip()
 
@@ -337,7 +346,7 @@ function changed(structural) {
 function flush() {
   if (saveT == null) return; clearTimeout(saveT); saveT = null
   const a = byId(cur); if (!a) return
-  api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
+  api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
 }
 function edit(fn, structural) { undo.push(L ? JSON.stringify(L) : null); if (undo.length > 60) undo.shift(); fn(); changed(structural) }
 function setFilm(id) { edit(() => { const f = film(id), p = L ? L.p : {}; L = { film: id, scan: f.positive || (L ? L.scan && !film(L.film).positive : false), ev: L ? L.ev : 0, mm: L ? L.mm : 35, p, ...(L && L.crop ? { crop: L.crop } : {}) }
@@ -362,7 +371,7 @@ const fullW = () => $('#after').dataset.full ? $('#after').naturalWidth : (byId(
 const scale = () => V.fw * V.z * devicePixelRatio / (fullW() * (!cropping && L && L.crop ? L.crop[2] : 1))
 let fullT
 function wantFull() { clearTimeout(fullT); fullT = setTimeout(() => { const a = $('#after'), b = $('#before'); if (!a.dataset.want) return
-  if (V.split > 0 && !b.src.includes('size=full')) b.src = img(cur, null, 'full')
+  if (V.split > 0 && !b.src.includes('size=full')) b.src = orig(cur, 'full', L)
   if (!a.dataset.full) load(a, a.dataset.want.replace('size=lg', 'size=full'), true) }, 500) }
 function load(a, url, full) {
   a.dataset.pending = url; $('#busy').hidden = false; $('#busy').textContent = full ? '载入原尺寸…' : '显影中…'
@@ -375,9 +384,10 @@ function load(a, url, full) {
 function drawStage() {
   const a = byId(cur), after = $('#after'), url = img(cur, L, 'lg')
   if (after.dataset.want !== url) {
-    if (after.dataset.photo !== String(cur)) { after.src = img(cur, a.edit); delete after.dataset.full; $('#before').src = img(cur, null, 'lg') }
+    if (after.dataset.photo !== String(cur)) { after.src = img(cur, a.edit); delete after.dataset.full }
     after.dataset.photo = cur; after.dataset.want = url; load(after, url)
   }
+  const b = orig(cur, 'lg', L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').src = b }
   $('#tagL').textContent = a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = L ? film(L.film).name : ''
   layout()
 }
@@ -413,10 +423,26 @@ function to100(e) { const s = $('#stage').getBoundingClientRect(), z = Math.max(
 $('#zFit').onclick = fit; $('#z100').onclick = () => to100()
 $('#split').onclick = () => { V.split = V.split > 0 && V.split < 1 ? 0 : .5; layout(); drawFoot() }
 new ResizeObserver(() => view === 'dev' && cur != null && layout()).observe($('#stage'))
-$('#after').onload = e => { const i = e.target; if (i.naturalWidth && !cropping) { V.ar = i.naturalWidth / i.naturalHeight; layout() } }   // previews are never cropped, so any of them gives the photo's shape
+$('#after').onload = e => { const i = e.target; if (i.naturalWidth && !cropping) { V.ar = i.naturalWidth / i.naturalHeight; layout() } histogram() }   // previews are never cropped, so any of them gives the photo's shape
 
+function histogram() {
+  const im = $('#after'), cv = $('#hist'), g = cv.getContext('2d'), c = !cropping && L && L.crop || [0, 0, 1, 1]
+  if (!im.naturalWidth) return
+  const w = 240, h = Math.max(1, Math.round(w * (im.naturalHeight * c[3]) / (im.naturalWidth * c[2]))), t = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true })
+  t.drawImage(im, c[0] * im.naturalWidth, c[1] * im.naturalHeight, c[2] * im.naturalWidth, c[3] * im.naturalHeight, 0, 0, w, h)
+  const d = t.getImageData(0, 0, w, h).data, H = [0, 1, 2, 3].map(() => new Uint32Array(256)), n = w * h
+  for (let i = 0; i < d.length; i += 4) { H[0][d[i]]++; H[1][d[i + 1]]++; H[2][d[i + 2]]++; H[3][Math.round(.2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2])]++ }
+  let top = 1; for (let v = 4; v < 252; v++) top = Math.max(top, H[3][v])                       // the ends are left out so one spike does not flatten the rest
+  const W = cv.width, Ht = cv.height, y = v => Ht - Math.min(1, v / top) * (Ht - 6)
+  g.clearRect(0, 0, W, Ht); g.fillStyle = '#6d685f'; g.beginPath(); g.moveTo(0, Ht)
+  for (let v = 0; v < 256; v++) g.lineTo(v / 255 * W, y(H[3][v])); g.lineTo(W, Ht); g.fill()
+  ;['#e0605a', '#62c46f', '#5a8fe6'].forEach((col, k) => { g.strokeStyle = col; g.lineWidth = 1.5; g.globalAlpha = .8; g.beginPath(); for (let v = 0; v < 256; v++) g[v ? 'lineTo' : 'moveTo'](v / 255 * W, y(H[k][v])); g.stroke() }); g.globalAlpha = 1
+  const lo = (H[3][0] + H[3][1] + H[3][2]) / n * 100, hi = (H[3][253] + H[3][254] + H[3][255]) / n * 100
+  $('#clip').textContent = (lo > .5 ? `死黑 ${lo.toFixed(1)}%` : '暗部有细节') + ' · ' + (hi > .5 ? `高光溢出 ${hi.toFixed(1)}%` : '高光没溢出')
+  $('#clip').style.color = lo > 5 || hi > 2 ? 'var(--amber)' : ''
+}
 /* crop: the box is in fractions of the whole photo */
-function startCrop() { if (!L) return; cropping = { box: L.crop ? [...L.crop] : [0, 0, 1, 1] }; V.z = 1; V.x = V.y = 0; V.split = 0; $('#ratio').value = 'free'; $('#cropbox').hidden = false; layout(); drawCrop(); drawFoot() }
+function startCrop() { if (!L) return; cropping = { box: L.crop ? [...L.crop] : [0, 0, 1, 1] }; $('#angle').value = angleOf(L); $('#angleOut').textContent = angleOf(L).toFixed(1) + '°'; V.z = 1; V.x = V.y = 0; V.split = 0; $('#ratio').value = 'free'; $('#cropbox').hidden = false; layout(); drawCrop(); drawFoot() }
 function endCrop(apply) { if (!cropping) return; const b = cropping.box; cropping = null; $('#cropbox').hidden = true
   if (apply) edit(() => { if (b[2] > .995 && b[3] > .995) delete L.crop; else L.crop = b.map(v => +v.toFixed(5)) }); else if (cur != null && view === 'dev') { layout(); drawFoot() } }
 function drawCrop() { const b = cropping.box; Object.assign($('#cropbox').style, { left: b[0] * 100 + '%', top: b[1] * 100 + '%', width: b[2] * 100 + '%', height: b[3] * 100 + '%' }) }
@@ -446,6 +472,8 @@ function cropDown(e) {
     drawCrop()
   })
 }
+$('#angle').oninput = e => { const v = +e.target.value; $('#angleOut').textContent = v.toFixed(1) + '°'; clearTimeout($('#angle')._t)
+  $('#angle')._t = setTimeout(() => edit(() => { if (v) L.p['finish.angle'] = v; else delete L.p['finish.angle'] }), 250) }       // each step is a new render
 $('#cropBtn').onclick = startCrop; $('#cropOk').onclick = () => endCrop(true); $('#cropCancel').onclick = () => endCrop(false)
 $('#cropFull').onclick = () => { cropping.box = [0, 0, 1, 1]; $('#ratio').value = 'free'; drawCrop() }
 $('#ratio').onchange = () => { const b = cropping.box, c = [b[0] + b[2] / 2, b[1] + b[3] / 2], n = fitRatio(b, ratio()); n[0] = Math.min(Math.max(c[0] - n[2] / 2, 0), 1 - n[2]); n[1] = Math.min(Math.max(c[1] - n[3] / 2, 0), 1 - n[3]); cropping.box = n; drawCrop() }
@@ -512,6 +540,8 @@ function drawPresets() {
   const box = $('#presets'); box.replaceChildren()
   const name = el('input', { type: 'text', placeholder: L ? lookName(L) : '预设名', style: 'flex:1;min-width:0' }), save = el('button', { className: 'btn primary', textContent: '存为预设', disabled: !L })
   save.onclick = async () => { flush(); await call('/api/preset', { name: name.value, look: L }); carry(); drawPresets() }
+  const ref = el('button', { className: 'btn', textContent: '追色：照一张参考图来调…', style: 'width:100%' }); ref.onclick = () => browse('ref')
+  box.append(el('h2', { textContent: '追色' }), ref, el('p', { className: 'dim', style: 'margin:6px 2px 0', textContent: '选一张你喜欢的成片，自动挑胶片并调曝光、色温、对比、饱和去贴近它的整体色调，约半分钟。' }))
   box.append(el('h2', { textContent: '把现在的效果存下来' }), el('div', { style: 'display:flex;gap:6px' }, name, save), el('h2', { textContent: '我的预设' }))
   if (!st.presets.length) box.append(el('p', { className: 'dim', textContent: '还没有。预设记胶片和全部参数，不记裁切；在图库里可以一次套给多张。' }))
   const list = el('div', { className: 'plist' })
@@ -521,7 +551,11 @@ function drawPresets() {
     const del = el('button', { className: 'btn', textContent: '删', ariaLabel: '删除预设 ' + p.name }); del.onclick = async () => { await call('/api/preset', { id: p.id, delete: true }); carry(); drawPresets() }
     list.append(el('div', {}, use, del))
   }
-  box.append(list)
+  box.append(list, el('h2', { textContent: '内置起点' }))
+  const inner = el('div', { className: 'plist' })
+  for (const p of st.builtins) { const use = el('button', { className: 'btn', textContent: p.name, title: lookName(p.look) })
+    use.onclick = () => edit(() => { L = { ...structuredClone(p.look), ...(L && L.crop ? { crop: L.crop } : {}) } }, true); inner.append(el('div', {}, use)) }
+  box.append(inner)
 }
 function drawAI() {
   const a = byId(cur), box = $('#ai'); box.replaceChildren()
@@ -572,10 +606,11 @@ $('#importBtn').onclick = () => browse('import', !st.project)
 /* folder browser: a web page cannot open the system's folder dialog and get a path back, so the server lists folders for it */
 let bMode, bSel = new Set(), bFolder = ''
 function bLabel() { const n = bSel.size, imp = bMode === 'import'
-  $('#bGo').textContent = !imp ? '用这个文件夹' : n ? `导入选中的 ${n} 张` : '导入这个文件夹'
-  $('#bInfo').textContent = !imp ? '' : n ? `已选 ${n} 张照片；再点一次取消，按住 Shift 点可以连选。` : bFolder }
+  $('#bGo').textContent = bMode === 'ref' ? '用这张做参考' : !imp ? '用这个文件夹' : n ? `导入选中的 ${n} 张` : '导入这个文件夹'
+  $('#bGo').disabled = bMode === 'ref' && !n
+  $('#bInfo').textContent = bMode === 'ref' ? (n ? [...bSel][0].split('/').pop() : '点一张照片作为参考。') : !imp ? '' : n ? `已选 ${n} 张照片；再点一次取消，按住 Shift 点可以连选。` : bFolder }
 async function browse(mode, fresh, start) {
-  bMode = mode; $('#bTitle').textContent = mode === 'import' ? '导入照片：选一个文件夹' : '导出到哪个文件夹'
+  bMode = mode; $('#bTitle').textContent = mode === 'import' ? '导入照片：选一个文件夹' : mode === 'ref' ? '追色：选一张参考图' : '导出到哪个文件夹'
   $('#bOpts').hidden = mode !== 'import'; $('#bGo').textContent = mode === 'import' ? '导入这个文件夹' : '用这个文件夹'
   if (mode === 'import') document.querySelector(`[name=dest][value=${fresh || !st.project ? 'new' : 'cur'}]`).checked = true
   if (!$('#browse').open) $('#browse').showModal(); await go(start)
@@ -591,8 +626,9 @@ async function go(path) {
   $('#bPlaces').replaceChildren(...d.places.map(p => Object.assign(el('button', { className: 'btn', textContent: p.name }), { onclick: () => go(p.path) })))
   const base = d.path.replace(/\/$/, '') + '/'; bSel = new Set(); let last = -1
   $('#bList').replaceChildren(...d.dirs.map(n => Object.assign(el('button', { textContent: '📁  ' + n }), { onclick: () => go(base + n) })))
-  if (bMode === 'import') d.files.forEach((n, i) => { const b = el('button', { className: 'file', textContent: '　  ' + n })      // click a photo to pick it, shift-click for a run
-    b.onclick = e => { const on = !bSel.has(base + n), from = e.shiftKey && last >= 0 ? Math.min(last, i) : i, to = e.shiftKey && last >= 0 ? Math.max(last, i) : i
+  if (bMode !== 'export') d.files.forEach((n, i) => { const b = el('button', { className: 'file', textContent: '　  ' + n })      // click a photo to pick it, shift-click for a run
+    b.onclick = e => { if (bMode === 'ref') { bSel = new Set([base + n]); $$('#bList .file').forEach((x, k) => x.classList.toggle('on', k === i)); return bLabel() }
+      const on = !bSel.has(base + n), from = e.shiftKey && last >= 0 ? Math.min(last, i) : i, to = e.shiftKey && last >= 0 ? Math.max(last, i) : i
       for (let k = from; k <= to; k++) { on ? bSel.add(base + d.files[k]) : bSel.delete(base + d.files[k]); $$('#bList .file')[k].classList.toggle('on', on) } last = i; bLabel() }
     $('#bList').append(b) })
   if (!$('#bList').children.length) $('#bList').append(el('p', { className: 'dim', style: 'padding:12px;margin:0', textContent: '这里是空的。' }))
@@ -602,7 +638,8 @@ async function go(path) {
 }
 $('#bPath').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(e.target.value.trim()) } }
 $('#bGo').onclick = async () => { const path = $('#bPath').value.trim(), b = $('#bGo')
-  if (bMode !== 'import') { $('#xOut').value = path; return $('#browse').close() }
+  if (bMode === 'export') { $('#xOut').value = path; return $('#browse').close() }
+  if (bMode === 'ref') { flush(); $('#browse').close(); await call('/api/match', { ids: view === 'dev' ? [cur] : targets(), ref: [...bSel][0] }); carry(); return pollAI() }
   b.disabled = true; b.textContent = '正在读取照片信息…'
   try { const s = await call('/api/import', { paths: bSel.size ? [...bSel] : [path], recursive: $('#recursive').checked, new: document.querySelector('[name=dest]:checked').value === 'new' })
     toast(`找到 ${s.found} 张，新加入 ${s.imported} 张`); $('#browse').close(); sel.clear(); cur = null; setView('lib') } finally { b.disabled = false; bLabel() } }
@@ -613,10 +650,10 @@ for (const b of $$('[data-close]')) b.onclick = () => b.closest('dialog').close(
 
 $('#exportBtn').onclick = () => { flush(); const x = st.export, n = sel.size, edited = st.assets.filter(a => a.edit).length, s = shown().length
   $('#xScope').replaceChildren(...[n && ['sel', `选中的 ${n} 张`], ['edited', `全部已修的 ${edited} 张`], ['shown', `当前筛选出的 ${s} 张`]].filter(Boolean).map(o => el('option', { value: o[0], textContent: o[1] })))
-  $('#xFormat').value = x.format; $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xOut').value = x.out; $('#exportDlg').showModal() }
+  $('#xFormat').value = x.format; $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xBorder').value = x.border || 0; $('#xOut').value = x.out; $('#exportDlg').showModal() }
 $('#xChoose').onclick = () => browse('export', false, $('#xOut').value)
 $('#xGo').onclick = async () => { const sc = $('#xScope').value, ids = sc === 'sel' ? [...sel] : sc === 'edited' ? st.assets.filter(a => a.edit).map(a => a.id) : shown().map(a => a.id)
-  await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, out: $('#xOut').value }); carry(); $('#exportDlg').close(); pollExport() }
+  await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value }); carry(); $('#exportDlg').close(); pollExport() }
 async function pollExport() { st.job = (await api('/api/state')).job; drawHead(); const x = st.job.export; if (x && x.running) return setTimeout(pollExport, 700)
   if (x) toast(`导出完成：${x.done - x.failed.length} 张在 ${x.out}` + (x.failed.length ? `；失败 ${x.failed.length} 张：${x.failed[0]}` : '')) }
 
@@ -624,7 +661,7 @@ $('#cmd').onkeydown = async e => { if (e.key !== 'Enter' || !e.target.value.trim
   await call('/api/ai/command', { text: e.target.value.trim(), ids: view === 'dev' ? [cur] : targets() }); carry(); pollAI() }
 async function pollAI() {
   const s = await api('/api/state'), j = s.job.ai, box = $('#say'); box.hidden = false; $('#cmd').disabled = j.running
-  box.textContent = j.running ? (j.kind === 'auto' ? `AI 定片中 ${j.done}/${j.total}…` : 'AI 在看照片、想怎么做…（通常半分钟到两分钟）') : j.say
+  box.textContent = j.running ? (j.kind === 'auto' ? `AI 定片中 ${j.done}/${j.total}…` : j.kind === 'match' ? `追色中 ${j.done}/${j.total}…` : 'AI 在看照片、想怎么做…（通常半分钟到两分钟）') : j.say
   if (j.running) return setTimeout(pollAI, 1200)
   st = s; if (j.select) { sel = new Set(j.select); cur = j.select[0] } if (!j.failed.length) $('#cmd').value = ''
   if (view === 'dev') open(cur); else drawLib(); if (j.kind === 'command' && s.job.export && s.job.export.running) pollExport()
@@ -633,5 +670,17 @@ async function pollAI() {
 
 call('/api/state').then(() => { setView('lib'); if (st.job.export && st.job.export.running) pollExport(); if (st.job.ai && st.job.ai.running) pollAI() })
 addEventListener('beforeunload', flush)
+/* another client changed something (the command line, an AI, a second window): reload, unless an edit of ours is still on its way */
+let syncT
+new EventSource('/api/events').onmessage = e => { const m = JSON.parse(e.data); if (!st || m.rev <= st.rev) return; clearTimeout(syncT); syncT = setTimeout(sync, 300) }
+async function sync() {
+  if (saveT != null || cropping || document.querySelector('dialog[open]') || (st.job.ai && st.job.ai.running)) return
+  let s; try { s = await api('/api/state') } catch (e) { return }
+  if (saveT != null) return
+  st = s; sel = new Set([...sel].filter(id => byId(id)))
+  if (view === 'lib' || !byId(cur)) { if (!byId(cur)) cur = null; return view === 'lib' ? drawLib() : setView('lib') }
+  const e = byId(cur).edit; drawHead(); drawStrip()
+  if (JSON.stringify(e) !== JSON.stringify(L)) { L = e ? structuredClone(e) : null; loadDefs().then(drawDev) } else drawFoot()
+}
 </script>
 </html>
