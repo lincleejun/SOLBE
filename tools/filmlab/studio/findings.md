@@ -90,3 +90,14 @@ Open, ranked by what the sheets show:
 | R9 | DxO denoise writes into an open Lightroom catalogue; not triggered again until the owner decides. | tool |
 | R10 | Process: agents' scratch folders filled the startup disk (57 GB) and stopped five builders; a failed selftest keeps its folder (25 were left). Builders now run one at a time, in the main checkout's test home. | process |
 | R11 | Still open from the wave 3 list: S4 to S8 and S10 not built; export with a missing photo hangs; each slider step is one undo entry; import opens on the home folder with subfolders ticked; linear and radial masks have no handles. | tool |
+
+### Round 3, second pass: 41 frames the rules never saw (`/Volumes/Media/bird-todo/2026-12-12`, every 56th)
+
+The first pass was fitted and judged on the same 24 photos, so the rules were run on unseen frames and the sheet looked at. 0.77 s a photo (41 in 31 s, no model); 30 ready, 11 flagged. "背景杂乱" fired on none of them, "主体比周围暗" on 13.
+
+| # | Finding | State |
+|---|---|---|
+| R12 | Burrowing owls in front of bright water came out buried: the "bright frame comes down" rule took 0.5 stops off, then the second try put 0.4 back. | fixed: that rule does not apply when the subject is darker than what surrounds it; redone on the same frames, the 24 unchanged (ΔE 5.4), a selftest assertion added |
+| R13 | An owl that fills the frame and touches its lower edge is read as a landscape (DSC00963): exposure -0.59, the bird's lightness 27 to 11. The check flags it, the rule cannot tell it from a rock. This is the place for the small model. | open |
+| R14 | Water turns a deeper blue than the default develop (chroma 22 to 24, lightness 48 to 41), and rocks under an owl go nearly black. It follows the accepted finals' contrast, but on these frames it is the owner's call; the colour check warns on 2 of 41. | open, owner to judge |
+| R15 | The busy-background rule rests on one photo and never fired on the unseen 41, so it is unproven either way; no selftest covers it. | open |

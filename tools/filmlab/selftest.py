@@ -1506,9 +1506,11 @@ def oneclick_rules_are_pure():
     third = [.4, .2, .5, .36]; c0, _ = A.crop_for(u, 16 / 9); c, _ = A.crop_for(dict(u, all=[u['box'], third]), 16 / 9)
     ok(c0[1] > third[1] and inside(c, third) and inside(c, u['box']), f'another subject on the edge of the crop comes in whole: {c0} -> {c}')
     # exposure: only a dim frame is raised, a landscape is left, white feathers are pulled under the top; never chased by the subject
-    t = lambda kind, s, ev=0, **k: A.target(dict(kind=kind, n=dict(med=30, **s), **k), dict(med=30, **s), ev)        # n: the photo as it came, s: as it is now
+    t = lambda kind, s, ev=0, **k: A.target(dict(kind=kind, n={'med': 30, **s}, **k), {'med': 30, **s}, ev)        # n: the photo as it came, s: as it is now
     ok(t('animal', dict(p95=30, sub=5)) > .5 and t('animal', dict(p95=70, sub=5)) == 0 and t('landscape', dict(p95=20)) == 0 and t('person', dict(p95=50)) > .5, 'target: a dim frame goes up, a dark subject in a bright frame does not move the exposure')
     ok(t('animal', dict(p95=30), ev=1.8) == 0 and t('animal', dict(p95=95, sub95=99), white=True) < 0, 'target: the exposure stops at its limit; white feathers come down')
+    ok(0 < t('animal', dict(p95=60, sub=5)) <= .4, 'target: a bright end that fell short comes up, by at most 0.4 stops')
+    ok(t('animal', dict(med=60, p95=80, sub=50, out=55)) < 0 and t('animal', dict(med=60, p95=80, sub=20, out=60)) == 0, 'target: a bright frame comes down, but not when the subject is darker than what surrounds it')
     L = dict(p={'light.highlights': -10, 'light.whites': 10, 'vignette.amount': -8}, masks=[dict(name='主体', adjust=dict(exposure=.25, shadows=14)), dict(name='四周收光', adjust=dict(exposure=-.3))])
     did = A.second_try(L, [('white', 'warn', '', ''), ('light', 'bad', '', ''), ('cutout', 'warn', '', '')])
     ok(did and L['p']['light.highlights'] == -40 and L['p']['light.whites'] == 0 and [m['name'] for m in L['masks']] == ['主体'] and L['masks'][0]['adjust']['exposure'] < .25 and 'vignette.amount' not in L['p'],

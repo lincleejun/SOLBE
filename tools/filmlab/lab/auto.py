@@ -219,7 +219,8 @@ def target(u, s, ev):
         now, want = (s['sub'], R['floor_subject']) if kind == 'animal' and n.get('sub', 0) > n.get('out', 99) else (s['p95'], R['floor'][kind])
         if now < want or ev > 0 and now > want + 2: d = max(stops(now, want), -ev)                # both ways: the first step can overshoot
     elif u.get('grey'): d = stops(s['out'], R['grey'][2]) if s['out'] < R['grey'][2] - 2 else 0
-    elif s['med'] > over_ or ev < 0 and s['med'] > to + 1: d = max(stops(s['med'], to), min(down - ev, 0))
+    # (unseen 2026-12-12) not when the subject is darker than what surrounds it: an owl in front of bright water was buried, and the second try then put the exposure back
+    elif (s['med'] > over_ or ev < 0 and s['med'] > to + 1) and n.get('out', 0) - n.get('sub', 99) <= R['dark_gap']: d = max(stops(s['med'], to), min(down - ev, 0))
     elif kind != 'person' and s['p95'] < under and n['p95'] >= gate: d = max(min(stops(s['p95'], up_to), up - ev, stops(s['med'], over_)), 0)
     if u.get('white') and s.get('sub95', 0) > R['white_top']: d = min(d, max((R['white_top'] - s['sub95']) / 12, min(-.3 - ev, 0)))        # (r) bird-white: -0.6 to -0.1; the accepted puffin keeps a specular 99
     return min(max(ev + d, lo), hi) - ev
