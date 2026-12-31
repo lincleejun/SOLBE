@@ -3,6 +3,7 @@ import { $, $$, api, call, el, S, toast } from './core.js'
 import { drawHead, shown, targets } from './library.js'
 import { carry, flush, setView } from './develop.js'
 import { pollAI } from './tab-ai.js'
+import { ensure, problem, unchecked } from './checks.js'
 
 $('#project').onchange = async e => { flush(); const v = e.target.value
   if (v === 'new') { drawHead(); return browse('import', true) }
@@ -56,9 +57,17 @@ for (const b of $$('[data-close]')) b.onclick = () => b.closest('dialog').close(
 
 $('#exportBtn').onclick = () => { flush(); const x = S.st.export, n = S.sel.size, edited = S.st.assets.filter(a => a.edit).length, s = shown().length
   $('#xScope').replaceChildren(...[n && ['sel', `选中的 ${n} 张`], ['edited', `全部已修的 ${edited} 张`], ['shown', `当前筛选出的 ${s} 张`]].filter(Boolean).map(o => el('option', { value: o[0], textContent: o[1] })))
-  $('#xFormat').value = x.format; $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xBorder').value = x.border || 0; $('#xOut').value = x.out; $('#exportDlg').showModal() }
+  $('#xFormat').value = x.format; $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xBorder').value = x.border || 0; $('#xOut').value = x.out; $('#exportDlg').showModal(); xCheck() }
 $('#xChoose').onclick = () => browse('export', false, $('#xOut').value)
-$('#xGo').onclick = async () => { const sc = $('#xScope').value, ids = sc === 'sel' ? [...S.sel] : sc === 'edited' ? S.st.assets.filter(a => a.edit).map(a => a.id) : shown().map(a => a.id)
+const xList = () => { const sc = $('#xScope').value; return sc === 'sel' ? S.st.assets.filter(a => S.sel.has(a.id)) : sc === 'edited' ? S.st.assets.filter(a => a.edit) : shown() }
+// how many of the chosen photos have a problem; it says so and never stops the export
+async function xCheck() { const list = xList(), p = $('#xCheck'), go = $('#xGo'); p.hidden = false; p.textContent = '正在检查选中的照片…'; go.textContent = '导出'
+  await ensure(list); if (!$('#exportDlg').open || list.length !== xList().length || list.some((a, i) => a !== xList()[i])) return
+  const bad = list.filter(problem), err = list.filter(unchecked); p.hidden = !bad.length && !err.length; go.textContent = bad.length ? '仍然导出' : '导出'
+  p.textContent = (bad.length ? `${list.length} 张里有 ${bad.length} 张检查出问题：${bad.slice(0, 6).map(a => a.name).join('、')}${bad.length > 6 ? ' 等' : ''}。可以照样导出，也可以先在图库里筛“有问题”看看原因。` : '')
+    + (err.length ? `${err.length} 张没查成（${unchecked(err[0])}），导出不受影响。` : '') }
+$('#xScope').onchange = xCheck
+$('#xGo').onclick = async () => { const ids = xList().map(a => a.id)
   await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value }); carry(); $('#exportDlg').close(); pollExport() }
 export async function pollExport() { S.st.job = (await api('/api/state')).job; drawHead(); const x = S.st.job.export; if (x && x.running) return setTimeout(pollExport, 700)
   if (x) toast(`导出完成：${x.done - x.failed.length} 张在 ${x.out}` + (x.failed.length ? `；失败 ${x.failed.length} 张：${x.failed[0]}` : '')) }

@@ -12,6 +12,7 @@ tools/filmlab/
                   looks.py    canonical looks, rendering through solbe-film, the preview cache
                   library.py  folder browser, import, the state clients get
                   export.py   batch export            match.py   追色
+                  check.py    检查: the result measured against the photo before film, a verdict per rule
                   ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
   filmlab         command line client
   selftest.py     the checks behind `filmlab selftest`
@@ -21,7 +22,7 @@ tools/filmlab/
                   library.js  图库 and the header       develop.js  open, edit, save, undo
                   stage.js    the picture: zoom, pan, compare, histogram      crop.js
                   tabs.js     tab-films.js (风格)  tab-adjust.js (调整, from the daemon's schema)  tab-ai.js (AI, chat)
-                  dialogs.js  projects, folder browser, export       keys.js  keyboard
+                  dialogs.js  projects, folder browser, export       keys.js  keyboard       checks.js  检查
 ```
 
 ```sh
@@ -29,7 +30,7 @@ cd ios/Packages/SpektrafilmCore && DEVELOPER_DIR=/Applications/Xcode.app/Content
 tools/filmlab/filmlab open            # starts the daemon if needed and opens http://127.0.0.1:8795/
 ```
 
-Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`), `exiftool` for EXIF, `numpy` and `Pillow` for colour matching, the `claude` CLI for the AI parts. Local only (127.0.0.1). Originals stay where they are and are never written to.
+Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`), `exiftool` for EXIF, `numpy` and `Pillow` for colour matching and the checks, the `claude` CLI for the AI parts. Local only (127.0.0.1). Originals stay where they are and are never written to.
 
 ## Web page
 
@@ -38,11 +39,13 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 **修图.**
 - 风格: your presets, ten built-in starting points and all 20 stocks, each rendered on this photo as a card. Name and save the current effect at the top; 追色 fits stock and settings to a reference picture.
 - 调整: paper or scanner, then every slider in five groups: 拍摄 (exposure, white balance, diffusion filter), 胶片 (contrast, couplers, grain, halation), 印相, 扫描与锐化, and 成片微调 (shadows, highlights, contrast, saturation, black and white, vignette, straighten). Orange means changed; double-click a name for that stock's default.
-- Histogram with clipping percentages at the top right.
+- Histogram with clipping percentages at the top right. Under it, 检查: one chip per rule that found something (amber is a warning, red a problem); click a chip for what is wrong and what to try. Nothing found is one grey line.
 - Wheel zooms at the pointer, drag pans, double-click toggles fit and 100%. Zoomed in, the full-size render is loaded so grain can be judged.
 - 对比 shows a line with a round handle to drag; hold Space to see only the photo before film. For a RAW file that is a plain decode without the camera's own colour, so it looks flatter than the camera JPEG.
 - 裁切 (`C`): drag the box and handles, pick a ratio, straighten with the slider, Enter to apply. The crop is applied to the finished image, so it never changes metering, colour balance or grain.
 - ⌘Z undo, ⌘C / ⌘V copy and paste an effect (without the crop). Edits save themselves.
+
+**检查.** Each edited photo is measured against the same photo before film, inside its crop: crushed blacks and blown highlights (counted as the histogram counts them), shadows pressed to near black that lost the texture they had (film on paper never reaches the histogram's black), overall brightness, whether the frame fell to black, colour cast, colour density, noise and grain in the flattest area, and detail kept (a relative number, not a verdict on focus). Subject brightness and 抠图感 need a subject box, which only the API and the command line take for now. The limits for light, colour density and subject are the owner's (`fineart-retouch`); the cast rule uses his limits on a narrower measure (see limits below); clipping, blocked shadows, noise and detail are ours and only warn. `studio/calibrate_checks.py` replays them on his fast-24c job: none of the 24 accepted versions is flagged, 8 of the 23 dropped ones are. 机器只能拦明显的问题: a pass does not mean the photo is good. In 图库 a photo with a problem carries 有问题 (hover for the reason) and 效果 → 有问题 filters them. The export dialog says how many of the chosen photos have a problem and exports anyway if you say so. Not checked: a tilted horizon, skin.
 
 **导出.** Scope (selection, all edited, current filter), JPEG / TIFF / HEIC / PNG, quality, long edge, sRGB or Display P3, white border, folder. Names are `original__film-paper`; `a.ARW` beside `a.JPG` in the project become `a-arw__…` and `a-jpg__…`; an existing file is never overwritten.
 
@@ -59,7 +62,7 @@ filmlab edit all --preset 暖调日常
 filmlab edit _DSC5416.ARW --film kodak_portra_160 --ev 0.3 --set finish.shadows=0.3 --set finish.angle=-1.2
 filmlab match keep --ref ~/Desktop/reference.jpg
 filmlab ai "把有鸟的照片标成留用"
-filmlab export edited --long-edge 3000 --border 4 --out ~/Desktop/out
+filmlab check edited && filmlab export edited --long-edge 3000 --border 4 --out ~/Desktop/out    # check exits 1 when a photo has a problem, 2 when one could not be checked
 filmlab daemon status
 ```
 
@@ -87,4 +90,5 @@ A look: `{"film": "kodak_gold_200", "scan": false, "print": "kodak_portra_endura
 - Defaults that differ from the SOLBE app, both adjustable: Adaptation Surface is off (on, deep-blue skies turn purple) and slides use the drum scanner (the minilab scanners rebalance colour by image content).
 - 追色 compares overall brightness and colour statistics, not places in the frame. It is fitted on the first photo and applied to the rest.
 - White balance shift works on RAW files only.
+- 检查 compares with the photo before film. For a RAW that is the flat decode, darker and paler than the scene, so the cast rule counts only a change of hue (the owner's rule also counts more of the same hue) and brighter-than-before is never a warning. `filmlab export` prints the photos with a problem and exports them anyway; `--no-check` skips the check.
 - Not here: portrait retouching, sky replacement, generative fill, local masks, tethered shooting.

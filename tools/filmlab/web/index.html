@@ -21,7 +21,7 @@
     <div id="tools">
       <label class="dim">评分 <select id="fRating"><option value="0">全部</option><option value="1">≥ 1 星</option><option value="2">≥ 2 星</option><option value="3">≥ 3 星</option><option value="4">≥ 4 星</option><option value="5">5 星</option></select></label>
       <label class="dim">旗标 <select id="fFlag"><option value="all">全部</option><option value="pick">留用</option><option value="none">未标</option><option value="keep">不含淘汰</option><option value="rej">淘汰</option></select></label>
-      <label class="dim">效果 <select id="fEdit"><option value="all">全部</option><option value="yes">已修</option><option value="no">未修</option></select></label>
+      <label class="dim">效果 <select id="fEdit"><option value="all">全部</option><option value="yes">已修</option><option value="no">未修</option><option value="bad">有问题</option></select></label>
       <label class="dim">排序 <select id="fSort"><option value="name">文件名</option><option value="date">拍摄时间</option><option value="rating">评分</option></select></label>
       <input type="text" id="fText" placeholder="搜文件名、相机、镜头" style="width:190px">
       <span id="count" class="dim" style="margin-left:auto"></span>
@@ -80,6 +80,7 @@
     <aside>
       <canvas id="hist" width="712" height="260" style="width:100%;height:130px;display:block;border-bottom:1px solid var(--line);background:#0a0908" title="直方图：灰色是亮度，彩线是红绿蓝"></canvas>
       <div id="clip" class="dim" style="font-size:12.5px;padding:5px 12px;border-bottom:1px solid var(--line)"></div>
+      <div id="checks"></div>
       <div id="tabs"><button data-t="films">风格</button><button data-t="adjust">调整</button><button data-t="ai">AI</button></div>
       <div class="pane" id="films"></div>
       <div class="pane" id="adjust" hidden></div>
@@ -119,6 +120,7 @@
     <span class="dim">存到</span><div class="row"><input type="text" id="xOut" spellcheck="false"><button class="btn" id="xChoose">选择…</button></div>
   </div>
   <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”。已有同名文件时自动加序号，不覆盖。没有效果的照片按原样导出。</p>
+  <p id="xCheck" hidden style="margin:10px 0 0;color:var(--bad)"></p>
   <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="xGo">导出</button></div>
 </dialog>
 <div id="toast" role="alert" hidden></div>

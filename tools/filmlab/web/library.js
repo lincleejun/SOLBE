@@ -3,11 +3,12 @@ import { $, $$, call, el, film, img, pending, S, stars, toast, viewBox } from '.
 import { drawStrip, open } from './develop.js'
 import { chatVisible, drawChat, pollAI } from './tab-ai.js'
 import { browse } from './dialogs.js'
+import { ensure, problem } from './checks.js'
 
 export function shown() {
   const r = +$('#fRating').value, f = $('#fFlag').value, e = $('#fEdit').value, q = $('#fText').value.trim().toLowerCase(), s = $('#fSort').value
   const list = S.st.assets.filter(a => a.rating >= r && (f === 'all' || (f === 'pick' && a.flag === 1) || (f === 'none' && a.flag === 0) || (f === 'keep' && a.flag >= 0) || (f === 'rej' && a.flag === -1))
-    && (e === 'all' || (e === 'yes') === !!a.edit) && (!q || [a.name, a.meta.camera, a.meta.lens, a.edit && a.edit.film].join(' ').toLowerCase().includes(q)))
+    && (e === 'all' || (e === 'bad' ? !!problem(a) : (e === 'yes') === !!a.edit)) && (!q || [a.name, a.meta.camera, a.meta.lens, a.edit && a.edit.film].join(' ').toLowerCase().includes(q)))
   if (s === 'date') list.sort((a, b) => (a.meta.date || '').localeCompare(b.meta.date || '') || a.name.localeCompare(b.name))
   if (s === 'rating') list.sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name))
   return list
@@ -23,6 +24,7 @@ export function drawLib() {
     c.append(pic, el('div', { className: 'meta' }, el('span', { className: 'name', textContent: a.name }), stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(drawLib)),
       el('span', { className: 'film', textContent: a.edit ? film(a.edit.film).name : '未修' })))
     if (a.flag) c.append(el('span', { className: 'flag ' + (a.flag > 0 ? 'p' : 'x'), textContent: a.flag > 0 ? '留用' : '淘汰' }))
+    if (problem(a)) c.append(el('span', { className: 'flag x prob', textContent: '有问题', title: problem(a) }))
     c.onclick = e => {
       if (e.shiftKey && S.anchor != null) { const ids = list.map(x => x.id), i = ids.indexOf(S.anchor), j = ids.indexOf(a.id); for (const id of ids.slice(Math.min(i, j), Math.max(i, j) + 1)) S.sel.add(id) }
       else if (e.metaKey || e.ctrlKey) { S.sel.has(a.id) ? S.sel.delete(a.id) : S.sel.add(a.id); S.anchor = a.id }
@@ -32,8 +34,9 @@ export function drawLib() {
     c.ondblclick = () => open(a.id)
     c.dataset.id = a.id; g.append(c)
   }
-  $('#count').textContent = `${list.length} / ${S.st.assets.length} 张 · 已修 ${S.st.assets.filter(a => a.edit).length}`
-  drawSel()
+  const bad = S.st.assets.filter(problem).length
+  $('#count').textContent = `${list.length} / ${S.st.assets.length} 张 · 已修 ${S.st.assets.filter(a => a.edit).length}` + (bad ? ` · 有问题 ${bad}` : '')
+  drawSel(); ensure(S.st.assets, () => S.view === 'lib' && drawLib())
 }
 export function drawSel() {
   for (const c of $$('.cell')) c.classList.toggle('sel', S.sel.has(+c.dataset.id))
