@@ -11,7 +11,7 @@ from .export import export
 from .library import choose, import_, ls, state
 from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit, trim_of
 from .match import match
-from .schema import MASKS, SCHEMA
+from .schema import MASK_ADJUST, MASKS, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
 
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8'}
@@ -145,18 +145,18 @@ def describe():
                   p={'wb.temp': 300, 'light.shadows': 20, 'mixer.green.sat': -20, 'curve.master': [[0, 0], [.25, .2], [.5, .5], [.75, .8], [1, 1]], 'finish.angle': -1.2},
                   masks=[dict(kind='subject', pick=[.41, .62], choke=.0013, algo='vision-fg-2pass/1', adjust=dict(exposure=.25, shadows=14, texture=15)),
                          dict(kind='background', adjust=dict(exposure=-.12, saturation=-18, clarity=-12)),
-                         dict(kind='sky', confirmed=True, adjust=dict(exposure=-.25, highlights=-15)),
+                         dict(kind='sky', adjust=dict(exposure=-.25, highlights=-15)),
                          dict(kind='radial', center=[.5, .5], rx=.4, ry=.3, angle=0, feather=60, invert=True, on=False, adjust=dict(exposure=-.3)),
                          dict(kind='linear', start=[.5, 0], end=[.5, .4], adjust=dict(exposure=-.5)),
                          dict(kind='luminance', lo=.7, hi=1, feather=10, adjust=dict(highlights=-40)),
                          dict(kind='object', matte='/path/to/matte.pgm', feather=0, choke=0, adjust=dict(exposure=.4, shadows=20))],
                   crop=[0.1, 0.1, 0.8, 0.8]),
-        masks=MASKS, ai_knobs=knobs(),
+        masks=MASKS, mask_adjust={k: list(v) for k, v in MASK_ADJUST.items()}, ai_knobs=knobs(),
         endpoints=[
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=&show=', None, 'JPEG preview, rendered on first request; show=N paints mask N (from 0) red over the picture instead of applying it'),
-            E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=', None, 'what filmlab-matte finds, cached: {found, box, instances: [{index, box, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
+            E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=', None, 'what filmlab-matte finds, cached: {found, box, instances: [{index, box, point, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
             E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions; without it the look\'s subject mask, or what filmlab-matte finds, gives the box'),
             E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/engine', None, 'the two engines: solbe-film and LightCraft, their paths, whether they are there, how to build what is missing'),

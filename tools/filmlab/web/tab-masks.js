@@ -110,7 +110,7 @@ export function drawMasks() {
         } else line(`${m.kind === 'background' ? '主体' : k.label}占画面 ${(i.coverage * 100).toFixed(1)}%。` + (m.kind === 'person' ? '' : '主体前面的枝叶可能被一起选中，放大看一下边缘。'))
         for (const w of i.found ? i.warnings : i.warnings.slice(1)) line(w, 'warn')
         if (i.found && m.algo && i.algorithm && m.algo !== i.algorithm) line('识别方法更新过，轮廓可能和上次不完全一样。', 'warn')
-        if (m.kind !== 'sky' && i.instances.length > 1) note.append(el('div', { className: 'maskbar' }, ...i.instances.map(x => btn('第 ' + x.index + ' 个', `占画面 ${(x.area * 100).toFixed(1)}%`, () => change(n, y => { y.pick = [+((x.box[0] + x.box[2]) / 2).toFixed(4), +((x.box[1] + x.box[3]) / 2).toFixed(4)]; delete y.all }), !m.all && i.chosen.length === 1 && i.chosen[0] === x.index)),
+        if (m.kind !== 'sky' && i.instances.length > 1) note.append(el('div', { className: 'maskbar' }, ...i.instances.map(x => btn('第 ' + x.index + ' 个', `占画面 ${(x.area * 100).toFixed(1)}%`, () => change(n, y => { y.pick = x.point; delete y.all }), !m.all && i.chosen.length === 1 && i.chosen[0] === x.index)),
           btn('全部', '所有识别到的主体', () => change(n, y => { y.all = true; delete y.pick }), !!m.all)))
       }
       if (p.got) say(p.got); else { note.append(el('p', { className: 'warn', textContent: '正在生成蒙版…' })); const id = S.cur; p.then(() => { if (id === S.cur && S.tab === 'masks') drawMasks() }) }

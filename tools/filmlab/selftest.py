@@ -994,7 +994,10 @@ def mask_recipes_are_canonical():
     m = asset(a)['edit']['masks']; ok([x['kind'] for x in m] == ['subject', 'background'] and m[1]['adjust'] == dict(exposure=-.3), f'a patch replaces the whole mask list: {m}')
     call('/api/edit', dict(ids=[a], patch=dict(masks=[]))); ok('masks' not in asset(a)['edit'], 'an empty list should take the masks away')
     call('/api/edit', dict(ids=[a], look=None))
-    lab = daemon_code(); told = '\n'.join(__import__('lab.ai', fromlist=['x']).mask_knobs())
+    lab = daemon_code(); ai = __import__('lab.ai', fromlist=['x']); told = '\n'.join(ai.mask_knobs())
+    plan = [dict(kind='subject', pick=[.4, .6], adjust=dict(exposure=.3)), dict(kind='sky', confirmed=True, adjust=dict(exposure=-.2))]; bare = [dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='sky', adjust=dict(exposure=-.2))]
+    ok(ai.plan_masks(plan, None) == bare and ai.plan_masks(plan, [dict(kind='subject', pick=[.1, .1]), dict(kind='sky')]) == bare, 'an AI plan must not bring a pick point or a sky\'s confirmation to a photo that does not have them')
+    ok(ai.plan_masks(plan, [dict(kind='subject', pick=[.4, .6]), dict(kind='sky', confirmed=True)]) == plan, 'an AI plan should keep the pick point and the confirmation the photo already has')
     ok(all(k in told for k in ('subject', 'background', 'sky', 'linear', 'exposure', 'saturation', 'clarity', '贴上去')), 'the AI is not told how to write a mask')
     # the two frames: a DxO DNG is shown without its 48 px rim, filmlab-matte sees it with the rim
     w, h, t = 4608, 3069, 48
@@ -1042,6 +1045,7 @@ def found_masks_follow_the_photo():
     i = call(f'/api/matte?id={a}&kind=subject&pick=.05,.9'); ok(not i['found'] and '换个位置' in ' '.join(i['warnings']), f'a pick on the background: {i}')
     none = shot(a, dev(masks=[dict(kind='subject', pick=[.05, .9], adjust=dict(exposure=-2))])); ok(apart(none, base) < .002, 'a mask that found nothing changed the picture')
     i = call(f'/api/matte?id={a}&kind=subject&pick={cx / w},{cy / h}'); ok(i['found'] and i['chosen'] == [1], f'a pick on the disc: {i}')
+    p = i['instances'][0]['point']; ok(abs(p[0] - cx / w) < .02 and abs(p[1] - cy / h) < .02 and call(f'/api/matte?id={a}&kind=subject&pick={p[0]},{p[1]}')['chosen'] == [1], f'an instance\'s point should pick it: {p}')
     # a sky the tool is not sure of is not applied until the photographer confirms it on this photo
     dk = dusk_photo(); i = call(f'/api/matte?id={dk}&kind=sky'); ok(i['found'] and not i['sure'] and i['confidence'] < .8 and '暗背景' in ' '.join(i['warnings']), f'a dark smooth top over bright ground is no sure sky: {i}')
     d0, held, used = shot(dk, dev()), shot(dk, dev(masks=[dict(kind='sky', adjust=dict(exposure=2))])), shot(dk, dev(masks=[dict(kind='sky', confirmed=True, adjust=dict(exposure=2))])); top = lambda p: p.crop(20, 10, 100, 60)

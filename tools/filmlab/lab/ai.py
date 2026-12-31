@@ -43,6 +43,14 @@ def mask_knobs():
                f'{MASKS["exposure_note"]}主体和背景的曝光差超过 {MASKS["cutout_stops"]} 档容易像贴上去的，没有特别的理由不要超过。'])
 
 
+def plan_masks(new, cur):
+    """the mask list an AI plan sends, as one photo may take it: a pick point and a sky's confirmation belong to the photo they were
+    made on, so they stay only where this photo's own masks (cur) already have them. A plan for several photos, or one that copies
+    what it read in another row, cannot confirm a sky nobody looked at."""
+    cur = cur or []; picks = [(m['kind'], m['pick']) for m in cur if m.get('pick')]; sure = any(m['kind'] == 'sky' and m.get('confirmed') for m in cur)
+    return [{k: v for k, v in m.items() if not (k == 'pick' and (m.get('kind'), [round(float(x), 4) for x in v]) not in picks or k == 'confirmed' and not sure)} for m in new if isinstance(m, dict)]
+
+
 def recommend(a):
     """which stocks suit this photo: a headless Claude reads the small previews"""
     looks = [look_of(dict(film=f['id'])) for f in FILMS if 'push' not in f['id']]
@@ -117,7 +125,11 @@ p 里可用的参数路径：
             if not ids_: continue
             if op['op'] == 'edit':
                 old = [i for i in ids_ if (e := json.loads(asset(i)['edit'] or 'null')) and e.get('v') != 2]        # the AI only knows the version 2 tools
-                set_edit(ids_, patch={**(op.get('look') or {}), 'v': 2}); done.append(f'改效果 {len(ids_)} 张')
+                look = {**(op.get('look') or {}), 'v': 2}
+                if isinstance(look.get('masks'), list):
+                    for i in ids_: set_edit([i], patch={**look, 'masks': plan_masks(look['masks'], (json.loads(asset(i)['edit'] or 'null') or {}).get('masks'))})
+                else: set_edit(ids_, patch=look)
+                done.append(f'改效果 {len(ids_)} 张')
                 if old: done.append(f'其中 {len(old)} 张是旧版效果，已换到新引擎，原来“成片微调”里的数值没有带过来')
             elif op['op'] == 'clear': set_edit(ids_, None); done.append(f'去掉效果 {len(ids_)} 张')
             elif op['op'] == 'rate': rate(ids_, op.get('rating'), op.get('flag')); done.append(f'评级 {len(ids_)} 张')

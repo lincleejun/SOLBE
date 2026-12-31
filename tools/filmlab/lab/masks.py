@@ -136,7 +136,7 @@ def raw_matte(path, kind, pick=None, all_=False, choke=None):
 
 
 def matte(path, kind, pick=None, all_=False, choke=None, trim=0):
-    """one matte, in the frame filmlab shows: {found, file, rect, box, instances, chosen, coverage, confidence, sure, warnings, seconds}.
+    """one matte, in the frame filmlab shows: {found, file, rect, box, instances (each with a point that picks it), chosen, coverage, confidence, sure, warnings, seconds}.
     kind is subject, person or sky (a background is the subject's matte, inverted by the engine); pick is in the shown frame."""
     kind = KINDS[kind]['tool']
     if pick and trim:                                   # the tool wants the point in its own frame, whose size only its answer tells
@@ -144,7 +144,7 @@ def matte(path, kind, pick=None, all_=False, choke=None, trim=0):
     j, f = raw_matte(path, kind, pick, all_, choke); w, h = j['input']['width'], j['input']['height']; box = lambda b: shown_box(b, w, h, trim)
     warn = [s for s in map(plain, j.get('warnings', [])) if s]; conf = j.get('confidence')
     return dict(kind=kind, found=f is not None, file=str(f) if f else None, rect=box(j['output']['rect']) if f else None, box=box(j['box']) if f else None,
-                instances=[dict(index=i['index'], box=box(i['box']), area=i['area'], score=i['score']) for i in j.get('instances', [])], chosen=j.get('chosen', []),
+                instances=[dict(index=i['index'], box=box(i['box']), point=[round(shown(i['point'][0], w, trim), 4), round(shown(i['point'][1], h, trim), 4)], area=i['area'], score=i['score']) for i in j.get('instances', [])], chosen=j.get('chosen', []),
                 coverage=j.get('coverage'), confidence=conf, sure=f is not None and (kind != 'sky' or (conf or 0) >= SURE and not warn), warnings=warn,
                 algorithm=j.get('algorithm'), seconds=j.get('seconds'))
 
