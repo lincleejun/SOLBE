@@ -44,7 +44,7 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 - 裁切 (`C`): drag the box and handles, pick a ratio, straighten with the slider, Enter to apply. The crop is applied to the finished image, so it never changes metering, colour balance or grain.
 - ⌘Z undo, ⌘C / ⌘V copy and paste an effect (without the crop). Edits save themselves.
 
-**导出.** Scope (selection, all edited, current filter), JPEG / TIFF / HEIC / PNG, quality, long edge, sRGB or Display P3, white border, folder. Names are `original__film-paper`; an existing file is never overwritten.
+**导出.** Scope (selection, all edited, current filter), JPEG / TIFF / HEIC / PNG, quality, long edge, sRGB or Display P3, white border, folder. Names are `original__film-paper`; `a.ARW` beside `a.JPG` in the project become `a-arw__…` and `a-jpg__…`; an existing file is never overwritten.
 
 **AI.** A conversation, in the AI tab of 修图 and behind the AI 助手 button in 图库. Say what you want (“太闷了，提亮一点” then “再暖一点，换成黑白看看”); each turn builds on the last. A headless `claude -p` gets the earlier turns and the photo table, looks at the previews, and answers with a list of operations (edit, clear, rate, select, export). The daemon checks every value against the same table that drives the sliders, then runs them. In 修图 it acts on the current photo and each turn is one ⌘Z step; in 图库 on the selection, or the whole project when nothing is selected. The thread is kept per project by the daemon. If `~/.claude/skills/fineart-retouch/preference.md` exists the AI reads it first.
 

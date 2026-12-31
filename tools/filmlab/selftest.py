@@ -342,6 +342,23 @@ def export_long_edge_and_border():
 
 
 @check
+def export_names_say_which_file():
+    a = T.ids['chart.png']; d = T.dir / 'twins'; d.mkdir(); out = T.dir / 'out-names'            # chart.png has no look by now
+    def names(ids):
+        call('/api/export', dict(ids=ids, out=str(out), format='png', long_edge=0, border=0, p3=False)); j = job('export')
+        ok(not j['failed'], f'export failed: {j["failed"]}'); return j['total'], [Path(f).name for f in j['files']]
+    ok(names([a, a]) == (1, ['chart__original.png']), 'a photo named twice in one export should be exported once, under its plain name')
+    write_png(d / 'a.png', 30, 20, bytes([110]) * (30 * 20 * 3)); film(d / 'a.png', '-o', d / 'a.jpg', '--no-film', '--no-auto-exposure')
+    s = call('/api/import', dict(paths=[str(d)])); png, jpg = (next(x['id'] for x in s['assets'] if x['name'] == n) for n in ('a.png', 'a.jpg'))
+    try:
+        ok(names([png, jpg]) == (2, ['a-png__original.png', 'a-jpg__original.png']), 'a.png and a.jpg exported together should carry their extensions')
+        _, alone = names([jpg]); ok(alone == ['a-jpg__original-2.png'], f'a.jpg exported without its twin should still say jpg and never overwrite, got {alone}')
+        call('/api/edit', dict(ids=[png], look=dict(film=FILM))); _, one = names([png])
+        ok(one == ['a-png__kodak-portra-400-kodak-portra-endura.png'], f'an edited twin exported as {one}')
+    finally: call('/api/remove', dict(ids=[png, jpg]))
+
+
+@check
 def previews_are_never_cropped():
     a = T.ids['chart.png']; p = shot(a, look(crop=[.1, .1, .5, .5])); ok((p.w, p.h) == (300, 200), f'a preview of a cropped look is {p.w}x{p.h}')
     o = shot(a, None); ok((o.w, o.h) == (300, 200) and o.px(299, 10)[0] > o.px(0, 10)[0] + .5, 'the plain preview is not the fixture')
