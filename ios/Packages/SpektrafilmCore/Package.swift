@@ -13,6 +13,7 @@ let package = Package(
             name: "SpektrafilmCore",
             targets: ["SpektrafilmCore"]
         ),
+        .executable(name: "solbe-film", targets: ["solbe-film"]),
     ],
     targets: [
         .target(
@@ -26,6 +27,10 @@ let package = Package(
                 .copy("Resources/profiles"),
                 .copy("Resources/spectral_tables.json"),
             ]
+        ),
+        .executableTarget(
+            name: "solbe-film",
+            dependencies: ["SpektrafilmCore"]
         ),
         .testTarget(
             name: "SpektrafilmCoreTests",

@@ -91,6 +91,20 @@ Mac、Xcode 27 以上（iOS 27 SDK）、Metal Toolchain、Python 3.10 以上、i
 
 リリースの IPA はタグから [リリース用ワークフロー](.github/workflows/release.yml) で自動ビルド・添付しています。
 
+## Mac コマンドライン
+
+`solbe-film` はアプリなしで Mac 上でフィルム処理を実行します。入力はアプリと同じ（Sony ARW などのカメラ RAW、DNG、HEIC、JPEG、PNG、TIFF）で、TIFF・PNG（16 bit）、JPEG、HEIC をフル解像度で書き出します。ボケは含みません。
+
+```sh
+cd ios/Packages/SpektrafilmCore
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # xcode-select が Command Line Tools を指している場合のみ
+swift build -c release
+.build/release/solbe-film --list
+.build/release/solbe-film photo.ARW -o out.tiff --film kodak_portra_400 --print kodak_portra_endura
+```
+
+オプション：`--scan`（プリントを省略）、`--scanner hs1800|sp3000|flextight_x5|drum`、`--ev`、`--no-auto-exposure`、`--no-grain`、`--film-mm`（フィルム長辺、既定 35。大きいほど粒子が細かい）、`--long-edge`、`--p3`、`--quality`、`--upsampling hanatos2025|mallett2019`、`--no-adaptation-surface`（上流 spektrafilm の既定。アプリでは有効）。診断用：`--no-film` はフィルム処理に渡す直前の RAW 現像結果を書き出し、`--cpu` は CPU 参照パイプラインを使い、`--tap <名前>` は `cmy_film` などの中間結果を Float32 のまま書き出します。M4 Max と Sony A7 IV のファイルでのみ確認しています。
+
 ## 課題
 
 - ボケの精度は Depth Pro 2 の精度に左右される。多眼入力や LiDAR の使用は検討の価値あり。

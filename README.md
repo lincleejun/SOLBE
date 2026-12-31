@@ -91,6 +91,20 @@ Requires a Mac with Xcode 27+ (iOS 27 SDK), Metal Toolchain, Python 3.10+, and a
 
 Release IPAs are built from the release tag and attached automatically by the [release workflow](.github/workflows/release.yml).
 
+## Mac command line
+
+`solbe-film` runs the film stage on a Mac without the app. It reads the same inputs (camera RAW such as Sony ARW, DNG, HEIC, JPEG, PNG, TIFF) and writes TIFF or PNG (16-bit), JPEG or HEIC at full resolution. Bokeh is not included.
+
+```sh
+cd ios/Packages/SpektrafilmCore
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # only if xcode-select points at the Command Line Tools
+swift build -c release
+.build/release/solbe-film --list
+.build/release/solbe-film photo.ARW -o out.tiff --film kodak_portra_400 --print kodak_portra_endura
+```
+
+Options: `--scan` (skip the print), `--scanner hs1800|sp3000|flextight_x5|drum`, `--ev`, `--no-auto-exposure`, `--no-grain`, `--film-mm` (film frame long side, default 35; larger gives finer grain), `--long-edge`, `--p3`, `--quality`, `--upsampling hanatos2025|mallett2019`, `--no-adaptation-surface` (the upstream spektrafilm default; the app turns the surface on). For diagnosis: `--no-film` writes the decoded RAW as the film stage receives it, `--cpu` uses the CPU reference pipeline, and `--tap <name>` writes a pipeline tap such as `cmy_film` as raw Float32. Tested on an M4 Max with Sony A7 IV files only.
+
 ## Known issues
 
 - Bokeh accuracy depends on Depth Pro 2's accuracy. Multi-camera input or LiDAR is worth exploring.
