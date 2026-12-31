@@ -55,19 +55,58 @@ func placed(_ pb: CVPixelBuffer, in rect: CGRect) -> CIImage {
     return im.samplingLinear().transformed(by: t).composited(over: CIImage(color: .black).cropped(to: frame)).cropped(to: frame)
 }
 
-func instanceRequest(person: Bool) -> VNImageBasedRequest { person ? VNGeneratePersonInstanceMaskRequest() : VNGenerateForegroundInstanceMaskRequest() }
-func instanceResult(_ r: VNImageBasedRequest) -> VNInstanceMaskObservation? { (r.results as? [VNInstanceMaskObservation])?.first }
+/// A matte from bytes (0 or 255 where `v` equals `index`), stretched over `rect`.
+func placed(_ b: Bytes, equals index: Int, in rect: CGRect) -> CIImage {
+    let data = Data(b.v.map { Int($0) == index ? 255 : 0 })
+    let im = CIImage(bitmapData: data, bytesPerRow: b.w, size: CGSize(width: b.w, height: b.h), format: .L8, colorSpace: nil)
+    let t = CGAffineTransform(translationX: rect.minX, y: CGFloat(H) - rect.maxY).scaledBy(x: rect.width / CGFloat(b.w), y: rect.height / CGFloat(b.h))
+    return im.samplingLinear().transformed(by: t).composited(over: CIImage(color: .black).cropped(to: frame)).cropped(to: frame)
+}
+
+/// Vision's person matte, accurate setting. One matte for everybody in the picture.
+func personMatte(_ handler: VNImageRequestHandler) -> CVPixelBuffer? {
+    let seg = VNGeneratePersonSegmentationRequest(); seg.qualityLevel = .accurate
+    return (try? handler.perform([seg])) == nil ? nil : seg.results?.first?.pixelBuffer
+}
+/// People as instances: the connected regions of the person matte above one half, largest first, at most eight.
+/// (VNGeneratePersonInstanceMaskRequest was tried: it reported a person covering the whole frame on bird photos.)
+func people(_ matte: CVPixelBuffer) -> Bytes {
+    var b = Bytes(matte)
+    let w = b.w, h = b.h
+    var comp = [Int32](repeating: 0, count: w * h), sizes = [Int](), stack = [Int]()
+    for start in 0..<(w * h) where b.v[start] >= 128 && comp[start] == 0 {
+        let id = Int32(sizes.count + 1); var n = 0
+        comp[start] = id; stack.append(start)
+        while let p = stack.popLast() {
+            n += 1
+            let x = p % w
+            for q in [p - w, p + w, x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1] where q >= 0 && q < w * h && b.v[q] >= 128 && comp[q] == 0 { comp[q] = id; stack.append(q) }
+        }
+        sizes.append(n)
+    }
+    // smaller than 0.03% of the frame is a speck of the matte, not a person
+    let order = sizes.indices.filter { sizes[$0] * 3000 >= w * h }.sorted { sizes[$0] > sizes[$1] }.prefix(8)
+    var label = [UInt8](repeating: 0, count: sizes.count + 1)
+    for (k, c) in order.enumerated() { label[c + 1] = UInt8(k + 1) }
+    for i in 0..<(w * h) { b.v[i] = label[Int(comp[i])] }
+    return b
+}
 
 func instances(person: Bool) -> Found {
     var found = Found()
     // ---- pass 1: who is there ----
     let handler = VNImageRequestHandler(cgImage: small.image, options: [:])
-    let req = instanceRequest(person: person)
-    do { try timed("pass1") { try handler.perform([req]) } } catch { die("Vision failed on pass 1: \(error.localizedDescription)") }
-    guard let obs = instanceResult(req), !obs.allInstances.isEmpty else {
-        found.warnings.append(person ? "no person found" : "no subject found"); return found
+    let req = VNGenerateForegroundInstanceMaskRequest()
+    var labels: Bytes, ids: [Int]
+    if person {
+        guard let pb = timed("pass1", { personMatte(handler) }) else { die("Vision failed on pass 1") }
+        labels = people(pb); ids = Array(Set(labels.v.map { Int($0) }).subtracting([0])).sorted()
+    } else {
+        do { try timed("pass1") { try handler.perform([req]) } } catch { die("Vision failed on pass 1: \(error.localizedDescription)") }
+        guard let obs = req.results?.first else { found.warnings.append("no subject found"); return found }
+        labels = Bytes(obs.instanceMask); ids = Array(obs.allInstances)
     }
-    let labels = Bytes(obs.instanceMask), sal = timed("pass1") { saliency(handler) }
+    let sal = timed("pass1") { saliency(handler) }
     var count = [Int](repeating: 0, count: 256), weight = [Double](repeating: 0, count: 256), total = 0.0
     var x0 = [Int](repeating: labels.w, count: 256), y0 = [Int](repeating: labels.h, count: 256), x1 = [Int](repeating: -1, count: 256), y1 = [Int](repeating: -1, count: 256)
     for y in 0..<labels.h { for x in 0..<labels.w {
@@ -77,7 +116,7 @@ func instances(person: Bool) -> Found {
         x0[i] = min(x0[i], x); x1[i] = max(x1[i], x); y0[i] = min(y0[i], y); y1[i] = max(y1[i], y)
     } }
     let lw = Double(labels.w), lh = Double(labels.h)
-    for i in obs.allInstances where count[i] > 0 {
+    for i in ids where count[i] > 0 {
         found.instances.append(Instance(index: i, box: [Double(x0[i]) / lw, Double(y0[i]) / lh, Double(x1[i] + 1) / lw, Double(y1[i] + 1) / lh], area: Double(count[i]) / (lw * lh),
                                         score: sal == nil ? Double(count[i]) / (lw * lh) : weight[i] / max(total, 1e-9),
                                         touchesEdge: x0[i] <= 1 || y0[i] <= 1 || x1[i] >= labels.w - 2 || y1[i] >= labels.h - 2))
@@ -110,8 +149,11 @@ func instances(person: Bool) -> Found {
         var one = timed("pass2") { refined(index: i.index, rect: rect, labels: labels, person: person, alone: found.instances.count == 1 || all, warnings: &found.warnings) }
         if one == nil {
             found.warnings.append("pass 2 found nothing round instance \(i.index): its outline is the coarse one of pass 1")
-            guard let pb = try? obs.generateScaledMaskForImage(forInstances: [i.index], from: handler) else { die("Vision could not make the mask of instance \(i.index)") }
-            one = placed(pb, in: frame)
+            if person { one = placed(labels, equals: i.index, in: frame) }
+            else {
+                guard let pb = try? req.results?.first?.generateScaledMaskForImage(forInstances: [i.index], from: handler) else { die("Vision could not make the mask of instance \(i.index)") }
+                one = placed(pb, in: frame)
+            }
         }
         matte = matte.map { one!.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? one
     }
@@ -123,10 +165,9 @@ func instances(person: Bool) -> Found {
 func refined(index: Int, rect: CGRect, labels: Bytes, person: Bool, alone: Bool, warnings: inout [String]) -> CIImage? {
     guard let crop = full.cropping(to: rect) else { return nil }
     let handler = VNImageRequestHandler(cgImage: crop, options: [:])
-    let req = instanceRequest(person: person)
-    var gate: CVPixelBuffer?
-    if !(person && alone) {
-        guard (try? handler.perform([req])) != nil, let obs = instanceResult(req), !obs.allInstances.isEmpty else { return nil }
+    if !person {
+        let req = VNGenerateForegroundInstanceMaskRequest()
+        guard (try? handler.perform([req])) != nil, let obs = req.results?.first, !obs.allInstances.isEmpty else { return nil }
         // A crop can hold the perch or a second bird as well: keep the instances that lie mostly on the chosen one.
         let l2 = Bytes(obs.instanceMask)
         var n = [Int](repeating: 0, count: 256), on = [Int](repeating: 0, count: 256), inside = 0
@@ -142,15 +183,13 @@ func refined(index: Int, rect: CGRect, labels: Bytes, person: Bool, alone: Bool,
         let kept = keep.reduce(0) { $0 + n[$1] }, overlap = keep.reduce(0) { $0 + on[$1] }, iou = Double(overlap) / Double(max(kept + inside - overlap, 1))
         if iou < 0.5 { warnings.append("instance \(index): the outline of pass 2 differs from pass 1 (overlap \(Int((iou * 100).rounded()))%); look at the matte") }
         guard let pb = try? obs.generateScaledMaskForImage(forInstances: keep, from: handler) else { return nil }
-        if !person { return placed(pb, in: rect) }
-        gate = pb
+        return placed(pb, in: rect)
     }
     // People: the segmentation matte has partial values on loose hair, which the instance mask has not.
-    let seg = VNGeneratePersonSegmentationRequest(); seg.qualityLevel = .accurate
-    guard (try? handler.perform([seg])) != nil, let pb = seg.results?.first?.pixelBuffer else { return nil }
+    guard let pb = personMatte(handler) else { return nil }
     var matte = placed(pb, in: rect)
-    if let g = gate {       // several people: keep this one, with room for the hair the instance mask cuts off
-        let grown = affine(blurred(placed(g, in: rect), 0.004 * Double(max(W, H))), scale: 4, bias: 0)
+    if !alone {            // several people: keep this one, with room for the hair that pass 1 was too coarse to hold
+        let grown = affine(blurred(placed(labels, equals: index, in: frame), 0.004 * Double(max(W, H))), scale: 4, bias: 0)
         matte = matte.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: grown])
     }
     return matte
