@@ -215,7 +215,7 @@ def prune1():
 
 def develop(a, L, out, size='full', p3=False, **export):
     """render a version 2 look: stage 1, then LightCraft; uncropped, straightened"""
-    engine.ENGINE.render(stage1(a, L, size, p3), L, out, longEdge=SIZES[size] or 0, **export)
+    engine.ENGINE.render(stage1(a, L, size, p3), L, out, **{'longEdge': SIZES[size] or 0, **export})
 
 
 def preview(a, L, size, angle=0):

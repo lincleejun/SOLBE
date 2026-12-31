@@ -181,7 +181,7 @@ def job(kind, timeout=240):
 
 
 def export(ids, **o):
-    call('/api/export', {**dict(ids=ids, out=str(T.out), format='png', quality=.94, long_edge=0, border=0, p3=False), **o}); j = job('export')
+    call('/api/export', {**dict(ids=ids, out=str(T.out), format='png', quality=.94, long_edge=0, border=0, p3=False, sharpen='', name='{name}__{style}'), **o}); j = job('export')
     ok(not j['failed'], f'export failed: {j["failed"]}'); ok(len(j['files']) == len(ids), f'{len(ids)} photos gave {len(j["files"])} files')
     return [Path(f) for f in j['files']]
 
@@ -938,6 +938,24 @@ def export_of_a_developed_look():
     f, = export([a], format='jpg'); ok(f.suffix == '.jpg' and f.stat().st_size > 2000, 'the JPEG export of a developed look is missing or empty')
     call('/api/edit', dict(ids=[a], look=dict(v=2, film=FILM))); f, = export([a]); ok(f.name.startswith('chart__kodak-portra-400-kodak-portra-endura'), f'a version 2 look with a film should be named after the film: {f.name}')
     call('/api/edit', dict(ids=[a], look=None))
+
+
+@check
+def export_names_and_output_sharpening():
+    lightcraft(); a, b = T.ids['chart.png'], T.ids['chart2.png']; out = T.out / 'named'; call('/api/edit', dict(ids=[a, b], look=dev()))
+    x, y = export([a, b], out=str(out), name='{date}_{seq}_{name}'); ok(re.fullmatch(r'\d{8}_001_chart\.png', x.name) and re.fullmatch(r'\d{8}_002_chart2\.png', y.name), f'a name from date, place in the export and name: {x.name}, {y.name}')
+    z, = export([a], out=str(out), name='{date}_{seq}_{name}'); ok(z.name == x.name.replace('.png', '-2.png') and x.exists(), f'a template must not overwrite either: {z.name}')
+    z, = export([a], out=str(out), name='sub/{name} {style}'); ok(z.parent == out and z.name == 'sub-chart develop.png', f'a name cannot leave the folder: {z}')
+    ok('{who}' in refused('/api/export', dict(ids=[a], out=str(out), name='{who}')) and call('/api/state')['export']['name'] == 'sub/{name} {style}', 'a template with an unknown field should be refused and not kept')
+    ok('锐化' in refused('/api/export', dict(ids=[a], out=str(out), sharpen='lots')), 'an unknown sharpening amount was accepted')
+    bite = lambda p: mean(abs(p.v[k] - p.v[k + 3]) for k in range(0, len(p.v) - 3, 3))          # how hard neighbouring pixels differ
+    for crop, size in ((None, (150, 100)), ([.2, .3, .6, .6], (150, 100))):
+        call('/api/edit', dict(ids=[a], look=dev(crop=crop) if crop else dev()))
+        soft, = export([a], out=str(out), long_edge=150); crisp, = export([a], out=str(out), long_edge=150, sharpen='high'); S, C = read_png(soft), read_png(crisp)
+        ok((S.w, S.h) == size and C.w == S.w and abs(C.h - S.h) <= 1 and bite(C) > bite(S) * 1.03,          # the short side may round one pixel apart: the crop is cut from a frame of another size
+           f'output sharpening (crop {crop}) should keep the size and raise edge contrast: {S.w}x{S.h} {bite(S):.4f} -> {C.w}x{C.h} {bite(C):.4f}')
+    ok('刚导出' in refused('/api/reveal', dict(path=str(T.fix / 'chart.png'))), 'a file that is not from the last export could be shown in Finder')
+    call('/api/edit', dict(ids=[a, b], look=None))
 
 
 @check

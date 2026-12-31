@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import engine
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
-from .export import export
+from .export import export, export_name, reveal
 from .library import choose, import_, ls, state
 from .looks import catalog, defaults, label, look_of, neutral, parallel, preview, reference, set_edit, version
 from .match import match
@@ -115,10 +115,14 @@ class H(BaseHTTPRequestHandler):
                 if JOB['export'] and JOB['export']['running']: raise ValueError('上一次导出还没完')
                 ids = ids_of(b)
                 if not ids: raise ValueError('没有选照片')
-                o = {**export_settings(), **{k: b[k] for k in ('format', 'quality', 'long_edge', 'p3', 'border', 'out') if k in b}}
+                o = {**export_settings(), **{k: b[k] for k in ('format', 'quality', 'long_edge', 'p3', 'border', 'out', 'sharpen', 'name') if k in b}}
                 if o['format'] not in ('jpg', 'tiff', 'heic', 'png'): raise ValueError('格式只能是 jpg、tiff、heic、png')
+                if o.get('sharpen') not in ('', None, 'low', 'standard', 'high'): raise ValueError('输出锐化只能是 low、standard、high，或者不加')
+                o['sharpen'] = o.get('sharpen') or ''; o['name'] = str(o.get('name') or '').strip() or '{name}__{style}'
+                export_name(asset(ids[0]), None, o['format'], Path(o['out']).expanduser(), {Path(asset(ids[0])['path']).stem.lower(): {''}}, o['name'])          # a bad template is refused here, not photo by photo
                 o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); o['border'] = min(max(float(o.get('border') or 0), 0), 20); kv('export', o)
                 threading.Thread(target=export, args=(ids, o), daemon=True).start(); time.sleep(.05)
+            elif p == '/api/reveal': reveal(b['path'])
             elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
             elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
@@ -165,7 +169,8 @@ def describe():
             E('POST', '/api/rate', '{ids, rating:0-5, flag:1|0|-1}', 'stars and keep/reject'),
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
-            E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
+            E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out, sharpen:""|low|standard|high, name:"{name}__{style}"}', 'export in the background; watch job.export (its files lists what was written). sharpen: output sharpening for the screen at the final size (looks developed by LightCraft). name: the file name from {name} {style} {date} {seq}; an existing file is never overwritten'),
+            E('POST', '/api/reveal', '{path}', 'show a file of the last export in Finder'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
             E('POST', '/api/ai/clear', '{}', 'forget the conversation of the current project (state.chat)'),

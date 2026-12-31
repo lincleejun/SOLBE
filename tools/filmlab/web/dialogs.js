@@ -57,7 +57,7 @@ for (const b of $$('[data-close]')) b.onclick = () => b.closest('dialog').close(
 
 $('#exportBtn').onclick = () => { flush(); const x = S.st.export, n = S.sel.size, edited = S.st.assets.filter(a => a.edit).length, s = shown().length
   $('#xScope').replaceChildren(...[n && ['sel', `选中的 ${n} 张`], ['edited', `全部已修的 ${edited} 张`], ['shown', `当前筛选出的 ${s} 张`]].filter(Boolean).map(o => el('option', { value: o[0], textContent: o[1] })))
-  $('#xFormat').value = x.format; $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xBorder').value = x.border || 0; $('#xOut').value = x.out; $('#exportDlg').showModal(); xCheck() }
+  $('#xFormat').value = x.format; $('#xSharpen').value = x.sharpen || ''; $('#xName').value = x.name || ''; xForm(); $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xBorder').value = x.border || 0; $('#xOut').value = x.out; $('#exportDlg').showModal(); xCheck() }
 $('#xChoose').onclick = () => browse('export', false, $('#xOut').value)
 const xList = () => { const sc = $('#xScope').value; return sc === 'sel' ? S.st.assets.filter(a => S.sel.has(a.id)) : sc === 'edited' ? S.st.assets.filter(a => a.edit) : shown() }
 // how many of the chosen photos have a problem; it says so and never stops the export
@@ -66,8 +66,17 @@ async function xCheck() { const list = xList(), p = $('#xCheck'), go = $('#xGo')
   const bad = list.filter(problem), err = list.filter(unchecked); p.hidden = !bad.length && !err.length; go.textContent = bad.length ? '仍然导出' : '导出'
   p.textContent = (bad.length ? `${list.length} 张里有 ${bad.length} 张检查出问题：${bad.slice(0, 6).map(a => a.name).join('、')}${bad.length > 6 ? ' 等' : ''}。可以照样导出，也可以先在图库里筛“有问题”看看原因。` : '')
     + (err.length ? `${err.length} 张没查成（${unchecked(err[0])}），导出不受影响。` : '') }
-$('#xScope').onchange = xCheck
+$('#xScope').onchange = () => { xCheck(); xForm() }
+// what depends on the other fields: quality only means something for JPEG and HEIC; an example of the file name
+const xStyle = a => !a.edit ? (a.raw && !S.st.lightcraft ? 'develop' : 'original') : !a.edit.film ? 'develop' : (a.edit.film + '-' + (a.edit.scan ? a.edit.scanner : a.edit.print)).replaceAll('_', '-')
+function xForm() { const f = $('#xFormat').value, a = xList()[0]; $('#xQ').hidden = f === 'png' || f === 'tiff'
+  const fill = { name: a ? a.name.replace(/\.[^.]+$/, '') : 'DSC0001', style: a ? xStyle(a) : 'develop', date: a && a.meta.date ? String(a.meta.date).replace(/\D/g, '').slice(0, 8) : '20260101', seq: '001' }
+  const bad = [...($('#xName').value || '').matchAll(/\{(\w*)\}/g)].map(m => m[1]).filter(k => !(k in fill))
+  $('#xSample').textContent = bad.length ? `不认识 {${bad[0]}}。` : `例如 ${($('#xName').value.trim() || '{name}__{style}').replace(/\{(\w+)\}/g, (_, k) => fill[k])}.${f}。`; $('#xSample').style.color = bad.length ? 'var(--bad)' : '' }
+$('#xFormat').onchange = xForm; $('#xName').oninput = xForm
 $('#xGo').onclick = async () => { const ids = xList().map(a => a.id)
-  await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value }); carry(); $('#exportDlg').close(); pollExport() }
+  await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value, sharpen: $('#xSharpen').value, name: $('#xName').value }); carry(); $('#exportDlg').close(); pollExport() }
 export async function pollExport() { S.st.job = (await api('/api/state')).job; drawHead(); const x = S.st.job.export; if (x && x.running) return setTimeout(pollExport, 700)
-  if (x) toast(`导出完成：${x.done - x.failed.length} 张在 ${x.out}` + (x.failed.length ? `；失败 ${x.failed.length} 张：${x.failed[0]}` : '')) }
+  if (!x) return; const names = x.files.map(f => f.split('/').pop())
+  toast(`导出完成：${x.files.length} 张在 ${x.out}` + (names.length ? `：${names.slice(0, 3).join('、')}${names.length > 3 ? ' 等' : ''}` : '') + (x.failed.length ? `；失败 ${x.failed.length} 张：${x.failed[0]}` : ''),
+    x.files.length ? ['在访达中显示', () => api('/api/reveal', { path: x.files[0] }).catch(e => toast(e.message))] : null) }

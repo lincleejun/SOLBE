@@ -37,7 +37,8 @@ export const shows = (i, l) => i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l
 export const tidy = l => { for (const i of items()) if (i.path in l.p && !(i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || !!l.film)) delete l.p[i.path]; return l }
 export const viewBox = c => c ? `inset(${c[1] * 100}% ${(1 - c[0] - c[2]) * 100}% ${(1 - c[1] - c[3]) * 100}% ${c[0] * 100}%)` : 'none'
 export const lookName = l => { if (!l) return '没有效果'; if (!l.film) return '不过胶片'; const f = film(l.film); return f.name + (l.scan ? ' · ' + S.st.scanners[l.scanner] : ' → ' + (S.st.papers.find(p => p.id === l.print) || {}).name) }
-export const toast = m => { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, 6000) }
+// a line at the bottom for a few seconds; act = [label, fn] adds a button and keeps it up longer
+export const toast = (m, act) => { const t = $('#toast'); t.textContent = m; if (act) t.append(Object.assign(el('button', { className: 'btn', textContent: act[0], style: 'margin-left:10px;padding:2px 10px' }), { onclick: act[1] })); t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, act ? 20000 : 6000) }
 export async function api(path, body) {
   const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j

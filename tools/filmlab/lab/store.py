@@ -67,7 +67,7 @@ def row(r): return dict(id=r['id'], name=r['name'], path=r['path'], meta=json.lo
                         key=hashlib.sha1(f"{r['path']}|{r['added']}".encode()).hexdigest()[:10])
 
 
-def export_settings(): return {**dict(format='jpg', quality=0.94, long_edge=0, p3=False, border=0, out=str(Path.home() / 'Pictures/filmlab')), **(kv('export') or {})}
+def export_settings(): return {**dict(format='jpg', quality=0.94, long_edge=0, p3=False, border=0, sharpen='', name='{name}__{style}', out=str(Path.home() / 'Pictures/filmlab')), **(kv('export') or {})}
 
 
 def rate(ids, rating=None, flag=None):

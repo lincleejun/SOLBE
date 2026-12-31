@@ -117,13 +117,15 @@
   <h3>导出</h3>
   <div class="form">
     <span class="dim">范围</span><select id="xScope"></select>
-    <span class="dim">格式</span><div class="row"><select id="xFormat"><option value="jpg">JPEG</option><option value="tiff">TIFF 16 位</option><option value="heic">HEIC</option><option value="png">PNG 16 位</option></select><label class="dim">质量 <input type="number" id="xQuality" min="0.3" max="1" step="0.01" style="width:74px"></label></div>
+    <span class="dim">格式</span><div class="row"><select id="xFormat"><option value="jpg">JPEG</option><option value="tiff">TIFF 16 位</option><option value="heic">HEIC</option><option value="png">PNG 16 位</option></select><label class="dim" id="xQ">质量 <input type="number" id="xQuality" min="0.3" max="1" step="0.01" style="width:74px"></label></div>
     <span class="dim">长边</span><div class="row"><input type="number" id="xEdge" min="0" step="100" style="width:110px"><span class="dim">像素，0 = 原尺寸</span></div>
     <span class="dim">色彩</span><label><input type="checkbox" id="xP3"> Display P3（不勾是 sRGB）</label>
     <span class="dim">白边</span><div class="row"><input type="number" id="xBorder" min="0" max="20" step="0.5" style="width:110px"><span class="dim">长边的百分之几，0 = 不加</span></div>
+    <span class="dim">锐化</span><div class="row"><select id="xSharpen"><option value="">不加</option><option value="low">屏幕 · 轻</option><option value="standard">屏幕 · 标准</option><option value="high">屏幕 · 强</option></select><span class="dim">缩到输出尺寸后再锐化，给屏幕看的图用</span></div>
+    <span class="dim">文件名</span><div class="row"><input type="text" id="xName" spellcheck="false" placeholder="{name}__{style}" style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px"></div>
     <span class="dim">存到</span><div class="row"><input type="text" id="xOut" spellcheck="false"><button class="btn" id="xChoose">选择…</button></div>
   </div>
-  <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”，不过胶片的是“原名__develop”。已有同名文件时自动加序号，不覆盖。没有效果的 RAW 按默认显影导出，其他格式按原样。</p>
+  <p class="dim" style="margin:14px 0 0">文件名里可以用 {name} 原名、{style} 胶片-相纸（不过胶片是 develop）、{date} 拍摄日期、{seq} 这次导出的序号。<span id="xSample"></span> 已有同名文件时自动加序号，不覆盖。没有效果的 RAW 按默认显影导出，其他格式按原样。输出锐化只对新引擎显影的照片起作用。</p>
   <p id="xCheck" hidden style="margin:10px 0 0;color:var(--bad)"></p>
   <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="xGo">导出</button></div>
 </dialog>

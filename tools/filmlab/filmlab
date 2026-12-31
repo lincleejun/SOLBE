@@ -16,6 +16,7 @@
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
+                          [--sharpen low|standard|high] [--name '{date}_{name}__{style}']      output sharpening for the screen; the file name from {name} {style} {date} {seq}
     filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
     filmlab api GET|POST <path> [json]        anything else in the API
     filmlab selftest [--swift] [--keep]       regression checks on a private daemon and a temporary library; --swift adds the Swift tests
@@ -272,7 +273,7 @@ def main():
             cs = checks(ids)['checks']; bad = [c for c in cs if c['level'] == 'bad']; err = [c for c in cs if c['level'] == 'err']
             if bad: print(f"{len(ids)} 张里有 {len(bad)} 张检查出问题，照样导出（filmlab check 看原因）：" + '、'.join(c['name'] for c in bad), file=sys.stderr)
             if err: print(f"{len(err)} 张没查成，照样导出：{err[0]['say']}", file=sys.stderr)
-        for k, key, cast in (('--format', 'format', str), ('--long-edge', 'long_edge', int), ('--quality', 'quality', float), ('--border', 'border', float), ('--out', 'out', str)):
+        for k, key, cast in (('--format', 'format', str), ('--long-edge', 'long_edge', int), ('--quality', 'quality', float), ('--border', 'border', float), ('--out', 'out', str), ('--sharpen', 'sharpen', str), ('--name', 'name', str)):
             v = opt(rest, k)
             if v is not None: body[key] = cast(v)
         if opt(rest, '--p3', flag=True): body['p3'] = True
