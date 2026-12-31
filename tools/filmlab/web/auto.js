@@ -37,5 +37,5 @@ export function drawAuto() {
       return it
     }))
 }
-async function undo(ids) { const s = await call('/api/auto/undo', { ids }); toast(`还原了 ${s.undone} 张`); drawLib() }
+async function undo(ids) { const s = await call('/api/auto/undo', { ids }); toast(`还原了 ${s.undone} 张` + (s.changed ? `，${s.changed} 张之后改过，没有动` : '')); drawLib() }
 $('#autoToggle').onclick = () => { $('#autoPanel').hidden = !$('#autoPanel').hidden; drawAuto() }

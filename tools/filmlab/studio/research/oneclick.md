@@ -32,7 +32,7 @@
 | Crop, 风光 | the largest crop of the ratio, centred | (v) |
 | Level | the sky matte's lower edge, when it is one straight line over 80% of the width, 0.3° to 2.5° | (fit) |
 | ISO 1600 and up | LightCraft noise reduction 20 / 25 | placeholder for DxO |
-| Flag | a check that still warns after the second try (not noise, not detail; not the subject rule on people, whose limits are for birds); a subject under L 12; exposure at its limit; a crop that was refused | |
+| Flag | a check that still warns after the second try (not noise, not detail); a subject under L 12 (bird or person); an animal that touches the frame edge; exposure at its limit; a crop that was refused | (fit) L 12: DSC00176, DSC05487, DSC05946 are 0 to 7, every other accepted subject 27 or more |
 
 ## Against the 24 accepted finals (16:9, no model)
 
@@ -40,11 +40,11 @@ Distance as in `pipeline.md`: mean CIE76 ΔE and ΔL on a 96 × 54 grid inside t
 
 | | n | ΔE one-click | ΔE default develop | mean abs ΔL | default | crop overlap (IoU) | flagged |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| all | 24 | 7.3 | 9.5 | 3.1 | 4.9 | 0.81 | 3 |
+| all | 24 | 7.3 | 9.5 | 2.9 | 4.9 | 0.81 | 4 |
 | 鸟兽 | 10 | 7.4 | 8.6 | 4.5 | 4.8 | 0.74 | 3 |
 | 风光 | 9 | 6.6 | 9.1 | 2.0 | 2.8 | 0.87 | 0 |
-| 人物 | 5 | 8.2 | 12.2 | 2.3 | 8.6 | 0.83 | 0 |
-| the 19 "natural" ones | 19 | 6.3 | 9.0 | 2.7 | 4.8 | 0.79 | 2 |
+| 人物 | 5 | 8.2 | 12.2 | 1.5 | 8.6 | 0.83 | 1 |
+| the 19 "natural" ones | 19 | 6.3 | 9.0 | 2.5 | 4.8 | 0.79 | 3 |
 
 - Closer than the default develop on 21 of 24. The exposure is within 0.3 stops of the one that would match the final's lightness on 19, within 0.5 on 23 (DSC05487, accepted as high-key, is the one).
 - Crop overlap at least 0.7 on 21, at least 0.5 on 23. Low: DSC06685 (0.35, accepted much tighter), DSC09857 (0.60, accepted off-centre for the flight direction), DSC06053 (0.67).
@@ -60,7 +60,7 @@ Looked at every pair (`evidence/oneclick-animal.jpg`, `-landscape.jpg`, `-person
 | 人物 (5) | 2 | 3 | 0 |
 | all | 13 | 9 | 2 |
 
-- Wrong: DSC00176 (the eagle's body is a black shape) and DSC05487 (a black bird on a dull grey sky where the accepted final is high-key). Both are dark subjects against a plain sky at ISO 500 to 3200, where the accepted work lifted the bird out of a denoised DNG or changed the key. Both are flagged, with DSC09857 (same kind, acceptable).
+- Wrong: DSC00176 (the eagle's body is a black shape) and DSC05487 (a black bird on a dull grey sky where the accepted final is high-key). Both are dark subjects against a plain sky at ISO 500 to 3200, where the accepted work lifted the bird out of a denoised DNG or changed the key. Both are flagged, with DSC09857 (same kind, acceptable) and DSC05946 (a person in shade, acceptable). So 4 of 24 are flagged: the 2 wrong ones and 2 of the 9 worse ones; the other 7 worse ones pass as finished.
 - Worse: birds a little darker than accepted (DSC2801, DSC9128), a looser crop (DSC06685), faces in shade not filled (DSC05946, DSC5416), a sky still slightly toward violet (DSC5380, DSC09857), a dusk darker than accepted (DSC01121), a dark foreground kept (DSC06053).
 
 ## The small model: measured, not kept as a default
@@ -73,15 +73,15 @@ Two finished candidates side by side (640 px each), the model answers A or B; th
 | Haiku | 24 | 7.4 | 10 | 2 | 6 | 7.59 |
 | Sonnet | 24 | 9.6 | 12 | 3 | 5 | 7.41 |
 
-Both models prefer the brighter picture nearly every time. So the batch runs without a model; `--model haiku` (or `model` in the API) asks it only for photos that are flagged. 49 model calls were spent in all (one probe, 24, 24).
+Both models prefer the brighter picture nearly every time. So the batch runs without a model. `--model haiku` (or `model` in the API) asks it only for photos that are flagged, and a photo it chose for stays flagged: run once on the 24, 4 calls, 8.6 s for the batch (7.5 s for each of the four), all four took the lifted subject. 53 model calls were spent in all (one probe, 24, 24, 4).
 
 ## 150 frames not tuned on
 
 Every fifteenth ARW of `/Volumes/Media/bird-todo/2026-12-12/` (2,248 files, one day), 3:2, no model, cold caches, files on the external disk:
 
 - **142 s for 150 photos to tone, crop and check them: 0.95 s per photo** (four at a time; 2.9 s of work per photo at the median, most of it the three mattes and two decodes). **With the full-size JPEG export: 403 s, 2.7 s per photo.** The owner's old pipeline: about 20 s per photo. A first run with an earlier version of the rules took 117 s without export.
-- Flagged: 5 (four grebes whose body is black, one sparrow whose breast is brighter than accepted birds). Failed: 0. 146 鸟兽, 4 风光 (flocks). 145 files in the folder, 5 under 需要看一眼.
-- Twenty looked at (`evidence/oneclick-unseen-20-of-150.jpg`, default develop left, one-click right): 17 could go out, 2 are acceptable with a weak crop (DSC00595 behind a blurred rock, DSC00385 tight on the right), 1 is wrong: DSC00490, where Vision found two of three birds and the crop cuts the third. It was not flagged.
+- Flagged then: 5 (four grebes whose body is black, one sparrow whose breast is brighter than accepted birds). Failed: 0. 146 鸟兽, 4 风光 (flocks). With the edge rule added afterwards: **18 of 150** (13 birds that touch the frame edge, the same 5).
+- Twenty looked at (`evidence/oneclick-unseen-20-of-150.jpg`, default develop left, one-click right): 17 could go out, 2 are acceptable with a weak crop (DSC00595 behind a blurred rock, DSC00385 tight on the right), 1 is wrong: DSC00490, where Vision found two of three birds and the crop cuts the third. The matte said its subject touches the frame edge; such frames (13 of 150) are now flagged, this one among them.
 - Two exports looked at 100%: no edge or halo from the 512 px subject matte; the crops are small parts of a 600 mm frame and are soft, as the default develop is. Noise and sharpness were not judged beyond that.
 
 ## What the other pieces need to offer
@@ -96,3 +96,6 @@ Every fifteenth ARW of `/Volumes/Media/bird-todo/2026-12-12/` (2,248 files, one 
 - Which way a bird faces is not known, so "room in the direction it looks" is not done.
 - The check's reference is still the flat decode (F15), so its tone and clipping rules are loose for a RAW.
 - A black-and-white bird (grebe) is flagged as "almost black" like the eagle; the statistics cannot tell them apart.
+- People's crops are not checked for joints (no pose here); the crop keeps the whole person box or, when the person leaves the frame at the bottom, the head and headroom.
+- A flagged photo has no mark on its grid cell and the export dialog does not warn about it; only the report panel and `filmlab auto` say so. `--export` puts them in their own folder.
+- An open page ignores the daemon's events after the daemon is restarted, until the new `rev` passes the old one (seen while testing; not part of this work).

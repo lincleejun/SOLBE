@@ -10,6 +10,7 @@ Hooks for the other builders' pieces, each working today in a simple form:
   matte()    the subject, person and sky mattes: filmlab-matte now; lab/masks.py can take over behind the same answer
   denoise()  "denoise if it helps": LightCraft's noise reduction by ISO now; lab/dxo.py can take over (see the function)"""
 import hashlib, json, math, os, re, subprocess, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .check import check, lab
@@ -51,7 +52,7 @@ RULES = dict(
     size=(.38, .56), min_px=2000,                         # (fit) crop height = 0.38 + 0.56 x the subject's size: within 0.04 on 8 of the 10 accepted animal crops; (v) never under 2000 px
     headroom=.13,                                         # (v) the three accepted people: crop top sits 0.13 of the frame above the person's box
     nr_iso=1600,                                          # (v) every accepted high-ISO animal was denoised first
-    black_subject=12,                                     # (fit) DSC00176, DSC05487: a subject under this L is a black shape; said, not hidden
+    black_subject=12,                                     # (fit) DSC00176, DSC05487, DSC05946 (0 to 7; every other accepted subject is 27 or more): a subject under this L is a black shape; said, not hidden
 )
 
 
@@ -251,8 +252,7 @@ def found(a, L, u):
     """the rules of lab/check.py that fired on this look: [(id, level, name, text)]"""
     c = check(a['id'], look_of(L), u['box'])
     if c['level'] == 'err': return [('err', 'bad', '检查', c.get('say') or '没查成')]
-    return [(r['id'], r['level'], r['name'], r['text']) for r in c['rules'] if r['level'] in ('bad', 'warn') and (r['level'] == 'bad' or r['id'] in LOOK_AT)
-            and not (r['id'] == 'subject' and u['kind'] == 'person')]            # that rule's limits were measured on birds; clothes are not feathers
+    return [(r['id'], r['level'], r['name'], r['text']) for r in c['rules'] if r['level'] in ('bad', 'warn') and (r['level'] == 'bad' or r['id'] in LOOK_AT)]
 
 
 def second_try(L, fired):
@@ -264,7 +264,7 @@ def second_try(L, fired):
     if 'black' in ids: move('light.shadows', 16, 0, 50); p['light.blacks'] = 0; did.append('阴影再提、黑色回 0')
     if 'subject' in ids:
         hot = '太亮' in next(f[3] for f in fired if f[0] == 'subject')
-        if hot and sub and sub['adjust'].get('exposure'): sub['adjust'].pop('exposure'); did.append('去掉主体提亮')
+        if hot and p.get('light.exposure', 0) < .3 and sub and sub['adjust'].get('exposure'): sub['adjust'].pop('exposure'); did.append('去掉主体提亮')
         else: move('light.exposure', -.3 if hot else .4, -1, 2); did.append('曝光 −0.3' if hot else '曝光 +0.4')
     if ids & {'light', 'tone'}:
         L['masks'] = masks = [m for m in masks if m.get('name') not in ('四周收光', '背景')]; p.pop('vignette.amount', None); move('light.exposure', .25, -1, 2); did.append('去掉四周收光、曝光 +0.25')
@@ -313,7 +313,7 @@ def other(L, u, s, dark):
 
 def unsure(a, L, u):
     """why this result needs a look: the checks that fired, and a subject that is a black shape"""
-    fired = found(a, L, u); s = stats(preview(a, L, 'lg'), u['matte'], u['box']); dark = u['kind'] == 'animal' and s.get('sub', 99) < RULES['black_subject']
+    fired = found(a, L, u); s = stats(preview(a, L, 'lg'), u['matte'], u['box']); dark = s.get('sub', 99) < RULES['black_subject']
     return fired, s, dark
 
 
@@ -332,6 +332,7 @@ def plan(a, ratio=1.5, model=False, style=None, every=False):
     if word: say.append(word)
     if '没有裁切' in word: why.append(word)
     if u.get('err'): why.append('蒙版没做成：' + u['err'])
+    if u['kind'] == 'animal' and u['touches']: why.append('主体贴着画面边缘或出了画：看一下裁切，旁边可能还有没认出来的主体')       # the one wrong crop of twenty unseen frames (DSC00490) was such a frame
     if u['kind'] == 'animal' and u['others']: say.append(f'画面里有 {u["others"] + 1} 个主体，按最显眼的那个调')
     if style:               # a preset or a film look laid over the automatic tone: its film and its values win, the masks add up
         L = {**L, **{k: style[k] for k in ('film', 'scan', 'print', 'scanner', 'ev', 'mm') if k in style}, 'p': {**L['p'], **style['p']}, 'masks': L['masks'] + style.get('masks', [])}; say.append('叠加风格')
@@ -347,11 +348,11 @@ def plan(a, ratio=1.5, model=False, style=None, every=False):
         if got is None: say.append('小模型没答上来，用规则的结果')
         elif got == B:
             again = unsure(a, B, u)
-            if len(again[0]) <= len(fired): L, (fired, s, dark) = B, again; say.append(f'小模型在两版里选了{word}的一版')
+            if len(again[0]) <= len(fired): L, (fired, s, dark) = B, again; say.append(f'小模型在两版里选了{word}的一版'); why.append('规则拿不准，这一版是小模型在两版里挑的')
         else: say.append('小模型在两版里选了规则的这一版')
     why += [f'{n}：{t}' for _, _, n, t in fired]
-    if dark: why.append(f'主体几乎是黑的（亮度 {s["sub"]:.0f}）：是剪影就这样；要看清羽毛，得先降噪再单独提亮')
-    return dict(look=L, state='look' if why else 'done', why=why, line=f'{KINDS[u["kind"]]} · ' + ' · '.join(say), u={k: u[k] for k in ('kind', 'box', 'touches', 'score', 'others', 'n')},
+    if dark: why.append(f'主体几乎是黑的（亮度 {s["sub"]:.0f}）：' + ('是剪影就这样；要看清羽毛，得先降噪再单独提亮' if u['kind'] == 'animal' else '人在背光或阴影里，是剪影就这样；要看清脸得单独补光'))
+    return dict(look=L, state='look' if why else 'done', why=why, line=f'{KINDS[u["kind"]]} · ' + ' · '.join(say), u={k: u[k] for k in ('kind', 'box', 'touches', 'score', 'others', 'n')}, result=s,
                 seconds=round(time.time() - t0, 2), calls=calls)
 
 
@@ -372,20 +373,19 @@ def run(ids, ratio=1.5, model=False, style=None, out=None):
     """the batch: four photos at a time; each photo's earlier edit is kept so one undo brings it back"""
     ids = list(dict.fromkeys(ids)); t0 = time.time(); project = asset(ids[0])['project_id']
     job = JOB['auto'] = dict(total=len(ids), done=0, running=True, items=[], look=0, failed=0, calls=0, seconds=0, say='', ratio=ratio, model=bool(model))
-    sem = threading.Semaphore(4); lock = threading.Lock(); kept = {}
+    lock = threading.Lock(); kept = {}
     def one(i):
-        with sem:
-            a = asset(i); item = dict(id=i, name=a['name'])
-            try:
-                r = plan(a, ratio, model, style); prev = json.loads(a['edit'] or 'null'); set_edit([i], look=r['look'])
-                item |= dict(state=r['state'], why=r['why'], line=r['line'], seconds=r['seconds'], calls=r['calls'], kind=r['u']['kind'])
-                kept[str(i)] = dict(item, prev=prev, look=json.loads(asset(i)['edit']), path=a['path'], at=time.time())
-            except Exception as e: item |= dict(state='failed', why=[str(e)], line='没做成')
-            with lock:
-                job['items'].append(item); job['done'] += 1; job['look'] += item['state'] == 'look'; job['failed'] += item['state'] == 'failed'; job['calls'] += item.get('calls', 0)
-                job['seconds'] = round(time.time() - t0, 1)
-            bump()
-    ts = [threading.Thread(target=one, args=(i,)) for i in ids]; [t.start() for t in ts]; [t.join() for t in ts]
+        a = asset(i); item = dict(id=i, name=a['name'])
+        try:
+            r = plan(a, ratio, model, style); prev = json.loads(a['edit'] or 'null'); set_edit([i], look=r['look'])
+            item |= dict(state=r['state'], why=r['why'], line=r['line'], seconds=r['seconds'], calls=r['calls'], kind=r['u']['kind'])
+            kept[str(i)] = dict(item, prev=prev, look=json.loads(asset(i)['edit']), path=a['path'], at=time.time())
+        except Exception as e: item |= dict(state='failed', why=[str(e)], line='没做成')
+        with lock:
+            job['items'].append(item); job['done'] += 1; job['look'] += item['state'] == 'look'; job['failed'] += item['state'] == 'failed'; job['calls'] += item.get('calls', 0)
+            job['seconds'] = round(time.time() - t0, 1)
+        bump()
+    with ThreadPoolExecutor(4) as pool: list(pool.map(one, ids))           # four photos at a time: the GPU's share and four database connections
     kv(f'auto:{project}', {**report(project), **kept})
     job['items'].sort(key=lambda x: (dict(failed=0, look=1, done=2)[x['state']], x['name']))
     n = len(ids); job['say'] = (f'{n} 张：{n - job["look"] - job["failed"]} 张出好了，{job["look"]} 张需要你看一眼' + (f'，{job["failed"]} 张没做成' if job['failed'] else '')
@@ -395,14 +395,17 @@ def run(ids, ratio=1.5, model=False, style=None, out=None):
         o = dict(format='jpg', quality=.94, long_edge=0, p3=False, border=0)
         if good: export(good, dict(o, out=str(out)))
         if look: export(look, dict(o, out=str(Path(out).expanduser() / '需要看一眼')))
-        job['out'] = str(out); job['say'] += f'。出好的在 {out}' + ('，需要看的在它下面的“需要看一眼”' if look else '')
+        job['out'] = str(out); job['say'] += f'。导出又用了 {time.time() - t0 - job["seconds"]:.0f} 秒；出好的在 {out}' + ('，需要看的在它下面的“需要看一眼”' if look else '')
     job['seconds'] = round(time.time() - t0, 1); job['running'] = False; bump()
 
 
 def undo(ids):
-    """one step back per photo: the edit it had before 一键出图"""
-    n = 0
+    """one step back per photo: the edit it had before 一键出图. A photo that was changed by hand since keeps what it has.
+    Returns (photos put back, photos left alone because they were changed)."""
+    n = kept = 0
     for i in ids:
-        a = asset(i); rep = report(a['project_id']); r = rep.pop(str(i), None)
-        if r and r.get('path') == a['path']: set_edit([i], look=r['prev']); kv(f'auto:{a["project_id"]}', rep); n += 1
-    return n
+        a = asset(i); rep = report(a['project_id']); r = rep.get(str(i))
+        if not r or r.get('path') != a['path']: continue
+        if json.loads(a['edit'] or 'null') != r['look']: kept += 1; continue
+        set_edit([i], look=r['prev']); rep.pop(str(i)); kv(f'auto:{a["project_id"]}', rep); n += 1
+    return n, kept

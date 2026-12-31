@@ -122,7 +122,7 @@ class H(BaseHTTPRequestHandler):
                 if not ids_of(b): raise ValueError('没有选照片')
                 args = (ids_of(b), oneclick.ratio_of(b.get('ratio', '3:2')), b.get('model') or False, oneclick.style_of(b.get('style')), b.get('out'))
                 threading.Thread(target=oneclick.run, args=args, daemon=True).start(); time.sleep(.05)
-            elif p == '/api/auto/undo': extra['undone'] = oneclick.undo(ids_of(b))
+            elif p == '/api/auto/undo': extra['undone'], extra['changed'] = oneclick.undo(ids_of(b))
             elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
             elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
@@ -170,7 +170,7 @@ def describe():
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
             E('POST', '/api/auto', '{ids, ratio:"3:2"|"16:9"|"none", model:false|"haiku", style:"<preset name>", out:"<folder>"}', '一键出图: tone, crop, level and check each photo with no model (or a small one for the unsure ones); watch job.auto {total, done, items:[{id, name, state: done|look|failed, why, line}], say}; state.auto keeps each photo\'s report and its earlier edit'),
-            E('POST', '/api/auto/undo', '{ids}', 'give these photos back the edit they had before 一键出图'),
+            E('POST', '/api/auto/undo', '{ids}', 'give these photos back the edit they had before 一键出图 ({undone}); one that was changed by hand since is left alone ({changed})'),
             E('GET', '/api/auto/plan?id=&ratio=&style=', None, 'what 一键出图 would do to one photo, nothing saved: {look, state, why, line, u}'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
             E('POST', '/api/ai/clear', '{}', 'forget the conversation of the current project (state.chat)'),

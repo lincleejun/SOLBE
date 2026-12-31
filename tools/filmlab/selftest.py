@@ -1008,8 +1008,9 @@ def oneclick_batch():
     n = asset(ids['night.png'])['edit']; ok(n['p'].get('light.exposure', 0) > .4 and '曝光 +' in it['night.png']['line'], f'a dim frame should be raised: {n["p"]} {it["night.png"]}')
     f = asset(ids['flat.png'])['edit']; ok(not f.get('masks') and abs(f['crop'][3] - .84375) < .01 and '风光' in it['flat.png']['line'], f'a frame without a subject is a landscape, cut to 16:9: {f} {it["flat.png"]}')
     kept = call('/api/state')['auto']; ok(kept[str(ids['bird.png'])]['prev'] == before and kept[str(ids['flat.png'])]['prev'] is None and kept[str(ids['bird.png'])]['look'] == b, 'the earlier edit of each photo is not kept')
+    call('/api/edit', dict(ids=[ids['night.png']], patch=dict(p={'light.contrast': 33})))          # changed by hand after the batch: undo must leave it
     s = call('/api/auto/undo', dict(ids=list(ids.values()))); back = {a['name']: a['edit'] for a in s['assets']}
-    ok(s['undone'] == 4 and back['bird.png'] == before and back['flat.png'] is None and str(ids['bird.png']) not in s['auto'], f'undo: {s["undone"]} {back["bird.png"]}')
+    ok((s['undone'], s['changed']) == (3, 1) and back['bird.png'] == before and back['flat.png'] is None and back['night.png']['p']['light.contrast'] == 33 and str(ids['bird.png']) not in s['auto'], f'undo: {s["undone"]} {s["changed"]} {back["bird.png"]}')
     ok(call('/api/auto/undo', dict(ids=[ids['bird.png']]))['undone'] == 0, 'a second undo should do nothing')
     call('/api/auto', dict(ids=[ids['flat.png']], ratio='none', style='黑白')); job('auto'); f = asset(ids['flat.png'])['edit']
     ok(f['p']['treatment'] == 'bw' and f['p']['light.contrast'] == 22 and 'crop' not in f, f'--style lays the preset over the automatic tone; ratio none does not crop: {f}')

@@ -128,7 +128,7 @@ def wait(kind, quiet=False):
 
 def oneclick(ids, rest, as_json, out):
     """一键出图 from the command line: follow job.auto, print what was done to each photo, the ones to look at first"""
-    if opt(rest, '--undo', flag=True): print(f"还原了 {api('/api/auto/undo', dict(ids=ids))['undone']} 张"); return
+    if opt(rest, '--undo', flag=True): r = api('/api/auto/undo', dict(ids=ids)); print(f"还原了 {r['undone']} 张" + (f"，{r['changed']} 张之后改过，没有动" if r['changed'] else '')); return
     opt(rest, '--no-model', flag=True); folder = opt(rest, '--export')           # no model is the default: the small model did not earn its place (studio/research/oneclick.md)
     body = dict(ids=ids, ratio=opt(rest, '--ratio', '3:2'), model=opt(rest, '--model') or False, style=opt(rest, '--style'), out=folder and str(Path(folder).expanduser().resolve()))
     if rest: die(f'不认识的参数：{" ".join(rest)}')
