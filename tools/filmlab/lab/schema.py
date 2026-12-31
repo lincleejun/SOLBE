@@ -83,7 +83,7 @@ SCHEMA.append(('成片微调', [      # after the film, on the finished picture 
 # path is the key in LightCraft's own settings document and the value is in its units, so nothing is translated.
 # kind 'curve' is a list of [x, y] points in 0...1 by rising x ([] = straight), at most 16, kept to 3 decimals; items with row and col are drawn as a grid.
 def _s(path, label, lo=-100, hi=100, default=0, step=1, **kw): return dict(path=path, label=label, min=lo, max=hi, step=step, default=default, **kw)
-COLOURS = [('red', '红'), ('orange', '橙'), ('yellow', '黄'), ('green', '绿'), ('aqua', '青'), ('blue', '蓝'), ('purple', '紫'), ('magenta', '洋红')]
+COLOURS = [('red', '红', 0), ('orange', '橙', 30), ('yellow', '黄', 60), ('green', '绿', 120), ('aqua', '青', 180), ('blue', '蓝', 225), ('purple', '紫', 270), ('magenta', '洋红', 315)]      # LightCraft's band centres
 DEVELOP = [
     ('光影', [
         _s('light.exposure', '曝光', -5, 5, step=0.05), _s('light.contrast', '对比度'), _s('light.highlights', '高光'), _s('light.shadows', '阴影'),
@@ -96,9 +96,11 @@ DEVELOP = [
         _s('color.vibrance', '自然饱和度'), _s('color.saturation', '饱和度'),
         dict(path='treatment', label='处理方式', kind='choice', default='color', options=[['color', '彩色'], ['bw', '黑白']]),
     ]),
-    ('混色 HSL', [_s(f'mixer.{c}.{k}', f'{zh} {col}', row=zh, col=col) for c, zh in COLOURS for k, col in (('hue', '色相'), ('sat', '饱和度'), ('lum', '明度'))]),
-    ('黑白混合', [_s(f'bw_mix.{c}', f'{zh}（黑白里这种颜色的明暗）') for c, zh in COLOURS]),
-    ('颜色分级', [_s(f'grading.{z}.{k}', f'{zh} {col}', *r, row=zh, col=col) for z, zh in (('shadows', '阴影'), ('midtones', '中间调'), ('highlights', '高光'))
+    # row and col: a grid. deg: the colour's hue, for its chip and the slider's track; axis: what the slider moves
+    ('混色 HSL', [_s(f'mixer.{c}.{k}', f'{zh} {col}', row=zh, col=col, deg=deg, axis=k) for c, zh, deg in COLOURS for k, col in (('hue', '色相'), ('sat', '饱和度'), ('lum', '明度'))]),
+    ('黑白混合', [_s(f'bw_mix.{c}', f'{zh}（黑白里这种颜色的明暗）', deg=deg, axis='lum') for c, zh, deg in COLOURS]),
+    # wheel: the zone's hue and saturation are one colour wheel
+    ('颜色分级', [_s(f'grading.{z}.{k}', f'{zh} {col}', *r, row=zh, col=col, axis=k, wheel=True) for z, zh in (('shadows', '阴影'), ('midtones', '中间调'), ('highlights', '高光'))
               for k, col, r in (('hue', '色相', (0, 360)), ('sat', '饱和度', (0, 100)), ('lum', '明度', (-100, 100)))]
      + [_s('grading.balance', '平衡（+ 偏向高光）'), _s('grading.blending', '混合', 0, 100, 50)]),
     ('质感', [_s('effects.texture', '纹理'), _s('effects.clarity', '清晰度'), _s('effects.dehaze', '去朦胧')]),

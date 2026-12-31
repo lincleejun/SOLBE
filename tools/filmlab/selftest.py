@@ -789,6 +789,27 @@ def version_2_looks_are_canonical():
 
 
 @check
+def the_owners_recipes_can_be_entered():
+    """every HSL and colour grading value of the accepted job is a value the schema keeps as it is"""
+    f = Path('/Volumes/Media/fineart-jobs/fast-24c/versions.json')
+    if not f.is_file(): raise Skip(f'{f} is not there')
+    lightcraft(); a = T.ids['chart.png']; band = dict(Hue='hue', Saturation='sat', Luminance='lum'); n = 0
+    names = {'SplitToningShadowHue': 'grading.shadows.hue', 'SplitToningShadowSaturation': 'grading.shadows.sat', 'SplitToningHighlightHue': 'grading.highlights.hue', 'SplitToningHighlightSaturation': 'grading.highlights.sat',
+             'SplitToningBalance': 'grading.balance', 'ColorGradeMidtoneHue': 'grading.midtones.hue', 'ColorGradeMidtoneSat': 'grading.midtones.sat', 'ColorGradeMidtoneLum': 'grading.midtones.lum',
+             'ColorGradeShadowLum': 'grading.shadows.lum', 'ColorGradeHighlightLum': 'grading.highlights.lum', 'ColorGradeBlending': 'grading.blending'}
+    for v in json.loads(f.read_text()):
+        p = {names[k]: x for k, x in v['settings'].items() if k in names}
+        for k, x in v['settings'].items():
+            m = re.fullmatch(r'(Hue|Saturation|Luminance)Adjustment(\w+)', k)
+            if m: p[f'mixer.{m.group(2).lower()}.{band[m.group(1)]}'] = x
+        got = call('/api/edit', dict(ids=[a], look=dev(p)))['assets']; got = next(x for x in got if x['id'] == a)['edit']['p']; n += len(p)
+        bad = {k: (x, got.get(k)) for k, x in p.items() if got.get(k) != x}; ok(not bad, f'{v["name"]}: the schema changed these values: {bad}')
+    S = {i['path']: i for g in call('/api/state')['schema'] for i in g['items']}
+    ok(S['mixer.green.sat'].get('deg') == 120 and S['mixer.green.sat'].get('axis') == 'sat' and S['grading.shadows.hue'].get('wheel') and S['grading.shadows.hue'].get('axis') == 'hue' and not S['grading.balance'].get('wheel'), 'the page draws the HSL tracks and the grading wheels from deg, axis and wheel in the schema')
+    call('/api/edit', dict(ids=[a], look=None)); return f'{n} values'
+
+
+@check
 def develop_without_a_film():
     lightcraft(); a = T.ids['chart.png']
     base = shot(a, dev()); src = shot(a, None)

@@ -4,18 +4,22 @@ import { $, $$, el, film, S, shows } from './core.js'
 import { edit, setFilm, upgrade } from './develop.js'
 import { drag, histPath } from './stage.js'
 
-let find = '', only = false                 // the search box and "只看改过的"
-const fmt = (v, i) => typeof v !== 'number' ? v : i.step >= 1 ? String(Math.round(v)) : v.toFixed(i.step < .01 ? 3 : 2)
+let find = '', only = false, shownFor = null   // the search box, "只看改过的", and the photo the groups were last opened for
+const view = {}                              // group -> the column a grid shows ('' = all of them)
+const fmt = (v, i) => typeof v !== 'number' ? v : i.step >= 1 ? String(Math.round(v)) : String(+v.toFixed(i.step < .01 ? 3 : 2))
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+// one value into the look being edited (call it inside edit()): a value at its default is not stored
+const apply = (i, v) => { if (i.path === 'ev' || i.path === 'mm') S.L[i.path] = v; else if (eq(v, S.defs[i.path])) delete S.L.p[i.path]; else S.L.p[i.path] = v }
 export function drawAdjust() {
-  const box = $('#adjust'), open = new Set($$('#adjust details').filter(d => d.open).map(d => d.dataset.g)), first = !$$('#adjust details').length, top = box.scrollTop
+  const box = $('#adjust'), open = new Set($$('#adjust details').filter(d => d.open).map(d => d.dataset.g)), fresh = shownFor !== S.cur || !$$('#adjust details').length, top = fresh ? 0 : box.scrollTop
   const typing = document.activeElement && document.activeElement.id === 'adjFind'
   box.replaceChildren()
   if (S.st.lightcraft) box.append(el('p', { className: 'dim warn', textContent: S.st.lightcraft }))
   if (!S.L) {
     const go = el('button', { className: 'btn', textContent: '不过胶片，直接调整', disabled: !!S.st.lightcraft }); go.onclick = () => setFilm(null)
-    return box.append(el('p', { className: 'dim', textContent: '这张还没有效果。可以直接显影再调整，也可以先到“风格”里选一个起点或一种胶片。' }), go)
+    return box.append(el('p', { className: 'dim', textContent: '这张还没有效果，现在看到的是默认显影。可以直接在它上面调整，也可以先到“风格”里选一个起点或一种胶片。' }), go)
   }
+  shownFor = S.cur
   const f = S.L.film && film(S.L.film), q = find.trim().toLowerCase()
   const search = el('input', { type: 'search', id: 'adjFind', placeholder: '找一个调整，例如 阴影、蓝', value: find, ariaLabel: '搜索调整项' }); search.oninput = () => { find = search.value; drawAdjust() }
   const changed = el('input', { type: 'checkbox', checked: only, id: 'adjOnly' }); changed.onchange = () => { only = changed.checked; drawAdjust() }
@@ -32,48 +36,86 @@ export function drawAdjust() {
   if (S.L.v !== 2) { const up = el('button', { className: 'btn', textContent: '换到新引擎', disabled: !!S.st.lightcraft }); up.onclick = upgrade
     head.append(el('p', { className: 'dim', textContent: '这是旧版效果，只有胶片和“成片微调”。换到新引擎后有曲线、HSL、颜色分级这些工具；胶片和它的参数保留，“成片微调”里的数值会去掉。' }), up) }
   box.append(head)
-  for (const g of S.st.schema) {
-    const rows = []
-    for (const i of g.items) {
-      const own = i.path === 'ev' || i.path === 'mm', val = own ? S.L[i.path] : (i.path in S.L.p ? S.L.p[i.path] : S.defs[i.path]), def = S.defs[i.path]
-      if (!shows(i, S.L) || val == null || q && !(i.label + ' ' + g.group).toLowerCase().includes(q) || only && eq(val, def)) continue
-      const set = v => edit(() => { if (own) S.L[i.path] = v; else if (eq(v, def)) delete S.L.p[i.path]; else S.L.p[i.path] = v })
-      rows.push({ i, val, def, set, node: i.kind === 'curve' ? null : i.row ? cell(i, val, set, def) : knobRow(i, val, set, def), changed: !eq(val, def) })
-    }
-    if (!rows.length) continue
-    const d = el('details', { open: q || only ? true : first ? ['光影', '曲线', '颜色'].includes(g.group) || S.L.v !== 2 && g.group !== '扫描与锐化' : open.has(g.group) }); d.dataset.g = g.group
+  const groups = S.st.schema.map(g => ({ g, rows: g.items.map(i => {
+    const val = i.path === 'ev' || i.path === 'mm' ? S.L[i.path] : (i.path in S.L.p ? S.L.p[i.path] : S.defs[i.path]), def = S.defs[i.path]
+    return { i, val, def, changed: !eq(val, def), set: v => edit(() => apply(i, v)), keep: shows(i, S.L) && val != null && (!q || (i.label + ' ' + g.group).toLowerCase().includes(q)) && (!only || !eq(val, def)) }
+  }).filter(r => r.keep) })).filter(x => x.rows.length), used = groups.some(x => x.rows.some(r => r.changed))
+  for (const [n, { g, rows }] of groups.entries()) {
+    // a photo opened: the groups in use are open, the rest closed (the first one when nothing is in use); afterwards as the photographer left them
+    const d = el('details', { open: q || only ? true : fresh ? (used ? rows.some(r => r.changed) : n === 0) : open.has(g.group) }); d.dataset.g = g.group
     d.append(el('summary', { textContent: g.group + (rows.some(r => r.changed) ? ' •' : '') }))
-    const curves = rows.filter(r => r.i.kind === 'curve'); if (curves.length) d.append(curveEditor(curves))
-    const cells = rows.filter(r => r.i.row)
-    if (cells.length) {                                       // a grid: one line per row name, one column per col name
-      const cols = [...new Set(cells.map(r => r.i.col))], t = el('div', { className: 'cells' }); t.style.gridTemplateColumns = `34px repeat(${cols.length}, 1fr)`
-      t.append(el('span'), ...cols.map(c => el('span', { className: 'dim', textContent: c })))
-      for (const name of new Set(cells.map(r => r.i.row))) t.append(el('span', { textContent: name }), ...cols.map(c => (cells.find(r => r.i.row === name && r.i.col === c) || { node: el('span') }).node))
-      d.append(t)
-    }
-    for (const r of rows) if (r.node) { if (r.changed) r.node.classList.add('set'); if (!r.i.row) d.append(r.node) }
+    const curves = rows.filter(r => r.i.kind === 'curve'), cells = rows.filter(r => r.i.row), zones = cells.filter(r => r.i.wheel)
+    if (curves.length) d.append(curveEditor(curves))
+    if (zones.length) d.append(wheels(zones))
+    if (cells.length > zones.length) d.append(grid(cells.filter(r => !r.i.wheel), g.group, q || only))
+    for (const r of rows) if (r.i.kind !== 'curve' && !r.i.row) d.append(knobRow(r.i, r.val, r.set, r.def))
     box.append(d)
   }
-  box.append(el('p', { className: 'dim', style: 'margin:12px 2px 0', textContent: '橙色 = 改过。双击名字（或格子）回到默认值。' }))
+  box.append(el('p', { className: 'dim', style: 'margin:12px 2px 0', textContent: '橙色 = 改过。双击名字或滑块回到默认值；数字可以直接输入；点一下滑块后用方向键微调（按住 Shift 一次十格），按住 Shift 拖动更细。' }))
   box.scrollTop = top
   if (typing) { const s = $('#adjFind'); s.focus(); s.setSelectionRange(s.value.length, s.value.length) }
 }
-function knobRow(i, val, set, def) {
-  const row = el('div', { className: 'knob' + (i.kind === 'bool' ? ' bool' : '') }), lab = el('label', { textContent: i.label })
-  if (def !== undefined) { lab.title = '双击恢复默认'; lab.ondblclick = () => { set(def); drawAdjust() } }
+// a slider and its number field, kept in step. mark(changed) is called with every move. Arrow keys nudge the focused slider one step (ten with
+// shift); a shift-drag moves a fifth as fast; a double-click goes back to the default; the field takes any value inside the range.
+function slider(i, val, set, def, mark) {
+  const r = el('input', { type: 'range', min: i.min, max: i.max, step: i.step, value: val, ariaLabel: i.label, title: '双击恢复默认' }), n = el('input', { type: 'number', className: 'num', min: i.min, max: i.max, step: i.step, value: fmt(val, i), ariaLabel: i.label + '：数值' })
+  const put = (v, from) => { v = +Math.min(Math.max(v, i.min), i.max).toFixed(4); if (from !== r) r.value = v; if (from !== n) n.value = fmt(v, i); mark(v !== def); set(v) }
+  r.oninput = () => put(+r.value, r)
+  n.onchange = () => { const v = parseFloat(n.value); if (isNaN(v)) n.value = fmt(+r.value, i); else put(v) }
+  n.onkeydown = e => { if (e.key === 'Enter') n.blur() }
+  r.onkeydown = e => { if (e.shiftKey && e.key.startsWith('Arrow')) { e.preventDefault(); put(+r.value + (/Right|Up/.test(e.key) ? 10 : -10) * i.step) } }
+  r.onmousedown = e => { if (e.shiftKey) e.preventDefault() }                     // the browser's own drag would jump to the pointer
+  r.onpointerdown = e => { if (!e.shiftKey) return; const v0 = +r.value, x0 = e.clientX, w = r.getBoundingClientRect().width; r.focus()
+    drag(e, ev => put(Math.round((v0 + (ev.clientX - x0) / w * (i.max - i.min) / 5) / i.step) * i.step)) }
+  r.ondblclick = () => put(def)
+  if (i.deg != null) { r.className = 'tint'; r.style.setProperty('--track', `linear-gradient(90deg, ${i.axis === 'hue' ? `hsl(${i.deg - 30} 80% 55%), hsl(${i.deg} 80% 55%), hsl(${i.deg + 30} 80% 55%)` : i.axis === 'sat' ? `hsl(${i.deg} 0% 50%), hsl(${i.deg} 90% 55%)` : `hsl(${i.deg} 70% 18%), hsl(${i.deg} 75% 78%)`})`) }
+  return { r, n, put }
+}
+function knobRow(i, val, set, def, name) {
+  const row = el('div', { className: 'knob' + (i.kind === 'bool' ? ' bool' : '') + (val !== def && def !== undefined && !eq(val, def) ? ' set' : '') }), lab = el('label', {}, i.deg != null ? chip(i) : null, name || i.label)
   if (i.kind === 'bool') { const c = el('input', { type: 'checkbox', checked: !!val, ariaLabel: i.label }); c.onchange = () => { set(c.checked); row.classList.toggle('set', def !== undefined && c.checked !== def) }; row.append(lab, c) }
   else if (i.kind === 'choice') { const s = el('select', { ariaLabel: i.label }, ...i.options.map(o => el('option', { value: o[0], textContent: o[1], selected: String(o[0]) === String(val) })))
     s.onchange = () => { set(typeof i.options[0][0] === 'number' ? +s.value : s.value); row.classList.toggle('set', def !== undefined && String(s.value) !== String(def)) }; row.append(lab, s) }
-  else { const out = el('output', { textContent: fmt(val, i) }), r = el('input', { type: 'range', min: i.min, max: i.max, step: i.step, value: val, ariaLabel: i.label })
-    r.oninput = () => { out.textContent = fmt(+r.value, i); row.classList.toggle('set', +r.value !== def); set(+r.value) }; row.append(lab, out, r) }
+  else { const s = slider(i, val, set, def, on => row.classList.toggle('set', on)); row.append(lab, s.n, s.r); if (def !== undefined) { lab.title = '双击恢复默认'; lab.ondblclick = () => s.put(def) } }
+  if (def !== undefined && i.kind) { lab.title = '双击恢复默认'; lab.ondblclick = () => { set(def); drawAdjust() } }
   return row
 }
-// one cell of a grid: a short slider with its number under it
-function cell(i, val, set, def) {
-  const out = el('output', { textContent: fmt(val, i) }), r = el('input', { type: 'range', min: i.min, max: i.max, step: i.step, value: val, ariaLabel: i.label, title: i.label + '（双击恢复默认）' }), c = el('div', { className: 'cell1' }, r, out)
-  r.oninput = () => { out.textContent = fmt(+r.value, i); c.classList.toggle('set', +r.value !== def); set(+r.value) }
-  c.ondblclick = () => { set(def); drawAdjust() }
-  return c
+const chip = i => Object.assign(el('i', { className: 'chip' }), { style: `background:hsl(${i.deg} 80% 55%)` })
+// items with row and col: one line per row name, and a switch between all the columns at once (short sliders) and one column (full ones)
+function grid(cells, key, filtered) {
+  const cols = [...new Set(cells.map(r => r.i.col))], names = [...new Set(cells.map(r => r.i.row))], box = el('div'), col = cols.includes(view[key]) ? view[key] : ''
+  if (cols.length > 1 && !filtered) box.append(el('div', { className: 'seg cols' }, ...['', ...cols].map(c => Object.assign(el('button', { textContent: c || '全部', className: c === col ? 'on' : '' }), { onclick: () => { view[key] = c; drawAdjust() } }))))
+  if (filtered) { for (const r of cells) box.append(knobRow(r.i, r.val, r.set, r.def)); return box }          // what a search or 只看改过的 left: every one of them, by its full name
+  if (col || cols.length === 1) { for (const r of cells.filter(r => !col || r.i.col === col)) box.append(knobRow(r.i, r.val, r.set, r.def, r.i.row)); return box }
+  const t = el('div', { className: 'cells' }); t.style.gridTemplateColumns = `auto repeat(${cols.length}, 1fr)`
+  t.append(el('span'), ...cols.map(c => el('span', { className: 'dim', textContent: c })))
+  for (const name of names) { const line = cols.map(c => cells.find(r => r.i.row === name && r.i.col === c))
+    t.append(el('span', {}, line.find(r => r && r.i.deg != null) ? chip(line.find(r => r && r.i.deg != null).i) : null, name), ...line.map(r => { if (!r) return el('span')
+      const c = el('div', { className: 'cell1' + (r.changed ? ' set' : '') }), s = slider(r.i, r.val, r.set, r.def, on => c.classList.toggle('set', on)); c.append(s.r, s.n); return c })) }
+  box.append(t); return box
+}
+// colour grading: per zone a wheel (angle = hue, distance from the centre = saturation; red is at the right and hue runs anticlockwise), the two numbers, and the other
+// values of the zone as short sliders. Dragging sets hue and saturation in one edit; shift keeps the hue; a double-click on the wheel clears the zone's colour.
+function wheels(cells) {
+  const box = el('div', { className: 'wheels' })
+  for (const name of new Set(cells.map(r => r.i.row))) {
+    const mine = cells.filter(r => r.i.row === name), h = mine.find(r => r.i.axis === 'hue'), s = mine.find(r => r.i.axis === 'sat'), zone = el('div', { className: 'zone' }), title = el('b', { textContent: name })
+    if (!h || !s) { for (const r of mine) box.append(knobRow(r.i, r.val, r.set, r.def)); continue }              // a search left only part of the zone
+    const dot = el('i'), w = el('div', { className: 'wheel', title: '拖动：方向是色相，离中心多远是饱和度。按住 Shift 只改饱和度。双击清掉这个区的颜色。', role: 'img', ariaLabel: name + ' 色轮' }, dot)
+    const hn = el('input', { type: 'number', className: 'num', min: h.i.min, max: h.i.max, step: 1, ariaLabel: h.i.label, title: h.i.label }), sn = el('input', { type: 'number', className: 'num', min: s.i.min, max: s.i.max, step: 1, ariaLabel: s.i.label, title: s.i.label })
+    const show = () => { const a = h.val * Math.PI / 180, r = s.val / s.i.max * 50; dot.style.left = 50 + r * Math.cos(a) + '%'; dot.style.top = 50 - r * Math.sin(a) + '%'; dot.style.background = `hsl(${h.val} 85% 55%)`
+      hn.value = fmt(h.val, h.i); sn.value = fmt(s.val, s.i); mine.forEach(r => r.changed = !eq(r.val, r.def)); zone.classList.toggle('set', mine.some(r => r.changed)) }
+    const put = (hv, sv) => { h.val = Math.round(Math.min(Math.max(hv, h.i.min), h.i.max)); s.val = Math.round(Math.min(Math.max(sv, s.i.min), s.i.max)); edit(() => { apply(h.i, h.val); apply(s.i, s.val) }); show() }
+    const at = e => { const b = w.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * 2 - 1, y = 1 - (e.clientY - b.top) / b.height * 2
+      put(e.shiftKey ? h.val : (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, Math.min(Math.hypot(x, y), 1) * s.i.max) }
+    w.onpointerdown = e => { at(e); drag(e, at) }; w.ondblclick = () => put(h.def, s.def)
+    hn.onchange = () => put(parseFloat(hn.value) || 0, s.val); sn.onchange = () => put(h.val, parseFloat(sn.value) || 0)
+    hn.onkeydown = sn.onkeydown = e => { if (e.key === 'Enter') e.target.blur() }
+    zone.append(title, w, el('div', { className: 'hs' }, el('label', {}, 'H ', hn), el('label', {}, 'S ', sn)))
+    for (const r of mine) if (r !== h && r !== s) { const x = slider(r.i, r.val, v => { r.val = v; r.set(v) }, r.def, show); zone.append(el('div', { className: 'cell1' }, el('span', { className: 'dim', textContent: r.i.col }), x.r, x.n)) }
+    show(); box.append(zone)
+  }
+  return box
 }
 // the point curves of a group in one editor, a tab per channel. Drag a point; click an empty place for a new one; double-click a point, or drag it
 // out of the box, to take it out. x and y run 0...1, y upwards. The line is the monotone cubic LightCraft draws through the points.
