@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>filmlab</title>
+<style>
+:root{--bg:#0e0d0c;--panel:#171614;--line:#2a2825;--text:#e8e3d9;--dim:#8f897d;--amber:#ff6738;--ok:#7fd1ae;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.logo{font:600 13px/1 ui-monospace,Menlo,monospace;letter-spacing:.22em;color:var(--amber);white-space:nowrap}
+#dir{flex:1;min-width:120px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+#dir:focus,select:focus,button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
+.btn{background:transparent;border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--dim)}
+.btn.primary{background:var(--amber);border-color:var(--amber);color:#1a0d07;font-weight:600}
+.btn:disabled{opacity:.45;cursor:default}
+main{display:grid;grid-template-columns:132px minmax(0,1fr) 392px;min-height:0}
+#strip{overflow-y:auto;border-right:1px solid var(--line);padding:8px;display:flex;flex-direction:column;gap:8px}
+.thumb{position:relative;border:2px solid transparent;border-radius:5px;overflow:hidden;cursor:pointer;background:#000;flex:none;padding:0;display:block;width:100%}
+.thumb img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover}
+.thumb.on{border-color:var(--amber)}
+.thumb .dot{position:absolute;top:5px;right:5px;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px #0008}
+.thumb .n{position:absolute;left:0;right:0;bottom:0;padding:10px 5px 3px;font:10.5px/1.2 ui-monospace,Menlo,monospace;color:#ddd;background:linear-gradient(transparent,#000c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#center{display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;min-height:0}
+#stage{position:relative;display:flex;align-items:center;justify-content:center;min-height:0;padding:16px;user-select:none;touch-action:none;cursor:ew-resize}
+#frame{position:relative;max-width:100%;max-height:100%;line-height:0}
+#frame img{max-width:100%;max-height:calc(100vh - 190px);display:block}
+#before{position:absolute;inset:0;width:100%;height:100%}
+#bar{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 0 1px #0006;pointer-events:none}
+.tag{position:absolute;top:10px;padding:3px 8px;border-radius:4px;background:#000a;font-size:12px;line-height:1.4;pointer-events:none}
+#busy{position:absolute;right:26px;bottom:24px;padding:5px 10px;border-radius:5px;background:#000b;font-size:12px;color:var(--amber)}
+#foot{display:flex;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+#cap{flex:1;min-width:180px}
+#cap b{font-weight:600}
+#cap span{color:var(--dim);font-size:12.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+#ai{padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+#ai ol{margin:6px 0 0;padding-left:20px}
+#ai li{cursor:pointer;margin:3px 0}
+#ai li:hover b{color:var(--amber)}
+#ai .avoid{color:var(--dim);margin-top:5px}
+#looks{overflow-y:auto;padding:4px 12px 12px;flex:1;min-height:0}
+h2{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.16em;color:var(--dim);margin:14px 2px 8px;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{position:relative;border:2px solid transparent;border-radius:6px;overflow:hidden;background:#000;cursor:pointer;padding:0;text-align:left;display:block}
+.card img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;background:#1c1b19}
+.card.on{border-color:var(--amber)}
+.card .t{display:block;padding:6px 8px 7px;background:var(--bg)}
+.card .t b{display:block;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .t span{display:block;font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .rank{position:absolute;top:6px;left:6px;min-width:22px;height:22px;border-radius:11px;background:var(--amber);color:#1a0d07;font:700 12px/22px ui-monospace,Menlo,monospace;text-align:center;padding:0 6px}
+#knobs{border-top:1px solid var(--line);padding:12px 14px;display:grid;grid-template-columns:auto 1fr;gap:9px 12px;align-items:center;font-size:13px}
+#knobs label{color:var(--dim);white-space:nowrap}
+#knobs select,#knobs input[type=range]{width:100%;min-width:0}
+select{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:5px 6px}
+input[type=range]{accent-color:var(--amber)}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.row label{color:var(--text);display:flex;gap:6px;align-items:center;cursor:pointer}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#2a1712;border:1px solid var(--amber);color:#ffd9cc;padding:9px 14px;border-radius:7px;max-width:70vw;display:none;z-index:9}
+@media (max-width:1100px){main{grid-template-columns:96px minmax(0,1fr) 300px}.grid{grid-template-columns:1fr}}
+</style>
+
+<header>
+  <span class="logo">FILMLAB</span>
+  <input id="dir" spellcheck="false" aria-label="照片目录" placeholder="照片目录，回车打开">
+  <span id="count" style="color:var(--dim);white-space:nowrap"></span>
+  <button class="btn" id="aiBtn" title="让 Claude 看这张照片的全部小样，挑 3 个">AI 推荐</button>
+  <button class="btn primary" id="exportBtn">导出已选</button>
+</header>
+
+<main>
+  <nav id="strip" aria-label="照片"></nav>
+
+  <section id="center">
+    <div id="stage" title="左右拖动：和没过胶片的对比。按住空格：只看没过胶片的">
+      <div id="frame">
+        <img id="after" alt="">
+        <img id="before" alt="">
+        <div id="bar"></div>
+        <span class="tag" id="tagL" style="left:10px"></span>
+        <span class="tag" id="tagR" style="right:10px"></span>
+      </div>
+      <div id="busy" hidden>显影中…</div>
+    </div>
+    <div id="foot">
+      <div id="cap"><b></b><span></span></div>
+      <button class="btn" id="split">对比</button>
+      <button class="btn" id="allBtn" title="把现在的效果选定给目录里每一张">套用到全部</button>
+      <button class="btn primary" id="pickBtn">选定这张</button>
+    </div>
+  </section>
+
+  <aside>
+    <div id="ai" hidden></div>
+    <div id="looks"></div>
+    <div id="knobs">
+      <label for="paper">相纸</label><select id="paper"></select>
+      <label for="scanner">扫描仪</label><select id="scanner"></select>
+      <label for="ev">曝光 <output id="evOut">0</output></label><input id="ev" type="range" min="-2" max="2" step="0.1" value="0">
+      <label for="mm">片幅</label><select id="mm"><option value="35">135（颗粒最明显）</option><option value="60">645</option><option value="70">6×7</option><option value="127">4×5（颗粒最细）</option></select>
+      <label>开关</label>
+      <div class="row">
+        <label><input type="checkbox" id="scan">不印相，直接扫描</label>
+        <label><input type="checkbox" id="grain" checked>颗粒</label>
+        <label title="SOLBE App 默认开；开了以后深蓝的天空会偏紫"><input type="checkbox" id="surface">Adaptation Surface</label>
+      </div>
+    </div>
+  </aside>
+</main>
+<div id="toast" role="alert"></div>
+
+<script>
+const $ = s => document.querySelector(s), el = (t, a = {}, ...kids) => { const e = Object.assign(document.createElement(t), a); e.append(...kids); return e }
+let st, cur = 0, split = 0, timer
+const L = { film: null, grain: true, surface: false, ev: 0, mm: 35, scan: false, scanner: 'drum', print: null }
+
+const film = id => st.films.find(f => f.id === id)
+const query = (look, extra = {}) => new URLSearchParams(Object.fromEntries(Object.entries({ ...look, ...extra }).filter(([, v]) => v !== null).map(([k, v]) => [k, v === true ? 1 : v === false ? 0 : v]))).toString()
+const lookNow = (id = L.film) => { const f = film(id), scan = f.positive || L.scan; return { film: id, grain: L.grain, surface: L.surface, ev: L.ev, mm: L.mm, scan, ...(scan ? { scanner: L.scanner } : { print: id === L.film && L.print ? L.print : f.paper }) } }
+const src = (i, look, size) => '/img?' + query(look, { photo: i, size, d: st.rev })   // d: the browser caches images, and index 3 is another photo in another folder
+const toast = m => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 6000) }
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j
+}
+const call = (path, body) => api(path, body).then(s => { st = s; return s }).catch(e => { toast(e.message); throw e })
+
+function label(look) {
+  const f = film(look.film); if (!f) return ''
+  return f.name + (look.scanner ? ' · ' + st.scanners[look.scanner] : ' → ' + (st.papers.find(p => p.id === look.print) || {}).name)
+}
+
+function drawStrip() {
+  $('#strip').replaceChildren(...st.photos.map((n, i) => {
+    const b = el('button', { className: 'thumb' + (i === cur ? ' on' : ''), title: n + (st.picks[n] ? '\n已选：' + label(st.picks[n]) : '') },
+      el('img', { src: src(i, { film: 'orig' }, 'sm'), loading: 'lazy', alt: n }), el('span', { className: 'n', textContent: n }))
+    if (st.picks[n]) b.append(el('span', { className: 'dot' }))
+    b.onclick = () => { cur = i; const p = st.picks[st.photos[i]]; if (p) adopt(p); drawAll() }
+    return b
+  }))
+  const n = Object.keys(st.picks).filter(k => st.photos.includes(k)).length
+  $('#count').textContent = `${st.photos.length} 张 · 已选 ${n}`
+  $('#exportBtn').textContent = st.job && st.job.running ? `导出中 ${st.job.done}/${st.job.total}` : `导出已选（${n}）`
+  $('#exportBtn').disabled = !n || (st.job && st.job.running)
+}
+
+function drawLooks() {
+  const ai = st.ai[st.photos[cur]], rank = id => ai ? ai.picks.findIndex(p => p.film === id) + 1 : 0
+  const box = $('#looks'); box.replaceChildren()
+  for (const g of ['负片', '电影卷', '反转片']) {
+    const grid = el('div', { className: 'grid' })
+    for (const f of st.films.filter(f => f.group === g)) {
+      const c = el('button', { className: 'card' + (f.id === L.film ? ' on' : ''), title: f.name + (f.note ? '：' + f.note : '') },
+        el('img', { src: src(cur, lookNow(f.id), 'sm'), loading: 'lazy', alt: f.name }),
+        el('span', { className: 't' }, el('b', { textContent: f.name }), el('span', { textContent: f.note || ' ' })))
+      if (rank(f.id)) c.append(el('span', { className: 'rank', textContent: 'AI ' + rank(f.id) }))
+      c.onclick = () => { L.film = f.id; L.print = null; drawAll() }
+      grid.append(c)
+    }
+    box.append(el('h2', { textContent: g }), grid)
+  }
+  const a = $('#ai'); a.hidden = !ai
+  if (ai) a.replaceChildren(el('b', { textContent: 'AI 对这张的建议' }),
+    el('ol', {}, ...ai.picks.map(p => { const li = el('li', {}, el('b', { textContent: (film(p.film) || {}).name || p.film }), '：' + p.why); li.onclick = () => { if (film(p.film)) { L.film = p.film; L.print = null; drawAll() } }; return li })),
+    el('div', { className: 'avoid', textContent: ai.avoid ? '不建议 ' + ai.avoid : '' }))
+}
+
+function drawKnobs() {
+  const f = film(L.film), scan = f.positive || L.scan
+  $('#paper').replaceChildren(...st.papers.map(p => el('option', { value: p.id, textContent: p.name, selected: p.id === (L.print || f.paper) })))
+  $('#scanner').replaceChildren(...Object.entries(st.scanners).map(([k, v]) => el('option', { value: k, textContent: v, selected: k === L.scanner })))
+  $('#paper').disabled = scan; $('#scanner').disabled = !scan
+  $('#scan').checked = scan; $('#scan').disabled = f.positive
+  $('#grain').checked = L.grain; $('#surface').checked = L.surface; $('#ev').value = L.ev; $('#mm').value = L.mm
+  $('#evOut').textContent = (L.ev > 0 ? '+' : '') + L.ev
+}
+
+function drawStage() {
+  const look = lookNow(), name = st.photos[cur], picked = st.picks[name]
+  const after = $('#after'), url = src(cur, look, 'lg')
+  $('#before').src = src(cur, { film: 'orig' }, 'lg')
+  if (after.dataset.want !== url) {
+    after.dataset.want = url; $('#busy').hidden = false
+    if (!after.src || after.dataset.photo !== String(cur)) after.src = src(cur, { film: 'orig' }, 'sm')   // the strip already loaded this one, so the photo changes at once
+    after.dataset.photo = cur
+    const big = new Image()
+    big.onload = () => { if (after.dataset.want === url) { after.src = url; $('#busy').hidden = true } }
+    big.onerror = () => { if (after.dataset.want === url) { $('#busy').hidden = true; api(url).catch(e => toast(e.message)) } }
+    big.src = url
+  }
+  const raw = /\.(arw|dng|raf|cr3|cr2|nef|orf|rw2)$/i.test(name)
+  $('#tagL').textContent = raw ? 'RAW 解码' : '原片'
+  $('#tagR').textContent = film(L.film).name
+  $('#cap b').textContent = label(look)
+  $('#cap span').textContent = name + (picked ? '  ·  已选：' + label(picked) : '')
+  $('#pickBtn').textContent = picked && query(picked) === query(serverLook(look)) ? '取消选定' : '选定这张'
+  setSplit(split)
+}
+// the server drops `scan` and keeps scanner or print, so compare in its shape
+const serverLook = l => { const { scan, ...r } = l; return r }
+
+function setSplit(x) {
+  split = Math.min(Math.max(x, 0), 1)
+  $('#before').style.clipPath = `inset(0 ${100 - split * 100}% 0 0)`
+  $('#bar').style.left = `calc(${split * 100}% - 1px)`; $('#bar').hidden = split === 0 || split === 1
+  $('#tagL').hidden = split < .12; $('#tagR').hidden = split > .88
+}
+function adopt(p) { Object.assign(L, { film: p.film, grain: !!p.grain, surface: !!p.surface, ev: p.ev, mm: p.mm, scan: !!p.scanner && !film(p.film).positive, scanner: p.scanner || L.scanner, print: p.print || null }) }
+function drawAll() { drawStrip(); drawLooks(); drawKnobs(); drawStage() }
+const later = () => { clearTimeout(timer); drawKnobs(); drawStage(); timer = setTimeout(drawLooks, 450) }
+
+$('#stage').addEventListener('pointerdown', e => { const r = $('#frame').getBoundingClientRect(), move = e => setSplit((e.clientX - r.left) / r.width); move(e)
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up) }; addEventListener('pointermove', move); addEventListener('pointerup', up) })
+$('#split').onclick = () => setSplit(split > .02 && split < .98 ? 0 : .5)
+$('#paper').onchange = e => { L.print = e.target.value; later() }
+$('#scanner').onchange = e => { L.scanner = e.target.value; later() }
+$('#mm').onchange = e => { L.mm = +e.target.value; later() }
+$('#ev').oninput = e => { L.ev = +e.target.value; $('#evOut').textContent = (L.ev > 0 ? '+' : '') + L.ev; clearTimeout(timer); timer = setTimeout(() => { drawStage(); drawLooks() }, 350) }
+for (const k of ['scan', 'grain', 'surface']) $('#' + k).onchange = e => { L[k] = e.target.checked; later() }
+$('#pickBtn').onclick = async () => { const picked = $('#pickBtn').textContent === '取消选定'; await call('/api/pick', picked ? { photo: cur } : { photo: cur, look: lookNow() }); drawStrip(); drawStage() }
+$('#allBtn').onclick = async () => { await call('/api/pick', { all: true, look: lookNow() }); drawStrip(); drawStage() }
+$('#dir').onkeydown = async e => { if (e.key !== 'Enter') return; await call('/api/open', { dir: e.target.value.trim() }); cur = 0; $('#after').removeAttribute('src'); start() }
+$('#aiBtn').onclick = async () => { const b = $('#aiBtn'), i = cur; b.disabled = true; b.textContent = 'AI 在看小样，约 1 分钟…'
+  try { await call('/api/ai', { photo: i }); if (i === cur) drawLooks() } finally { b.disabled = false; b.textContent = 'AI 推荐' } }
+$('#exportBtn').onclick = async () => { await call('/api/export', { format: 'jpg' }); poll() }
+async function poll() { await call('/api/state'); drawStrip(); if (st.job && st.job.running) return setTimeout(poll, 800)
+  if (st.job) toast(`导出完成：${st.job.done - st.job.failed.length} 张在 ${st.job.out}` + (st.job.failed.length ? `；失败 ${st.job.failed.length} 张：${st.job.failed[0]}` : '')) }
+addEventListener('keydown', e => {
+  if (e.target.matches && e.target.matches('input:not([type=checkbox]):not([type=range]),select')) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
+    cur = (cur + d + st.photos.length) % st.photos.length; const p = st.picks[st.photos[cur]]; if (p) adopt(p); drawAll(); document.querySelector('.thumb.on').scrollIntoView({ block: 'nearest' }) }
+  if (e.key === ' ' && !e.repeat) { e.preventDefault(); const was = split; setSplit(1); addEventListener('keyup', function up(ev) { if (ev.key === ' ') { setSplit(was); removeEventListener('keyup', up) } }) }
+  if (e.key === 'Enter' && document.activeElement === document.body) $('#pickBtn').click()
+})
+
+function start() { $('#dir').value = st.dir; const p = st.picks[st.photos[cur]]; if (p) adopt(p); else if (!L.film || !film(L.film)) L.film = st.films[0].id; drawAll(); if (st.job && st.job.running) poll() }
+call('/api/state').then(start)
+</script>
+</html>
