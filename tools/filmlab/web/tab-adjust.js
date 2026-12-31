@@ -6,7 +6,7 @@ const fmt = (v, i) => typeof v !== 'number' ? v : i.step >= 1 ? String(Math.roun
 export function drawAdjust() {
   const box = $('#adjust'), open = new Set($$('#adjust details').filter(d => d.open).map(d => d.dataset.g)), first = !$$('#adjust details').length, top = box.scrollTop
   box.replaceChildren()
-  if (!S.L) return box.append(el('p', { className: 'dim', textContent: '先在“胶片”里选一种，才有参数可调。' }))
+  if (!S.L) return box.append(el('p', { className: 'dim', textContent: '先在“风格”里选一种，才有参数可调。' }))
   const f = film(S.L.film), head = el('details', { open: true }); head.dataset.g = '流程'
   head.append(el('summary', { textContent: '流程' }))
   if (!f.positive) head.append(knobRow({ label: '不印相，直接扫描底片', kind: 'bool' }, S.L.scan, v => edit(() => { S.L.scan = v; if (v) { S.L.scanner = S.L.scanner || 'drum'; delete S.L.print } else { S.L.print = f.paper; delete S.L.scanner } }, true)))
