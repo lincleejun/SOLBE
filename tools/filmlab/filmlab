@@ -3,11 +3,12 @@
 
     filmlab daemon start|stop|status          the daemon is started for you when a command needs it
     filmlab open                              the web page
-    filmlab status | projects | films | knobs | presets | describe
+    filmlab status | projects | films | knobs | presets | describe | engine
     filmlab project use <id or name> | project new <name>
     filmlab import <folder or file>... [--new] [--flat]
     filmlab ls [PHOTOS] [--json]
-    filmlab edit PHOTOS [--film ID] [--ev N] [--set path=value]... [--preset NAME] [--print ID | --scan [--scanner ID]] [--crop x,y,w,h] [--clear]
+    filmlab edit PHOTOS [--film ID | --film none] [--ev N] [--set path=value]... [--preset NAME] [--print ID | --scan [--scanner ID]] [--crop x,y,w,h]
+                        [--masks '<JSON list>'] [--clear]      a new edit needs no film; --set takes every path of `filmlab knobs`, a curve as [[x,y],...]
     filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
     filmlab preset save <name> --from <photo> | preset rm <name>
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
@@ -101,7 +102,8 @@ def table(state, assets):
     for a in assets:
         e = a['edit']
         print(f"{a['id']:>5}  {'★' * a['rating']:<5} {'留' if a['flag'] == 1 else '汰' if a['flag'] == -1 else ' '}  {a['name'][:34]:<34}  "
-              + (films[e['film']] + (f"  ev {e['ev']:+g}" if e['ev'] else '') + (f"  {len(e['p']) - 1} 项调整" if len(e['p']) > 1 else '') + ('  已裁切' if e.get('crop') else '') if e else '—'))
+              + ((films[e['film']] if e['film'] else '不过胶片') + (f"  ev {e['ev']:+g}" if e.get('ev') else '') + (f"  {n} 项调整" if (n := len(e['p']) - bool(e['film'])) > 0 else '')
+                 + (f"  {len(e['masks'])} 个蒙版" if e.get('masks') else '') + ('  已裁切' if e.get('crop') else '') + ('' if e.get('v') == 2 else '  （旧版）') if e else '—'))
 
 
 def wait(kind, quiet=False):
@@ -134,6 +136,14 @@ def main():
     if cmd == 'selftest': sys.path.insert(0, str(HERE)); import selftest; sys.exit(selftest.main(rest))      # its own daemon, never the running one
     if cmd == 'open': webbrowser.open(start()['url']); return
     if cmd == 'describe': return out(api('/api/describe'))
+    if cmd == 'engine':
+        e = api('/api/engine')
+        if as_json: return out(e)
+        for x in e.values():
+            print(f"{x['name']:<11} {'有' if x['available'] else '没有'}  {x.get('version') or ''}  {('编译于 ' + x['built']) if x['built'] else ''}\n{'':<11} {x['does']}\n{'':<11} {x['path']}"
+                  + (f"\n{'':<11} 设置目录 {x['config']}，{'在运行，pid ' + str(x['pid']) if x['running'] else '用到时启动'}" if x.get('config') and x['available'] else ''))
+            if x.get('missing'): print(f"{'':<11} {x['missing']}")
+        return
     if cmd == 'api':
         if len(rest) < 2: die('api GET|POST <path> [json]')
         return out(api(rest[1], json.loads(rest[2]) if len(rest) > 2 else ({} if rest[0].upper() == 'POST' else None)))
@@ -160,7 +170,8 @@ def main():
         if as_json: return out(s['schema'])
         for g in s['schema']:
             print(g['group'])
-            for i in g['items']: print(f"  {i['path']:<52} {i['label']}" + (f"  {i['min']}…{i['max']}" if 'min' in i else ''))
+            for i in g['items']: print(f"  {i['path']:<52} {i['label']}" + (f"  {i['min']}…{i['max']}" if 'min' in i else '  [[x,y],…] 0…1' if i.get('kind') == 'curve' else '')
+                                       + {'film': '  （有胶片时）', 'print': '  （印相时）', 'scan': '  （扫描时）', 'v1': '  （旧版效果）'}.get(i.get('when'), ''))
     elif cmd == 'presets':
         if as_json: return out(dict(presets=s['presets'], builtins=s['builtins']))
         for p in s['presets']: print(f"  {p['name']}")
@@ -185,18 +196,20 @@ def main():
                 patch = dict(p['look'])
             for k, cast in (('film', str), ('ev', float), ('print', str), ('scanner', str)):
                 v = opt(rest, '--' + k)
-                if v is not None: patch[k] = cast(v)
+                if v is not None: patch[k] = None if k == 'film' and v in ('none', '无') else cast(v)
             if opt(rest, '--scan', flag=True): patch['scan'] = True
             if 'print' in patch: patch['scan'] = False
             c = opt(rest, '--crop')
             if c: patch['crop'] = [float(x) for x in c.split(',')]
+            m = opt(rest, '--masks')
+            if m is not None: patch['masks'] = json.loads(m)
             p = dict(patch.get('p') or {})
             while '--set' in rest:
                 kv = opt(rest, '--set'); k, _, v = kv.partition('=')
                 known = {i['path'] for g in s['schema'] for i in g['items']}
                 if k not in known: die(f'没有这个参数：{k}。filmlab knobs 列出全部')
                 if k in ('ev', 'mm'): patch[k] = value(v)
-                else: p[k] = value(v)
+                else: p[k] = json.loads(v) if v.startswith('[') else value(v)
             if p: patch['p'] = p
             if rest: die(f'不认识的参数：{" ".join(rest)}')
             if not patch: die('没有要改的东西；看 filmlab --help')

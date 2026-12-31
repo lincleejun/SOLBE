@@ -15,7 +15,7 @@ lock = threading.RLock()
 gpu = threading.Semaphore(4)            # solbe-film processes at once
 busy = {}                               # cache file -> Lock, so one image is rendered once
 JOB = dict(export=None, ai=None)        # background work the page polls
-FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0], [0]
+FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0, 0], [0]          # RENDERS: previews made, stage 1 pictures made
 
 
 def bump(): REV[0] += 1          # something changed: clients on /api/events reload

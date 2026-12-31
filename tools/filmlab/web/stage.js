@@ -41,7 +41,7 @@ export function drawStage() {
     after.dataset.photo = S.cur; after.dataset.want = url; load(after, url)
   }
   const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = b }
-  $('#tagL').textContent = a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = S.L ? film(S.L.film).name : ''
+  $('#tagL').textContent = S.L && S.L.v === 2 ? '默认显影' : a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
   layout()
 }
 export function drawFoot() {

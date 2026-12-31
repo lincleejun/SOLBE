@@ -1,4 +1,4 @@
-"""追色: fit stock and settings to a reference picture, as a background job (JOB['ai'])."""
+"""追色: fit stock (or no film) and the develop tools to a reference picture, as a background job (JOB['ai'])."""
 import hashlib, json
 from pathlib import Path
 
@@ -38,16 +38,12 @@ def match(ids, ref):
             def one(i): out[i] = score(qs[i])
             parallel(one, range(len(qs))); return out
         before = float((((lab_stats(preview(a, json.loads(a['edit'] or 'null'), 'sm')) - target) * weight) ** 2).sum() ** .5)
-        films = [dict(film=f['id'], ev=0, p={}) for f in FILMS if 'push' not in f['id']]
+        films = [dict(v=2, film=None, p={})] + [dict(v=2, film=f['id'], p={}) for f in FILMS if 'push' not in f['id']]        # no film is a candidate too
         fs = scores(films); best = min(range(len(films)), key=fs.__getitem__); q, cur = films[best], fs[best]; job['done'] = 1; bump()
-        knobs = [('ev', .5), ('finish.saturation', .25), ('finish.contrast', .12), ('finish.shadows', .3), ('finish.highlights', .3)]
+        knobs = [('light.exposure', .5), ('color.saturation', 25), ('light.contrast', 20), ('light.shadows', 30), ('light.highlights', 30)]
         if Path(a['path']).suffix.lower() in RAW: knobs += [('wb.temp', 600), ('wb.tint', 15)]
         def moved(q, k, d):
-            n = dict(q, p=dict(q['p'])); i = ITEMS[k]; v = (q['ev'] if k == 'ev' else q['p'].get(k, i['default'])) + d
-            v = min(max(v, i['min']), i['max'])
-            if k == 'ev': n['ev'] = v
-            else: n['p'][k] = v
-            return n
+            i = ITEMS[k]; return dict(q, p={**q['p'], k: min(max(q['p'].get(k, i['default']) + d, i['min']), i['max'])})
         for rnd in range(4):                                        # try every knob both ways, keep what helps, then halve the steps
             tries = [(k, sgn * step / 2 ** rnd) for k, step in knobs for sgn in (1, -1)]
             got = scores([moved(q, k, d) for k, d in tries]); good = {}
@@ -60,7 +56,7 @@ def match(ids, ref):
                 q, cur = (both, sc) if sc < one_sc else (moved(q, one_k, one_d), one_sc)
             job['done'] = 2 + rnd; bump()
         set_edit(ids, patch=q)
-        job['say'] = (f'最接近参考图的是 {next(f["name"] for f in FILMS if f["id"] == q["film"])}。和参考图的差距从 {before:.1f} 降到 {cur:.1f}'
+        job['say'] = (f'最接近参考图的是 {next((f["name"] for f in FILMS if f["id"] == q["film"]), "不过胶片")}。和参考图的差距从 {before:.1f} 降到 {cur:.1f}'
                       f'（越小越像；只比整体的亮度和色调，不比画面里的具体位置）。已用到 {len(ids)} 张上，可以存成预设。')
     except Exception as e: job['failed'].append(str(e)); job['say'] = f'追色没做成：{e}'
     chat(asset(ids[0])['project_id'], 'ai', job['say'])

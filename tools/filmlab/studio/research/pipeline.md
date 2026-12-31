@@ -16,7 +16,7 @@ original ─ solbe-film (Apple's decoder: white balance, RAW noise reduction)
 - **With a film**, the film runs in stage 1 on Apple's decode exactly as today; LightCraft then works on the developed picture as it does on a JPEG. Before the film: white balance, RAW noise reduction, the film's exposure. After it: everything else (tone, curve, HSL, grading, clarity, dehaze, masks, vignette, straighten). A mask on exposure is a dodge or burn on the print, not a change of the negative.
 - **Without a film**, LightCraft gets scene light and gives its normal neutral rendering with all its tools on scene light.
 - **One stored edit, one schema.** The tools are the same list in both cases; only the film's own parameters appear and disappear.
-- **Cost in the LightCraft fork: 8 lines** (a float TIFF is read as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set). In `solbe-film`: `--float` (a half-float TIFF writer, CLI code, about 20 lines) and `--finish`.
+- **Cost in the LightCraft fork: 8 lines** (a float TIFF is read as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set). In `solbe-film`, CLI code only: `--float` (a half-float TIFF writer, 15 lines) and `--finish` (crop, resize, border, encode and EXIF in Core Graphics, 35 lines).
 
 ## Evidence, by criterion
 
@@ -44,7 +44,7 @@ original ─ solbe-film (Apple's decoder: white balance, RAW noise reduction)
 | Another photo whose stage 1 is cached | 25 ms |
 | Stage 1 without film (also a white-balance change) | 0.45–0.6 s |
 | Stage 1 with film (a film or film-parameter change) | 0.8 s, as today |
-| Full size 33 MP: stage 1 / tool change / 16-bit TIFF out | 0.75 s / 0.22 s / 1.1 s |
+| Full size 33 MP: stage 1 / tool change / 16-bit TIFF out / `--finish` to JPEG | 0.75 s / 0.22 s / 1.1 s / 0.9 s |
 
 LightCraft's memory stayed near 200 MB over 30 photos at 1800 px and reached 2.2 GB with one full-size frame loaded.
 
@@ -73,5 +73,4 @@ LightCraft's memory stayed near 200 MB over 30 photos at 1800 px and reached 2.2
 - One camera body. Ricoh DNG, phone HEIC and other cameras were not compared against accepted finals.
 - LightCraft's lens corrections are not used; Apple's decoder applies its own.
 - Sharpening: Apple's decode comes with its default sharpening and LightCraft's is off by default for a TIFF. 100% sharpness against the accepted finals was not re-measured here.
-- Exports through this path carry no EXIF yet (the hand-off TIFFs have none).
 - The portrait's sky is clipped in the RAW (flat 3.44 in every channel at any decode exposure); no order recovers it.

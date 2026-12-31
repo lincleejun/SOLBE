@@ -2,6 +2,7 @@
 import json, subprocess, time
 from pathlib import Path
 
+from . import engine
 from .looks import look_of
 from .schema import BUILTINS, SCANNERS, SCHEMA
 from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, db, export_settings, kv, row
@@ -76,5 +77,5 @@ def state(project=None):
     presets = [dict(id=r['id'], name=r['name'], look=json.loads(r['look'])) for r in c.execute('SELECT * FROM preset ORDER BY created')]
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
                 schema=[dict(group=g, items=i) for g, i in SCHEMA], job=JOB, export=export_settings(), rev=REV[0],
-                chat=chat(project) if projects else [],
+                chat=chat(project) if projects else [], lightcraft=None if engine.available() else engine.MISSING,
                 builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS])

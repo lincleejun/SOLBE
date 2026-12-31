@@ -21,6 +21,17 @@ def taste():
     return f'用户的偏好写在 {f}，先读它的第一、二节（颜色、明暗）再判断。' if f.exists() else ''
 
 
+def knobs():
+    """the parameters an AI plan may set, one line each, from the schema; the finishing controls from before LightCraft are left out"""
+    def how(i):
+        if 'min' in i: return f'，{i["min"]} 到 {i["max"]}'
+        if i.get('kind') == 'bool': return '，true/false'
+        if i.get('kind') == 'curve': return '，点的列表 [[x,y],…]，x、y 都在 0 到 1，[] 是直线'
+        return '，可选 ' + '/'.join(str(o[0]) for o in i['options'])
+    return [f'- {i["path"]}: {i["label"]}{how(i)}' + ('（有胶片才起作用）' if i.get('when') in ('film', 'print', 'scan') else '')
+            for i in ITEMS.values() if i['path'] not in LOOK_KEYS and i.get('when') != 'v1']
+
+
 def recommend(a):
     """which stocks suit this photo: a headless Claude reads the small previews"""
     looks = [look_of(dict(film=f['id'])) for f in FILMS if 'push' not in f['id']]
@@ -66,23 +77,21 @@ def instruct(text, ids, project):
         table = '\n'.join(json.dumps(dict(id=a['id'], name=a['name'], date=a['meta'].get('date'), camera=a['meta'].get('camera'), mm=a['meta'].get('mm'),
                           iso=a['meta'].get('iso'), rating=a['rating'], flag=a['flag'], film=(a['edit'] or {}).get('film'), p=(a['edit'] or {}).get('p') or None,
                           preview=shots.get(a['id'])), ensure_ascii=False) for a in rows[:400])
-        knobs = '\n'.join(f'- {i["path"]}: {i["label"]}' + (f'，{i["min"]} 到 {i["max"]}' if 'min' in i else '，true/false' if i.get('kind') == 'bool'
-                          else '，可选 ' + '/'.join(str(o[0]) for o in i['options'])) for i in ITEMS.values() if i['path'] not in LOOK_KEYS)
         told = '\n'.join(('用户：' if m['role'] == 'user' else '你：') + m['text'] for m in earlier)
-        r = claude(f'''你在操作一个胶片修图软件，和用户是连续对话。{"之前几轮：" + chr(10) + told + chr(10) if told else ""}用户现在说：「{text}」
+        r = claude(f'''你在操作一个修图软件，和用户是连续对话。照片先显影再调整，胶片是可选的一步风格（film 为 null 就是不过胶片，用户没提胶片就不要加）。{"之前几轮：" + chr(10) + told + chr(10) if told else ""}用户现在说：「{text}」
 像“再暖一点”“还是太暗”“撤回刚才的”这类话是接着上一步说的，照着表里现在的 film 和 p 往下改，不要从头来。范围只有一张时，先 Read 它的 preview 看清楚再动手。
 范围是{"用户选中的照片" if ids else "当前项目的全部照片"}，每行一张（preview 是它现在的小图，需要看内容时才 Read）：
 {table}
 
 可用胶片：{", ".join(f["id"] + ("(反转片)" if f["positive"] else "") for f in FILMS)}
 相纸：{", ".join(p["id"] for p in PAPERS)}；扫描仪：{", ".join(SCANNERS)}
-look 的写法：{{"film": "...", "ev": 0.3, "mm": 35, "scan": false, "print": "...", "scanner": "...", "p": {{"<参数路径>": 值}}}}，只写要改的键，其余保持原样。
+look 的写法：{{"film": "..." 或 null, "ev": 0.3（胶片的曝光，有胶片才有）, "mm": 35, "scan": false, "print": "...", "scanner": "...", "p": {{"<参数路径>": 值}}}}，只写要改的键，其余保持原样。
 p 里可用的参数路径：
-{knobs}
+{chr(10).join(knobs())}
 {taste()}
 把这句话变成操作，只输出一行 JSON，不要别的字：
 {{"say": "<一两句话告诉用户你做了什么、为什么>", "ops": [
-  {{"op": "edit", "ids": [..], "look": {{..}}}},          给这些照片改效果；还没有效果的照片必须带 film
+  {{"op": "edit", "ids": [..], "look": {{..}}}},          给这些照片改效果；还没有效果的照片不写 film 就是不过胶片
   {{"op": "clear", "ids": [..]}},                          去掉效果
   {{"op": "rate", "ids": [..], "rating": 0-5, "flag": 1|0|-1}},   评星、留用(1)、淘汰(-1)，两个键可以只写一个
   {{"op": "select", "ids": [..]}},                        在界面上选中这些照片
@@ -94,8 +103,7 @@ p 里可用的参数路径：
             ids_ = [int(i) for i in op.get('ids', []) if int(i) in known]
             if not ids_: continue
             if op['op'] == 'edit':
-                todo = [i for i in ids_ if asset(i)['edit'] or (op.get('look') or {}).get('film')]
-                set_edit(todo, patch=op.get('look') or {}); done.append(f'改效果 {len(todo)} 张')
+                set_edit(ids_, patch={**(op.get('look') or {}), 'v': 2}); done.append(f'改效果 {len(ids_)} 张')        # the AI only knows the version 2 tools
             elif op['op'] == 'clear': set_edit(ids_, None); done.append(f'去掉效果 {len(ids_)} 张')
             elif op['op'] == 'rate': rate(ids_, op.get('rating'), op.get('flag')); done.append(f'评级 {len(ids_)} 张')
             elif op['op'] == 'select': job['select'] = ids_; done.append(f'选中 {len(ids_)} 张')

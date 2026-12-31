@@ -4,12 +4,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .ai import auto, instruct, recommend
+from . import engine
+from .ai import auto, instruct, knobs, recommend
 from .export import export
 from .library import choose, import_, ls, state
 from .looks import catalog, defaults, label, look_of, preview, set_edit
 from .match import match
-from .schema import SCHEMA
+from .schema import MASK_ADJUST, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
 
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8'}
@@ -57,6 +58,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if u.path == '/api/events': return self.events()
             if u.path == '/api/describe': return self.send(200, describe())
+            if u.path == '/api/engine': return self.send(200, engine.info())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
             if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look']))))
@@ -123,14 +125,23 @@ class H(BaseHTTPRequestHandler):
 def describe():
     """the API in a form a program or an AI can read"""
     E = lambda m, path, body, does: dict(method=m, path=path, body=body, does=does)
-    return dict(name='filmlab', api=1, note='POST needs Content-Type: application/json and returns the new state. Edits are "looks"; previews are never cropped.',
-        look=dict(film='kodak_gold_200', scan=False, print='kodak_portra_endura', scanner='drum', ev=0.3, mm=35,
-                  p={'wb.temp': 300, 'finish.shadows': 0.2}, crop=[0.1, 0.1, 0.8, 0.8]),
+    return dict(name='filmlab', api=2, note='POST needs Content-Type: application/json and returns the new state. Edits are "looks"; previews are never cropped. '
+                'A look with "v": 2 is developed by LightCraft, with or without a film ("film": null); p holds the schema paths, where the develop tools are '
+                'LightCraft\'s own settings keys and units. A look without "v" is from before LightCraft: a film through solbe-film alone, and it renders as it always did.',
+        look=dict(v=2, film='kodak_gold_200', scan=False, print='kodak_portra_endura', ev=0.3, mm=35,
+                  p={'wb.temp': 300, 'light.shadows': 20, 'mixer.green.sat': -20, 'curve.master': [[0, 0], [.25, .2], [.5, .5], [.75, .8], [1, 1]], 'finish.angle': -1.2},
+                  masks=[dict(kind='radial', center=[.5, .5], rx=.4, ry=.3, angle=0, feather=60, invert=True, adjust=dict(exposure=-.3)),
+                         dict(kind='linear', start=[.5, 0], end=[.5, .4], adjust=dict(exposure=-.5)),
+                         dict(kind='luminance', lo=.7, hi=1, feather=10, adjust=dict(highlights=-40)),
+                         dict(kind='object', matte='/path/to/matte.pgm', feather=0, choke=0, adjust=dict(exposure=.4, shadows=20))],
+                  crop=[0.1, 0.1, 0.8, 0.8]),
+        mask_adjust={k: list(v) for k, v in MASK_ADJUST.items()}, ai_knobs=knobs(),
         endpoints=[
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
             E('GET', '/api/defaults?look=<JSON>', None, 'default of every schema path for that film and paper or scanner'),
+            E('GET', '/api/engine', None, 'the two engines: solbe-film and LightCraft, their paths, whether they are there, how to build what is missing'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
             E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
             E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),
@@ -152,6 +163,8 @@ def main(doc=None):
     a.add_argument('--port', type=int, default=8795)
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
+    if not engine.available(): print(engine.MISSING, flush=True)          # the daemon still runs: version 1 film edits need only solbe-film
+    atexit.register(engine.ENGINE.stop)
     for port in range(a.port, a.port + 20):
         try: srv = ThreadingHTTPServer(('127.0.0.1', port), H); break
         except OSError: continue
