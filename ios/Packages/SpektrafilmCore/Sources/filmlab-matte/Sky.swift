@@ -117,15 +117,19 @@ func sky(_ image: CGImage, _ rgbx: [UInt8]) -> Found {
         for d in 0..<10 { above += S[(y - 6 - d) * w + x]; below += S[(y + 10 + d) * w + x] }
         if abs(above - below) / 10 < 0.05 { weak += 1 }
     }
+    var inTone = 0.0, outTone = 0.0                              // mean tone of the sky and of the rest
+    for i in 0..<n { if v[i] == 255 { inTone += Double(S[i]) } else { outTone += Double(S[i]) } }
+    inTone /= Double(area); outTone /= Double(max(n - area, 1))
     let topShare = Double(seeded) / Double(w), weakShare = columns == 0 ? 1 : Double(weak) / Double(columns), cover = Double(area) / Double(n)
     var confidence = (1 - weakShare) * min(1, topShare / 0.5) * min(1, steadyShare / 0.9)
     if steadyShare < 0.8 { found.warnings.append("low confidence sky: \(Int(((1 - steadyShare) * 100).rounded()))% of it is joined on through a soft change of tone, with no edge between; haze on distant ridges, water under a lost horizon or an out-of-focus background") }
     if weakShare > 0.15 { found.warnings.append("low confidence sky: \(Int((weakShare * 100).rounded()))% of its lower boundary has little contrast; haze, water or a blurred background may be included, or sky under clouds left out") }
     if topShare < 0.5 { found.warnings.append("low confidence sky: it reaches only \(Int((topShare * 100).rounded()))% of the top edge; sky behind branches or under clouds is left out") }
     if cover > 0.85 { confidence *= 0.3; found.warnings.append("low confidence sky: \(Int((cover * 100).rounded()))% of the frame is smooth; this is probably an out-of-focus background, not a sky") }
+    if inTone < outTone { confidence *= 0.3; found.warnings.append("low confidence sky: it is darker than the rest of the frame, so it is probably a dark background and not a sky (a night sky over lit ground gets this warning too)") }
     found.confidence = confidence
-    found.extra["confidence_means"] = "share of the sky's lower boundary with a clear tone step, scaled down when part of it hangs on a soft change of tone, when it misses half the top edge or when it fills the frame; a smooth wall or blurred water that reaches the top edge still passes for sky"
-    found.extra["sky"] = ["top_edge_share": r4(topShare), "weak_boundary_share": r4(weakShare), "steady_share": r4(steadyShare), "edges_inside_share": r4(Double(edges) / Double(max(area, 1))), "edge_limit": r4(Double(limit)), "slow_edge_limit": r4(Double(slowLimit))]
+    found.extra["confidence_means"] = "how clear the boundary is, not whether this is a sky: the share of the lower boundary with a clear tone step, scaled down when part of the matte hangs on a soft change of tone, misses half the top edge, fills the frame or is darker than the rest. A smooth wall or blurred water that reaches the top edge can still score 1"
+    found.extra["sky"] = ["top_edge_share": r4(topShare), "weak_boundary_share": r4(weakShare), "steady_share": r4(steadyShare), "tone": r4(inTone), "tone_of_the_rest": r4(outTone), "edges_inside_share": r4(Double(edges) / Double(max(area, 1))), "edge_limit": r4(Double(limit)), "slow_edge_limit": r4(Double(slowLimit))]
 
     let data = Data(v)
     var matte = CIImage(bitmapData: data, bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)

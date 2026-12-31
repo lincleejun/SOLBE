@@ -183,6 +183,7 @@ func refined(index: Int, rect: CGRect, labels: Bytes, person: Bool, alone: Bool,
         guard !keep.isEmpty else { return nil }
         let kept = keep.reduce(0) { $0 + n[$1] }, overlap = keep.reduce(0) { $0 + on[$1] }, iou = Double(overlap) / Double(max(kept + inside - overlap, 1))
         if iou < 0.5 { warnings.append("instance \(index): the outline of pass 2 differs from pass 1 (overlap \(Int((iou * 100).rounded()))%); look at the matte") }
+        else if overlap * 100 < inside * 85 { warnings.append("instance \(index): pass 2 kept \(overlap * 100 / max(inside, 1))% of what pass 1 marked; a perch was dropped, or a dark tail or a leg was cut: look at the matte") }
         guard let pb = try? obs.generateScaledMaskForImage(forInstances: keep, from: handler) else { return nil }
         return placed(pb, in: rect)
     }
