@@ -27,6 +27,12 @@
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
                           [--sharpen low|standard|high] [--name '{date}_{name}__{style}']      output sharpening for the screen; the file name from {name} {style} {date} {seq}
+    filmlab export PHOTOS --entry strict|loose|NAME [--out DIR] [--force]      投稿: sRGB JPEG by a rule set, EXIF kept, a .txt record beside each file; a photo that
+                                              breaks the rules (removed spots, masks, a film, a tight crop) is left out and named, unless --force. `filmlab entry` lists the rule sets
+    filmlab spots PHOTO [--find [--region l,t,r,b]] [--apply N,N,...|all] [--clear]      去脏点: what was removed; --find lists candidates (dust, insects in a clear sky)
+                                              and their zoomed sheet; --apply removes the numbered ones (LightCraft fills each from its surroundings); --clear puts them back
+    filmlab note PHOTO [--title TEXT] [--note TEXT]      the title and note of a photo, for the delivery page
+    filmlab page PHOTOS --out DIR [--title 标题] [--open]      生成交付页: index.html with before and after, pictures, manifest.json and manifest.csv; opens from disk
     filmlab denoise [PHOTOS] [--wait]         DxO PureRAW in the background, one photo at a time; without PHOTOS: every RAW from ISO 800 without a denoised DNG
     filmlab denoise --status                  the job: what is done, skipped, failed and why
     filmlab denoise PHOTOS --original | --dxo render from the original again, or from the denoised DNG again (crop and masks follow)
@@ -120,7 +126,7 @@ def table(state, assets):
         e = a['edit']
         print(f"{a['id']:>5}  {'★' * a['rating']:<5} {'留' if a['flag'] == 1 else '汰' if a['flag'] == -1 else ' '}  {a['name'][:34]:<34}  "
               + ((films[e['film']] if e['film'] else '不过胶片') + (f"  ev {e['ev']:+g}" if e.get('ev') else '') + (f"  {n} 项调整" if (n := len(e['p']) - bool(e['film'])) > 0 else '')
-                 + (f"  {len(e['masks'])} 个蒙版" if e.get('masks') else '') + ('  已裁切' if e.get('crop') else '') + ('' if e.get('v') == 2 else '  （旧版）') if e else '—')
+                 + (f"  {len(e['masks'])} 个蒙版" if e.get('masks') else '') + (f"  去除脏点 {len(e['spots'])} 处" if e.get('spots') else '') + ('  已裁切' if e.get('crop') else '') + ('' if e.get('v') == 2 else '  （旧版）') if e else '—')
               + ('' if not a.get('dxo') else '  DxO' if a['dxo']['on'] else '  有 DxO，用的是原片'))
 
 
@@ -386,7 +392,16 @@ def main():
         if lv & {'bad', 'err'}: sys.exit(1 if 'bad' in lv else 2)                # 2: nothing wrong was found, but some photos could not be checked
     elif cmd == 'export':
         if not rest: die('export PHOTOS ...')
-        ids = [a['id'] for a in pick(s, rest[0])]; body = dict(ids=ids)
+        ids = [a['id'] for a in pick(s, rest[0])]; body = dict(ids=ids); rules = opt(rest, '--entry')
+        if rules:                                                       # 投稿: the rule set decides everything but the folder
+            api('/api/entry', dict(ids=ids, rules=rules, force=opt(rest, '--force', flag=True), **({'out': str(Path(o).expanduser().resolve())} if (o := opt(rest, '--out')) else {})))
+            j = wait('export', as_json)['job']['export']
+            if as_json: return out(j)
+            for f in j['files']: print(f)
+            print(f"{j['entry']}：导出 {len(j['files'])} 张，每张旁边有一份 .txt 记录", file=sys.stderr)
+            for r in j['refused']: print(f"没有导出 {r['name']}：" + '；'.join(r['breaks']), file=sys.stderr)
+            for f in j['failed']: print('失败：' + f, file=sys.stderr)
+            sys.exit(1 if j['failed'] or j['refused'] else 0)
         if not opt(rest, '--no-check', flag=True):                      # say so, never block: `filmlab check` is the gate for scripts
             cs = checks(ids)['checks']; bad = [c for c in cs if c['level'] == 'bad']; err = [c for c in cs if c['level'] == 'err']
             if bad: print(f"{len(ids)} 张里有 {len(bad)} 张检查出问题，照样导出（filmlab check 看原因）：" + '、'.join(c['name'] for c in bad), file=sys.stderr)
@@ -399,6 +414,42 @@ def main():
         if as_json: return out(j)
         for f in j['files']: print(f)
         for f in j['failed']: print('失败：' + f, file=sys.stderr)
+        if j['failed']: sys.exit(1)
+    elif cmd == 'entry':
+        if as_json: return out(s['entry'])
+        yn = lambda b: '允许' if b else '不许'
+        for r in s['entry']: print(f"{r['id']:<10} {r['label']}\n{'':<10} 去脏点{yn(r['spots'])}，局部蒙版{yn(r['masks'])}，胶片{yn(r['film'])}，裁切至少保留 {r['crop_keep']:.0%}，长边 {r['long_edge'] or '原尺寸'}，质量 {r['quality']:g}，文件名 {r['name']}")
+    elif cmd == 'spots':
+        if not rest: die('spots PHOTO [--find [--region l,t,r,b]] [--apply N,N,...|all] [--clear]')
+        a = pick(s, rest[0])[0]; use = opt(rest, '--apply'); region = opt(rest, '--region'); have = (a['edit'] or {}).get('spots') or []
+        if opt(rest, '--clear', flag=True): have = []; a = next(x for x in api('/api/edit', dict(ids=[a['id']], patch=dict(spots=[])))['assets'] if x['id'] == a['id'])
+        if opt(rest, '--find', flag=True) or use:
+            r = api(f"/api/spots?id={a['id']}" + (f'&region={region}' if region else '')); S = r['spots']
+            if use:
+                ns = range(1, len(S) + 1) if use == 'all' else [int(n) for n in use.split(',')]
+                if any(not 1 <= n <= len(S) for n in ns): die(f'只有 {len(S)} 个候选')
+                have = have + [[S[n - 1][k] for k in 'xyr'] for n in ns if not any(abs(S[n - 1]['x'] - h[0]) < 1e-4 and abs(S[n - 1]['y'] - h[1]) < 1e-4 for h in have)]
+                a = next(x for x in api('/api/edit', dict(ids=[a['id']], patch=dict(spots=have)))['assets'] if x['id'] == a['id'])
+            elif as_json: return out(r)
+            else:
+                for n, c in enumerate(S, 1): print(f"{n:>3}  {c['kind']}  位置 {c['x']:.4f},{c['y']:.4f}  半径 {c['r']:.4f}  深浅 {c['depth']:+.1f}")
+                print(r['say'] + (f"\n放大图：{info()['url']}api/spots/sheet?k={r['sheet']}（每格一个候选，从左到右、从上到下）" if S else ''))
+        have = (a['edit'] or {}).get('spots') or []
+        if as_json: return out(have)
+        print(f"{a['name']}：" + (f"去除：脏点 {len(have)} 处" + ''.join(f"\n  {x:.4f},{y:.4f}  半径 {r:.4f}" for x, y, r in have) if have else '没有去除过东西'))
+    elif cmd == 'note':
+        if not rest: die('note PHOTO [--title TEXT] [--note TEXT]')
+        a = pick(s, rest[0])[0]; t, n = opt(rest, '--title'), opt(rest, '--note')
+        if t is not None or n is not None: a = next(x for x in api('/api/note', dict(id=a['id'], title=t, note=n))['assets'] if x['id'] == a['id'])
+        out(dict(title=a.get('title', ''), note=a.get('note', ''))) if as_json else print(f"{a['name']}  标题：{a.get('title') or '—'}  备注：{a.get('note') or '—'}")
+    elif cmd == 'page':
+        if not rest: die('page PHOTOS --out DIR [--title 标题] [--open]')
+        ids = [a['id'] for a in pick(s, rest[0])]; o = opt(rest, '--out') or die('page 需要 --out <文件夹>')
+        api('/api/page', dict(ids=ids, out=str(Path(o).expanduser().resolve()), title=opt(rest, '--title'))); j = wait('page', as_json)['job']['page']
+        if as_json: return out(j)
+        print(j['index'])
+        for f in j['failed']: print('失败：' + f, file=sys.stderr)
+        if opt(rest, '--open', flag=True): api('/api/page', dict(open=j['index']))
         if j['failed']: sys.exit(1)
     elif cmd == 'denoise':
         def report(j):

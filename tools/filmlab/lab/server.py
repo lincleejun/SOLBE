@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import auto as oneclick, cull, dxo, engine, masks
+from . import auto as oneclick, cull, dxo, engine, entry, masks, page, spots
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export, export_name, reveal
@@ -81,6 +81,10 @@ class H(BaseHTTPRequestHandler):
                                                   float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
             if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
                 return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every'))))
+            if u.path == '/api/spots':             # candidates for 去脏点 on one photo: id=, region=l,t,r,b (lab/spots.py)
+                a = asset(q['id']); return self.send(200, spots.find(a, json.loads(a['edit'] or 'null'), [float(v) for v in q['region'].split(',')] if q.get('region') else None))
+            if u.path == '/api/spots/sheet': return self.send(200, spots.sheet(q['k']), 'image/jpeg')
+            if u.path == '/api/entry': return self.send(200, entry.verdicts([int(i) for i in q['ids'].split(',')], json.loads(q['rules']) if q.get('rules', '').startswith('{') else q.get('rules') or 'strict'))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 if look == 'emb': return self.send(200, cull.picture(a, q.get('size') if q.get('size') in SIZES else 'sm'), 'image/jpeg')
@@ -128,7 +132,7 @@ class H(BaseHTTPRequestHandler):
             elif p == '/api/preset':
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
                 else:
-                    L = look_of(b['look']); L.pop('crop', None)
+                    L = look_of(b['look']); L.pop('crop', None); L.pop('spots', None)          # the crop and the removed spots belong to their photo
                     if L.get('masks'): L['masks'] = masks.portable(L['masks'])          # a pick point, a hand-placed gradient, a matte file belong to their photo
                     if not L.get('masks'): L.pop('masks', None)
                     c.execute('INSERT INTO preset(name, look, created) VALUES(?,?,?)', ((b.get('name') or '').strip() or label(L), json.dumps(L), time.time()))
@@ -145,6 +149,19 @@ class H(BaseHTTPRequestHandler):
                 o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); o['border'] = min(max(float(o.get('border') or 0), 0), 20); kv('export', o)
                 threading.Thread(target=export, args=(ids, o), daemon=True).start(); time.sleep(.05)
             elif p == '/api/reveal': reveal(b['path'])
+            elif p == '/api/entry':                 # {ids, rules: name | {...}, out, force}: export for a competition (lab/entry.py); {save: {...}} | {delete: name}: the photographer's own rule sets
+                if b.get('save') or b.get('delete'): entry.save(b.get('save') or b['delete'], bool(b.get('delete')))
+                else:
+                    if JOB['export'] and JOB['export']['running']: raise ValueError('上一次导出还没完')
+                    if not ids_of(b): raise ValueError('没有选照片')
+                    threading.Thread(target=entry.run, args=(ids_of(b), entry.rule_of(b.get('rules') or 'strict'), b.get('out') or export_settings()['out'], bool(b.get('force'))), daemon=True).start(); time.sleep(.05)
+            elif p == '/api/note': page.note(b['id'], b.get('title'), b.get('note'))
+            elif p == '/api/page':                  # {ids, out, title}: 生成交付页 (lab/page.py), watch job.page; {open: path} shows the page just made
+                if b.get('open'): page.open_(b['open'])
+                else:
+                    if JOB['page'] and JOB['page']['running']: raise ValueError('上一个交付页还没做完')
+                    if not ids_of(b): raise ValueError('没有选照片')
+                    threading.Thread(target=page.make, args=(ids_of(b), b.get('out') or str(Path(export_settings()['out']) / '交付页'), b.get('title')), daemon=True).start(); time.sleep(.05)
             elif p == '/api/denoise':               # {ids}: queue for DxO PureRAW; {ids, use: false|true}: back to the original, or to the denoised DNG again
                 if not ids_of(b): raise ValueError('没有选照片')
                 if 'use' in b: dxo.use(ids_of(b), b['use'])
@@ -213,6 +230,11 @@ def describe():
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out, sharpen:""|low|standard|high, name:"{name}__{style}"}', 'export in the background; watch job.export (its files lists what was written). sharpen: output sharpening for the screen at the final size (looks developed by LightCraft). name: the file name from {name} {style} {date} {seq}; an existing file is never overwritten'),
             E('POST', '/api/reveal', '{path}', 'show a file of the last export in Finder'),
+            E('GET', '/api/spots?id=&region=l,t,r,b', None, '去脏点: candidates on one photo, found at full size in the sky (when filmlab-matte is sure of one), a region, or the smooth areas: {spots: [{x, y, r, kind, depth}], where, sheet, tile, cols, say}; /api/spots/sheet?k=<sheet> is a JPEG of them zoomed, tile px each, cols to a row. To remove some, put [[x, y, r], ...] into the look as "spots" (x, y: fractions of the uncropped photo, r: of its long edge); LightCraft fills each from its surroundings'),
+            E('GET', '/api/entry?ids=1,2&rules=strict|loose|<name>|<JSON>', None, '投稿: what in each photo\'s edit breaks a rule set: {rules, photos: [{id, name, breaks: [text]}]}; state.entry lists the rule sets {id, label, spots, masks, film, crop_keep, long_edge, quality, name}'),
+            E('POST', '/api/entry', '{ids, rules, out, force:false} | {save: {id, label, ...}} | {delete: name}', 'export for a competition: sRGB JPEG, long edge, quality and file name from the rule set, EXIF kept, and beside each file a .txt record (original name, SHA-256, capture data, every adjustment in words). Photos that break the rules are left out (job.export.refused) unless force. Or save / delete a rule set of your own'),
+            E('POST', '/api/note', '{id, title, note}', 'the title and note of a photo (asset.title, asset.note), shown on the delivery page'),
+            E('POST', '/api/page', '{ids, out, title} | {open: path}', '生成交付页: a self-contained folder (index.html, img/, manifest.json, manifest.csv) that opens from disk; watch job.page {total, done, failed, out, index, running}'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
             E('POST', '/api/denoise', '{ids} | {ids, use:false|true}', 'queue photos for DxO PureRAW, one at a time in the background; watch job.denoise ({total, done, running, current, results: {id: {name, state: done|skipped|failed, why, seconds}}}). '
               'A photo with a denoised DNG is rendered from it (asset.dxo = {on}); use:false goes back to the original, use:true to the DNG again; crop and masks are moved to the other frame. asset.wants = it would gain (RAW from ISO 800)'),
