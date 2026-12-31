@@ -16,6 +16,8 @@ export function open(id) {
   flush(); endCrop(false); S.cur = id; S.sel = new Set([id]); S.anchor = id
   if (S.view !== 'dev') { S.view = 'dev'; $('#lib').hidden = true; $('#dev').hidden = false }
   const a = byId(id); S.L = a.edit ? structuredClone(a.edit) : null; S.undo = []; V.z = 1; V.x = V.y = 0; clearTimeout(S.fullT)
+  const auto = S.st.auto[id]            // 一键出图 is one undo step: ⌘Z here brings back what the photo had before it
+  if (auto && JSON.stringify(auto.look) === JSON.stringify(a.edit)) S.undo = [auto.prev ? JSON.stringify(auto.prev) : null]
   drawHead(); drawStrip(); drawStage(); drawFoot(); loadDefs().then(() => S.cur === id && drawDev())      // the picture first; the sliders need the stock's defaults
 }
 export async function loadDefs() { if (!S.L) { S.defs = {}; return } try { S.defs = await api('/api/defaults?id=' + S.cur + '&look=' + encodeURIComponent(JSON.stringify(strip(S.L)))) } catch (e) { toast(e.message) } }

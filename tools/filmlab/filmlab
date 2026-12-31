@@ -9,10 +9,20 @@
     filmlab ls [PHOTOS] [--json]
     filmlab edit PHOTOS [--film ID | --film none] [--ev N] [--set path=value]... [--preset NAME] [--print ID | --scan [--scanner ID]] [--crop x,y,w,h]
                         [--masks '<JSON list>'] [--clear]      a new edit needs no film; --set takes every path of `filmlab knobs`, a curve as [[x,y],...]
+    filmlab mask PHOTOS add subject|person|background|sky|linear|radial|luminance [--set exposure=0.3]... [--pick x,y | --all] [--invert] [--feather N]
+                        [--choke F] [--start x,y --end x,y] [--center x,y --rx N --ry N --angle N] [--lo N --hi N] [--name TEXT] [--force]
+    filmlab mask PHOTOS list | remove N | clear | set N [--set key=value]... [--on | --off] [--invert | --no-invert] [--feather N] [--force]
+                                              local adjustments; N counts from 1; --force uses a sky the tool is not sure of
+    filmlab matte PHOTO [subject|person|sky] [--pick x,y | --all]     what filmlab-matte finds: instances, boxes, warnings
     filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
+    filmlab bursts [--gap SECONDS]            the shoot as bursts: frames, time, span, the proposed best frame and what is flagged in it
+    filmlab cull --propose [--keep N]         what would be kept: the sharpest N frames of every burst that has no kept frame yet; changes nothing
+    filmlab cull --apply-proposals [--keep N] [--reject-rest]     flag those frames as kept, and nothing else; --reject-rest also rejects the others of those bursts
     filmlab preset save <name> --from <photo> | preset rm <name>
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
-    filmlab auto PHOTOS                       the AI picks a stock for each photo
+    filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
+                                              一键出图: tone, crop, level, check every photo; says which ones need a look. No model unless --model.
+    filmlab auto PHOTOS --stock               the AI picks a film stock for each photo (what `filmlab auto` did before)
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
@@ -122,12 +132,25 @@ def wait(kind, quiet=False):
     """follow a background job to its end; returns the final state"""
     shown = None
     while True:
-        s = api('/api/state'); j = s['job'][kind]
-        if not j: return s
-        line = f"{j['done']}/{j['total']}"
-        if not quiet and line != shown and j['running']: print('  ' + line, file=sys.stderr); shown = line
-        if not j['running']: return s
+        j = api('/api/job')[kind]
+        if not j or not j['running']: return api('/api/state')
+        line = f"{j.get('stage', '')} {j['done']}/{j['total']}".strip()
+        if not quiet and line != shown: print('  ' + line, file=sys.stderr); shown = line
         time.sleep(.6)
+
+
+def oneclick(ids, rest, as_json, out):
+    """一键出图 from the command line: follow job.auto, print what was done to each photo, the ones to look at first"""
+    if opt(rest, '--undo', flag=True): r = api('/api/auto/undo', dict(ids=ids)); print(f"还原了 {r['undone']} 张" + (f"，{r['changed']} 张之后改过，没有动" if r['changed'] else '')); return
+    opt(rest, '--no-model', flag=True); folder = opt(rest, '--export')           # no model is the default: the small model did not earn its place (studio/research/oneclick.md)
+    body = dict(ids=ids, ratio=opt(rest, '--ratio', '3:2'), model=opt(rest, '--model') or False, style=opt(rest, '--style'), out=folder and str(Path(folder).expanduser().resolve()))
+    if rest: die(f'不认识的参数：{" ".join(rest)}')
+    api('/api/auto', body); j = wait('auto', as_json)['job']['auto']
+    if as_json: return out(j)
+    mark = dict(done='好了    ', look='看一眼  ', failed='没做成  ')
+    for x in j['items']: print(f"{mark[x['state']]}{x['name'][:30]:<30}  {x['line']}" + ''.join('\n          ! ' + w for w in x['why']))
+    print(j['say'])
+    if j['failed']: sys.exit(1)
 
 
 def main():
@@ -228,6 +251,76 @@ def main():
             s = api('/api/edit', dict(ids=ids, patch=patch))
         A = [a for a in s['assets'] if a['id'] in ids]
         out(A) if as_json else table(s, A)
+    elif cmd == 'mask':
+        if len(rest) < 2: die('mask PHOTOS add KIND ... | list | remove N | clear | set N ...')
+        A = pick(s, rest[0]); sub = rest[1]; rest = rest[2:]; M = s['masks']; adj = {i['key']: i for i in M['adjust']}; kinds = {k['kind']: k for k in M['kinds']}
+        pt = lambda v: [float(x) for x in v.split(',')]
+        def changes(m):                                 # the options add and set share, laid onto mask m
+            while '--set' in rest:
+                k, _, v = opt(rest, '--set').partition('=')
+                if k not in adj: die(f'蒙版里没有这一项：{k}。可用：{"、".join(adj)}')
+                m.setdefault('adjust', {})[k] = float(v)
+            for k in ('feather', 'choke', 'rx', 'ry', 'angle', 'lo', 'hi'):
+                v = opt(rest, '--' + k)
+                if v is not None: m[k] = float(v)
+            for k in ('pick', 'start', 'end', 'center'):
+                v = opt(rest, '--' + k)
+                if v is not None: m[k] = pt(v)
+            if opt(rest, '--all', flag=True): m['all'] = True; m.pop('pick', None)
+            if opt(rest, '--invert', flag=True): m['invert'] = True
+            if opt(rest, '--no-invert', flag=True): m['invert'] = False
+            if opt(rest, '--off', flag=True): m['on'] = False
+            if opt(rest, '--on', flag=True): m.pop('on', None)
+            if opt(rest, '--force', flag=True): m['confirmed'] = True
+            name = opt(rest, '--name')
+            if name: m['name'] = name
+            if rest: die(f'不认识的参数：{" ".join(rest)}')
+            return m
+        def found(a, m):                                # what the matte tool says about a found mask, in one line
+            if not kinds[m['kind']].get('tool'): return ''
+            q = dict(id=a['id'], kind=m['kind'], **({'pick': ','.join(map(str, m['pick']))} if m.get('pick') else {'all': 1} if m.get('all') else {}), **({'choke': m['choke']} if 'choke' in m else {}))
+            i = api('/api/matte?' + urllib.parse.urlencode(q)); sky = m['kind'] == 'sky'
+            state = '没有找到，不起作用' if not i['found'] else f"把握 {i['confidence']:.0%}，没有启用（看过蒙版觉得对，就用 mask … set N --force）" if sky and not i['sure'] and not m.get('confirmed') else (f"把握 {i['confidence']:.0%}" if sky else f"占画面 {i['coverage']:.1%}")
+            return '  ' + state + ''.join('\n          ' + w for w in i['warnings'])
+        def show(a):
+            ms = (a['edit'] or {}).get('masks') or []
+            print(f"{a['name']}：" + ('没有蒙版' if not ms else ''))
+            for n, m in enumerate(ms, 1):
+                where = ' '.join(f'{k}={m[k]}' for k in ('pick', 'all', 'start', 'end', 'center', 'rx', 'ry', 'angle', 'lo', 'hi') if k in m)
+                print(f"  {n}  {'关' if m.get('on') is False else '  '} {kinds[m['kind']]['label'] + ('（反相）' if m['invert'] else ''):<10} {where}  " + ' '.join(f'{adj[k]["label"]} {v:+g}' for k, v in m['adjust'].items()) + found(a, m))
+        if sub == 'list':
+            if as_json: return out({a['name']: (a['edit'] or {}).get('masks') or [] for a in A})
+            for a in A: show(a)
+            return
+        new = None
+        if sub == 'add':
+            if not rest or rest[0] not in kinds or rest[0] == 'object': die('mask PHOTOS add ' + '|'.join(k for k in kinds if k != 'object') + ' ...')
+            new = changes(dict(kind=rest.pop(0)))
+        elif sub in ('remove', 'set'):
+            if not rest or not rest[0].isdigit(): die(f'mask PHOTOS {sub} N：N 是 list 里的序号')
+            n = int(rest.pop(0))
+        elif sub != 'clear': die('mask PHOTOS add KIND ... | list | remove N | clear | set N ...')
+        args = list(rest)
+        for a in A:
+            e = a['edit'] or {}; ms = [dict(m) for m in e.get('masks') or []]; rest[:] = args
+            if a['edit'] and e.get('v') != 2: die(f'{a["name"]} 是旧版效果，没有蒙版；先在页面上“换到新引擎”')
+            if sub == 'add': ms.append(dict(new))
+            elif sub == 'clear': ms = []
+            elif not 1 <= n <= len(ms): die(f'{a["name"]} 没有第 {n} 个蒙版（共 {len(ms)} 个）')
+            elif sub == 'remove': del ms[n - 1]
+            else: ms[n - 1] = changes(ms[n - 1])
+            s = api('/api/edit', dict(ids=[a['id']], patch=dict(masks=ms)))
+        A = [x for x in s['assets'] if x['id'] in {a['id'] for a in A}]
+        if as_json: return out(A)
+        for a in A: show(a)
+    elif cmd == 'matte':
+        if not rest: die('matte PHOTO [subject|person|sky] [--pick x,y | --all]')
+        a = pick(s, rest[0])[0]; kind = rest[1] if len(rest) > 1 and not rest[1].startswith('-') else 'subject'; p = opt(rest, '--pick')
+        i = api('/api/matte?' + urllib.parse.urlencode(dict(id=a['id'], kind=kind, **({'pick': p} if p else {'all': 1} if opt(rest, '--all', flag=True) else {}))))
+        if as_json: return out(i)
+        print(f"{a['name']}  {kind}：" + ('没有找到' if not i['found'] else f"占画面 {i['coverage']:.1%}，范围 {i['box']}" + (f"，把握 {i['confidence']:.0%}" + ('' if i['sure'] else '（不够，不会自动启用）') if i['confidence'] is not None else '')))
+        for x in i['instances']: print(f"  {'*' if x['index'] in i['chosen'] else ' '} {x['index']}  范围 {x['box']}  占画面 {x['area']:.1%}  显眼程度 {x['score']:.2f}")
+        for w in i['warnings']: print('  ! ' + w)
     elif cmd == 'rate':
         if not rest: die('rate PHOTOS [--stars N] [--flag keep|reject|none]')
         ids = [a['id'] for a in pick(s, rest[0])]; stars, flag = opt(rest, '--stars'), opt(rest, '--flag')
@@ -236,6 +329,24 @@ def main():
         if flag is not None: body['flag'] = dict(keep=1, reject=-1, none=0).get(flag) if flag in ('keep', 'reject', 'none') else die('--flag keep|reject|none')
         s = api('/api/rate', body); A = [a for a in s['assets'] if a['id'] in ids]
         out(A) if as_json else table(s, A)
+    elif cmd == 'bursts':
+        wait('cull', as_json); gap = opt(rest, '--gap'); r = api('/api/bursts' + (f'?gap={float(gap)}' if gap else ''))
+        if as_json: return out(r)
+        clock = lambda t: time.strftime('%H:%M:%S', time.localtime(t)); words = dict(none='没找到主体', cut='主体切边', soft='偏虚')
+        for b in r['bursts']:
+            best = next(f for f in b['frames'] if f['id'] == b['best'][0]); name = b['names'][b['ids'].index(best['id'])]
+            print(f"{b['n']:>4}  {clock(b['t0'])}  {b['t1'] - b['t0']:5.1f}s  {b['count']:>3} 张  " + (f"最清晰 {name}" if b['scored'] else f"还没评分 {name}")
+                  + ''.join(' ' + words[k] for k in best['flags']) + (f"  留 {b['kept']}" if b['kept'] else '') + (f"  汰 {b['rejected']}" if b['rejected'] else ''))
+        c = r['counts']; print(f"{c['photos']} 张，{c['bursts']} 组连拍；留用 {c['kept']}，淘汰 {c['rejected']}，未定 {c['undecided']}；还没定的连拍 {c['bursts_undecided']} 组", file=sys.stderr)
+    elif cmd == 'cull':
+        keep = int(opt(rest, '--keep', 1)); rr = opt(rest, '--reject-rest', flag=True); wait('cull', as_json)
+        if opt(rest, '--apply-proposals', flag=True): r = api('/api/cull', dict(keep=keep, reject_rest=rr, brief=True))
+        elif opt(rest, '--propose', flag=True): r = api(f'/api/cull?keep={keep}')
+        else: die('cull --propose | --apply-proposals [--keep N] [--reject-rest]')
+        if as_json: return out(r)
+        for p in r['proposals']: print(f"{p['burst']:>4}  {p['count']:>3} 张  留 {' '.join(p['keep_names'])}" + ('' if p['scored'] else '  （没有评分，按时间取第一张）'))
+        n = sum(len(p['keep']) for p in r['proposals']); x = sum(len(p['rest']) for p in r['proposals'])
+        print((f"已标留用 {n} 张" + (f"，淘汰 {x} 张" if rr else '，其余没动') if r['applied'] else f"{len(r['proposals'])} 组连拍会留 {n} 张；什么都没改（--apply-proposals 才标）"), file=sys.stderr)
     elif cmd == 'preset':
         if len(rest) >= 2 and rest[0] == 'save':
             src = opt(rest, '--from') or die('preset save <name> --from <photo>'); a = pick(s, src)[0]
@@ -254,7 +365,8 @@ def main():
             if not rest: die(f'{cmd} PHOTOS ...')
             ids = [a['id'] for a in pick(s, rest[0])]
             if cmd == 'match': api('/api/match', dict(ids=ids, ref=str(Path(opt(rest, '--ref') or die('match PHOTOS --ref <picture>')).expanduser().resolve())))
-            else: api('/api/ai/auto', dict(ids=ids))
+            elif opt(rest, '--stock', flag=True): api('/api/ai/auto', dict(ids=ids))
+            else: return oneclick(ids, rest[1:], as_json, out)
         s = wait('ai', as_json); j = s['job']['ai']
         if as_json: return out(j)
         print(j['say'])

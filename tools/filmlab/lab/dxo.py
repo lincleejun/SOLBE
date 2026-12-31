@@ -8,7 +8,7 @@ and EXIF, so previews, the before picture, exports, checks and mattes all follow
 
 The DxO frame is lens-corrected and not the frame Apple's decoder gives for the RAW, and 48 px are trimmed from it. When a
 DNG arrives the two decodes are registered (frame_map) and the mapping is kept with the asset; every switch moves the
-edit's crop, mask geometry and mattes through it (remap), so they keep meaning the same picture area.
+edit's crop and the places of its masks through it (remap), so they keep meaning the same picture area.
 
 FILMLAB_DXO_CMD replaces PureRAW with any command that gets the batch file as its last argument (the selftest's stand-in);
 FILMLAB_DXO_LIMIT is the seconds of silence after which a file is given up."""
@@ -122,7 +122,7 @@ def frame_map(orig, dng, trim):
 
 
 def remap(edit, m, back=False):
-    """the edit (JSON text) with its crop, its masks' shapes and its mattes moved from the original's frame to the DNG's
+    """the edit (JSON text) with its crop and its masks' places moved from the original's frame to the DNG's
     trimmed frame, or back, so they frame the same picture area. A crop that reaches past the other frame is cut at its edge."""
     L = json.loads(edit or 'null')
     if not L or not (L.get('crop') or L.get('masks')): return edit
@@ -138,11 +138,14 @@ def remap(edit, m, back=False):
         x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + w, 1), min(y + h, 1)
         if x1 - x0 < .02 or y1 - y0 < .02 or (x0, y0, x1, y1) == (0, 0, 1, 1): L.pop('crop')
         else: L['crop'] = [round(v, 5) for v in (x0, y0, x1 - x0, y1 - y0)]
-    pt = lambda p: [round((sx * p[0] * W0 + tx) / W1, 4), round((sy * p[1] * H0 + ty) / H1, 4)]
+    pt = lambda p, n=4: [round((sx * p[0] * W0 + tx) / W1, n), round((sy * p[1] * H0 + ty) / H1, n)]
     for k in L.get('masks') or []:
         if k['kind'] == 'linear': k.update(start=pt(k['start']), end=pt(k['end']))
         elif k['kind'] == 'radial': k.update(center=pt(k['center']), rx=round(k['rx'] * sx * W0 / W1, 4), ry=round(k['ry'] * sy * H0 / H1, 4))
-        elif k['kind'] == 'object' and Path(k['matte']).is_file(): k['matte'] = str(matte(Path(k['matte']), (sx * W0 / W1, tx / W1, sy * H0 / H1, ty / H1)))
+        elif k.get('pick'): k['pick'] = [min(max(v, 0), 1) for v in pt(k['pick'])]            # a subject or person picked by a point: the matte itself is made again from the source in use (lab/masks.py)
+        elif k['kind'] == 'object':                                                             # a matte file stays the file it is; the part of the frame it lies over moves
+            r = k.get('rect') or [0, 0, 1, 1]; r = pt(r[:2], 5) + pt(r[2:], 5); k.pop('rect', None)
+            if any(abs(a - b) > 2e-4 for a, b in zip(r, (0, 0, 1, 1))): k['rect'] = r
     return json.dumps(L)
 
 
@@ -151,21 +154,6 @@ def current(i, look, k):
     r = db().execute('SELECT * FROM asset WHERE id=?', (int(i),)).fetchone(); d = r and record(r)
     if not d or k.endswith('x') == bool(d['on']): return look                  # the key ends in x while the DNG is in use (seen)
     return json.loads(remap(json.dumps(look), d, back=k.endswith('x')))
-
-
-def matte(f, m):
-    """a matte file drawn over one frame, sampled again over the other: m = ax, bx, ay, by takes a fraction of the old frame to one of the new"""
-    from .engine import matte_pixels
-    ax, bx, ay, by = m; st = f.stat(); out = DIR / 'mattes' / (__import__('hashlib').sha1(f'{f}|{st.st_mtime_ns}|{m}'.encode()).hexdigest()[:16] + '.pgm')
-    if not out.exists():
-        w, h, px = matte_pixels(f); none = bytes(w); out.parent.mkdir(parents=True, exist_ok=True)
-        xs = [int(((x + .5) / w - bx) / ax * w) for x in range(w)]; lo = next((i for i, x in enumerate(xs) if x >= 0), w); hi = next((i for i, x in enumerate(xs) if x >= w), w)
-        def row(y):
-            v = int(((y + .5) / h - by) / ay * h)
-            if not 0 <= v < h: return none
-            r = px[v * w:(v + 1) * w]; return bytes(lo) + bytes(r[x] for x in xs[lo:hi]) + bytes(w - hi)             # outside the old frame nothing is selected
-        out.write_bytes(b'P5\n%d %d\n255\n' % (w, h) + b''.join(row(y) for y in range(h)))
-    return out
 
 
 def use(ids, on=True):

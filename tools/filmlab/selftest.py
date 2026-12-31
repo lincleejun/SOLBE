@@ -316,8 +316,15 @@ def presets():
     s = call('/api/preset', dict(name='selftest', look=dict(film=FILM, crop=[.2, .2, .5, .5], p={'finish.contrast': 1.1})))
     p = s['presets'][-1]; ok(len(s['presets']) == n + 1 and p['name'] == 'selftest' and 'crop' not in p['look'] and p['look']['p']['finish.contrast'] == 1.1, f'saved preset: {p}')
     ok(len(call('/api/preset', dict(id=p['id'], delete=True))['presets']) == n, 'the preset was not deleted')
-    s = call('/api/preset', dict(name='selftest 2', look=dict(v=2, film=None, crop=[.2, .2, .5, .5], masks=[dict(kind='object', matte='/x.png', adjust=dict(exposure=1)), dict(kind='linear', start=[.5, 0], end=[.5, .5], adjust=dict(exposure=-1))])))
-    p = s['presets'][-1]; ok([m['kind'] for m in p['look']['masks']] == ['linear'] and 'crop' not in p['look'], f'a preset should not carry the crop or a mask drawn for one photo: {p}')
+    here = [dict(kind='object', matte='/x.png', adjust=dict(exposure=1)), dict(kind='linear', start=[.5, 0], end=[.5, .5], adjust=dict(exposure=-1)), dict(kind='radial', center=[.5, .5], rx=.3, ry=.3, adjust={}),
+            dict(kind='subject', pick=[.4, .6], adjust=dict(exposure=.3))]                              # a matte file, shapes placed by hand, a picked subject: they belong to one photo
+    s = call('/api/preset', dict(name='selftest 2', look=dict(v=2, film=None, crop=[.2, .2, .5, .5], masks=here + [dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='background', adjust=dict(saturation=-18)),
+                                                                                                                dict(kind='sky', confirmed=True, adjust=dict(exposure=-.2)), dict(kind='luminance', lo=.7, hi=1, adjust=dict(highlights=-30))])))
+    p = s['presets'][-1]; m = p['look']['masks']
+    ok([x['kind'] for x in m] == ['subject', 'background', 'sky', 'luminance'] and 'pick' not in m[0] and 'crop' not in p['look'], f'a preset should carry only the masks that find their own place on a photo, and not the crop: {p}')
+    ok('confirmed' not in m[2], f'a sky that was confirmed on one photo must earn its confidence again on the next: {m[2]}')
+    call('/api/preset', dict(id=p['id'], delete=True))
+    s = call('/api/preset', dict(name='selftest 3', look=dict(v=2, film=None, masks=here))); p = s['presets'][-1]; ok('masks' not in p['look'], f'a preset whose masks all stay behind has none: {p}')
     call('/api/preset', dict(id=p['id'], delete=True))
 
 
@@ -572,7 +579,7 @@ def check_rules_on_made_up_frames():
     pic = lambda a: Image.fromarray(a.clip(0, 255).astype('uint8')); O = pic(base)
     def levels(a, box=None): m = measure(O, pic(a), box); r = judge(m); return {**{k['id']: k['level'] for k in r}, 'worst': worst(r)}, r, m
     v, r, _ = levels(base * 1.04 + 2)
-    ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('需要主体框' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
+    ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('没有识别到主体' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
     v, _, m = levels((base - 135) * 1.6); ok(v['black'] == 'warn' and m['black'] > 40 and v['white'] == 'ok', f'a crushed frame: {v}, black {m["black"]}')
     v, _, m = levels(np.where(base < 150, 13 + (base - 96) * .03, base)); ok(v['black'] == 'warn' and m['black'] < 1 and m['lost'] > 30, f'shadows blocked at paper black, above luma 2: {v}, black {m["black"]}, lost {m["lost"]}')
     v, _, m = levels(base * 2.2); ok(v['white'] == 'warn' and m['white'] > 40 and v['black'] == 'ok', f'a blown frame: {v}, white {m["white"]}')
@@ -932,6 +939,280 @@ def daemon_runs_without_lightcraft():
     finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
 
 
+# ---- 9. masks: recipes, mattes made by the daemon, the page's table, the command line --------------
+
+def daemon_code():
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))       # lab/ is imported here: keep it off the owner's folders
+    from lab import masks; return masks
+
+
+def cli(*args):
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}
+    return subprocess.run([sys.executable, str(HERE / 'filmlab'), *map(str, args)], env=env, capture_output=True, text=True)
+
+
+def disc_photo():
+    """the bright disc on a dark ground that matte_finds_a_disc drew, in the project: the one thing filmlab-matte is sure to find"""
+    f = T.fix / 'disc.png'
+    if not MATTE.exists() or not f.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    if 'disc.png' not in T.ids: T.ids['disc.png'] = next(a['id'] for a in call('/api/import', dict(paths=[str(f)]))['assets'] if a['name'] == 'disc.png')
+    return T.ids['disc.png']
+
+
+def dusk_photo():
+    """a dark smooth top over bright speckled ground: filmlab-matte finds a "sky" there and says it is not sure"""
+    if 'dusk.png' not in T.ids:
+        w, h = 600, 400; f = T.dir / 'dusk.png'; px = lambda x, y: (30 + y // 10, 34 + y // 10, 40 + y // 10) if y < 200 else (150 + (x * 37 + y * 91) % 60,) * 2 + (120 + (x * 37 + y * 91) % 60,)
+        write_png(f, w, h, bytes(c for y in range(h) for x in range(w) for c in px(x, y)))
+        T.ids['dusk.png'] = next(a['id'] for a in call('/api/import', dict(paths=[str(f)]))['assets'] if a['name'] == 'dusk.png')
+    return T.ids['dusk.png']
+
+
+def changed(a, b, by=.06):
+    """the box [x0, y0, x1, y1] (fractions) round the pixels of Pic a that differ from b, or None"""
+    la, lb = a.luma(), b.luma(); hit = [(i % a.w, i // a.w) for i in range(len(la)) if abs(la[i] - lb[i]) > by]
+    return [min(x for x, _ in hit) / a.w, min(y for _, y in hit) / a.h, (max(x for x, _ in hit) + 1) / a.w, (max(y for _, y in hit) + 1) / a.h] if hit else None
+
+
+@check
+def mask_recipes_are_canonical():
+    a = T.ids['chart.png']; s = call('/api/state'); M = s['masks']; kinds = {k['kind']: k for k in M['kinds']}
+    ok(M == call('/api/describe')['masks'] and {'subject', 'person', 'background', 'sky', 'linear', 'radial', 'luminance'} <= set(kinds), f'the mask table is missing from the state or describe: {list(kinds)}')
+    ok([i['key'] for i in M['adjust']][:4] == ['exposure', 'contrast', 'highlights', 'shadows'] and all({'key', 'label', 'min', 'max', 'step'} <= set(i) for i in M['adjust']), 'the mask adjustments are not a slider table')
+    call('/api/edit', dict(ids=[a], look=dev(masks=[
+        dict(kind='subject', pick=[.41, 1.7], choke=.5, bogus=1, adjust=dict(exposure=9, shadows=20, nothing=3)), dict(kind='background', adjust=dict(saturation=-18)), dict(kind='person', all=True, on=False, adjust={}),
+        dict(kind='sky', confirmed=1, pick=[.5, .5], adjust=dict(exposure=-.25)), dict(kind='luminance', lo=.9, hi=.2, on=True, adjust=dict(highlights=-30))])))
+    m = asset(a)['edit']['masks']
+    ok(m[0] == dict(kind='subject', invert=False, feather=0, choke=.02, algo=kinds['subject']['algo'], pick=[.41, 1], adjust=dict(exposure=4, shadows=20)), f'a subject recipe: {m[0]}')
+    ok(m[1] == dict(kind='background', invert=False, feather=0, choke=.0013, algo=kinds['subject']['algo'], all=True, adjust=dict(saturation=-18)), f'a background is everything no subject covers: {m[1]}')
+    ok(m[2]['on'] is False and m[2]['all'] is True and m[2]['choke'] == .0006 and m[3] == dict(kind='sky', invert=False, feather=0, choke=0, algo='sky-topfill/1', confirmed=True, adjust=dict(exposure=-.25)), f'person and sky recipes: {m[2:4]}')
+    ok(m[4] == dict(kind='luminance', invert=False, feather=10, lo=.2, hi=.9, adjust=dict(highlights=-30)), f'a mask that is on carries no "on": {m[4]}')
+    for kind in ('subject', 'person', 'sky'):                         # the recipe's algorithm is the one filmlab-matte reports
+        if MATTE.exists(): ok(matte(kind, T.fix / 'grey.png')[1]['algorithm'] == kinds[kind]['algo'], f'the schema says {kinds[kind]["algo"]} for {kind}, filmlab-matte says otherwise')
+    # what the AI is told and what it may send: its operation is this patch, the whole list at once
+    call('/api/edit', dict(ids=[a], patch=dict(v=2, masks=[dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='background', adjust=dict(exposure=-.3, bogus=2))])))
+    m = asset(a)['edit']['masks']; ok([x['kind'] for x in m] == ['subject', 'background'] and m[1]['adjust'] == dict(exposure=-.3), f'a patch replaces the whole mask list: {m}')
+    call('/api/edit', dict(ids=[a], patch=dict(masks=[]))); ok('masks' not in asset(a)['edit'], 'an empty list should take the masks away')
+    call('/api/edit', dict(ids=[a], look=None))
+    lab = daemon_code(); ai = __import__('lab.ai', fromlist=['x']); told = '\n'.join(ai.mask_knobs())
+    plan = [dict(kind='subject', pick=[.4, .6], adjust=dict(exposure=.3)), dict(kind='sky', confirmed=True, adjust=dict(exposure=-.2))]; bare = [dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='sky', adjust=dict(exposure=-.2))]
+    ok(ai.plan_masks(plan, None) == bare and ai.plan_masks(plan, [dict(kind='subject', pick=[.1, .1]), dict(kind='sky')]) == bare, 'an AI plan must not bring a pick point or a sky\'s confirmation to a photo that does not have them')
+    ok(ai.plan_masks(plan, [dict(kind='subject', pick=[.4, .6]), dict(kind='sky', confirmed=True)]) == plan, 'an AI plan should keep the pick point and the confirmation the photo already has')
+    ok(all(k in told for k in ('subject', 'background', 'sky', 'linear', 'exposure', 'saturation', 'clarity', '贴上去')), 'the AI is not told how to write a mask')
+    # the two frames: a DxO DNG is shown without its 48 px rim, filmlab-matte sees it with the rim
+    w, h, t = 4608, 3069, 48
+    ok(abs(lab.decoded(lab.shown(.3657, w, t), w, t) - .3657) < 1e-9 and abs(lab.shown(t / w, w, t)) < 1e-9 and abs(lab.shown(1 - t / h, h, t) - 1) < 1e-9, 'shown() and decoded() are not each other\'s inverse, or the rim is not at 0 and 1')
+    ok(lab.shown_box([0, 0, 1, 1], w, h, t) == [-.01064, -.01615, 1.01064, 1.01615], f'the whole decoded frame reaches past the shown one: {lab.shown_box([0, 0, 1, 1], w, h, t)}')
+    ok(lab.turned([.2, .3, .4, .5], 0, 1.5) == [.2, .3, .4, .5] and lab.turned([.45, .45, .55, .55], 5, 1.5)[0] < .45 - .005, 'turned(): nothing at 0 degrees, and a straightened picture is the photo zoomed in')
+
+
+@check
+def mask_adjustments_move_their_part():
+    lightcraft(); w, h = 300, 200; f = T.dir / 'weave.png'                    # dark at the top to bright at the bottom with texture everywhere: something for every tool to hold
+    def px(x, y): v = 12 + y + 30 * ((x // 3 + y // 3) % 2) + (x * 7 + y * 13) % 11; return (min(v + 25, 255), v, max(v - 12, 0))
+    write_png(f, w, h, bytes(c for y in range(h) for x in range(w) for c in px(x, y)))
+    a = next(x['id'] for x in call('/api/import', dict(paths=[str(f)]))['assets'] if x['name'] == 'weave.png'); T.ids['weave.png'] = a
+    base = shot(a, dev()); left, right = (lambda p: p.crop(10, 20, 100, 160)), (lambda p: p.crop(190, 20, 100, 160)); moved = []
+    for i in call('/api/state')['masks']['adjust']:
+        v = i['max'] if i['key'] != 'exposure' else 1.5
+        p = shot(a, dev(masks=[dict(kind='linear', start=[.4, .5], end=[.6, .5], adjust={i['key']: v})]))           # the left side, gone by 60% of the width
+        ok(apart(left(p), left(base)) > .0005, f'{i["key"]} = {v} through a mask did not move the masked side ({apart(left(p), left(base)):.4f})')
+        ok(apart(right(p), right(base)) < .0002, f'{i["key"]} through a mask moved the other side too ({apart(right(p), right(base)):.4f})'); moved.append(f'{i["key"]} {apart(left(p), left(base)):.3f}')
+    off = shot(a, dev(masks=[dict(kind='linear', start=[.4, .5], end=[.6, .5], on=False, adjust=dict(exposure=1.5))]))
+    ok(apart(off, base) < .002, 'a mask that is switched off still changed the picture')
+    return f'{len(moved)} adjustments: {" ".join(moved)}'
+
+
+@check
+def found_masks_follow_the_photo():
+    lightcraft(); w, h, cx, cy, r = 600, 400, 330, 180, 90; a = disc_photo(); box = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
+    centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); near = lambda p, q, by=.02: abs(p[0] - q[0]) < by and abs(p[1] - q[1]) < by
+    L = lambda p: mean(p.luma()); disc, corner = (lambda p: p.crop(p.w * cx // w - 12, p.h * cy // h - 12, 24, 24)), (lambda p: p.crop(8, p.h - 40, 60, 30))
+    base = shot(a, dev()); t = time.time(); sub = shot(a, dev(masks=[dict(kind='subject', adjust=dict(exposure=-2))])); first = time.time() - t           # the matte is made here
+    i = call(f'/api/matte?id={a}&kind=subject'); ok(i['found'] and i['sure'] and all(abs(x - y) < .03 for x, y in zip(i['box'], box)) and len(i['instances']) == 1, f'/api/matte on the disc: {i}')
+    ok(L(disc(sub)) < L(disc(base)) - .15 and abs(L(corner(sub)) - L(corner(base))) < .01, f'a subject mask should darken the disc only: disc {L(disc(base)):.2f} -> {L(disc(sub)):.2f}, corner {L(corner(base)):.3f} -> {L(corner(sub)):.3f}')
+    got = changed(sub, base); ok(got and all(abs(x - y) < .03 for x, y in zip(got, box)), f'the darkened part {got and [round(v, 3) for v in got]} is not the disc {[round(v, 3) for v in box]}')
+    t = time.time(); shot(a, dev(masks=[dict(kind='subject', adjust=dict(exposure=-1.9))])); again = time.time() - t
+    bg = shot(a, dev({'light.exposure': 2}, masks=[dict(kind='background', adjust=dict(exposure=-3))])); lit = shot(a, dev({'light.exposure': 2}))
+    ok(L(corner(bg)) < L(corner(lit)) - .05 and abs(L(disc(bg)) - L(disc(lit))) < .02, 'a background mask should darken everything but the disc')
+    # straightened: the mask turns with the photo, and the checks' box is where turned() says
+    lab = daemon_code(); ang = 10; s0, s1 = shot(a, dev({'finish.angle': ang})), shot(a, dev({'finish.angle': ang}, masks=[dict(kind='subject', adjust=dict(exposure=-2))])); got = changed(s1, s0)
+    ok(got and near(centre(got), centre(lab.turned(box, ang, w / h)), .008) and not near(centre(got), centre(box), .008), f'straightened by {ang} degrees the darkened part is at {got and [round(v, 3) for v in centre(got)]}, turned() says {[round(v, 3) for v in centre(lab.turned(box, ang, w / h))]}')
+    # "显示蒙版": the mask painted red instead of applied, whatever its state
+    q = urllib.parse.urlencode(dict(id=a, size='sm', show=0, look=json.dumps(dev(masks=[dict(kind='subject', on=False, adjust=dict(exposure=-2))])))); f = T.dir / 'shots' / 'show.jpg'; f.write_bytes(call('/img?' + q, raw=True)); red = disc(read_jpg(f))
+    ok(mean(red.channel(0)) > mean(red.channel(2)) + .25 and mean(disc(base).channel(0)) < mean(disc(base).channel(2)) + .15, f'show=0 should paint the disc red: red {mean(red.channel(0)):.2f}, blue {mean(red.channel(2)):.2f}')
+    # a point on the ground picks nothing: the mask does nothing and says why, in plain words
+    i = call(f'/api/matte?id={a}&kind=subject&pick=.05,.9'); ok(not i['found'] and '换个位置' in ' '.join(i['warnings']), f'a pick on the background: {i}')
+    none = shot(a, dev(masks=[dict(kind='subject', pick=[.05, .9], adjust=dict(exposure=-2))])); ok(apart(none, base) < .002, 'a mask that found nothing changed the picture')
+    i = call(f'/api/matte?id={a}&kind=subject&pick={cx / w},{cy / h}'); ok(i['found'] and i['chosen'] == [1], f'a pick on the disc: {i}')
+    p = i['instances'][0]['point']; ok(abs(p[0] - cx / w) < .02 and abs(p[1] - cy / h) < .02 and call(f'/api/matte?id={a}&kind=subject&pick={p[0]},{p[1]}')['chosen'] == [1], f'an instance\'s point should pick it: {p}')
+    # a sky the tool is not sure of is not applied until the photographer confirms it on this photo
+    dk = dusk_photo(); i = call(f'/api/matte?id={dk}&kind=sky'); ok(i['found'] and not i['sure'] and i['confidence'] < .8 and '暗背景' in ' '.join(i['warnings']), f'a dark smooth top over bright ground is no sure sky: {i}')
+    d0, held, used = shot(dk, dev()), shot(dk, dev(masks=[dict(kind='sky', adjust=dict(exposure=2))])), shot(dk, dev(masks=[dict(kind='sky', confirmed=True, adjust=dict(exposure=2))])); top = lambda p: p.crop(20, 10, 100, 60)
+    ok(apart(held, d0) < .002 and L(top(used)) > L(top(d0)) + .05, f'an unsure sky: unconfirmed {apart(held, d0):.4f} from the base (should be 0), confirmed top {L(top(d0)):.3f} -> {L(top(used)):.3f}')
+    hz = next(x['id'] for x in call('/api/import', dict(paths=[str(T.fix / 'horizon.png')]))['assets'] if x['name'] == 'horizon.png')
+    i = call(f'/api/matte?id={hz}&kind=sky'); sky0, sky1 = shot(hz, dev()), shot(hz, dev(masks=[dict(kind='sky', adjust=dict(exposure=-2))])); got = changed(sky1, sky0)
+    ok(i['sure'] and got and abs(got[3] - .55) < .03 and got[1] < .02, f'a clear sky over a horizon is applied unseen, down to the horizon: {i["confidence"]}, changed {got}')
+    call('/api/remove', dict(ids=[hz]))
+    ok(first < 3 and again < .6, f'the first matte and render took {first:.2f} s, a change of the mask\'s slider {again:.2f} s')
+    return f'subject, background, straightened, shown, sky; first matte + render {first:.2f} s, a slider change {again * 1000:.0f} ms'
+
+
+@check
+def matte_patch_is_the_part_round_the_subject():
+    w, h, cx, cy, r = 600, 400, 330, 180, 90; disc_photo(); out = T.dir / 'shots' / 'patch.pgm'
+    code, j, err = matte('subject', T.fix / 'disc.png', '-o', out, '--patch', 64); ok(code == 0, f'--patch: exit {code} {err}')
+    rect = j['output']['rect']; b = out.read_bytes()
+    ok(b.startswith(b'P5\n64 64\n255\n') and len(b) == 13 + 64 * 64 and b[13 + 32 * 64 + 32] > 250 and b[13] < 5, 'a .pgm matte should be a binary PGM of the patch, white in the middle of the disc')
+    ok(rect[0] < (cx - r) / w < (cx + r) / w < rect[2] and rect[1] < (cy - r) / h < (cy + r) / h < rect[3] and rect[2] - rect[0] < .6, f'the patch {rect} should hold the disc with a margin, not the whole frame')
+    ok(all(abs(x - y) < .03 for x, y in zip(j['box'], [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h])) and abs(j['coverage'] - 3.1416 * r * r / (w * h)) < .006, f'box and coverage are still of the whole frame: {j["box"]} {j["coverage"]}')
+    code, j, err = matte('subject', T.fix / 'disc.png', '-o', out, '--patch', 64, '--invert'); ok(code == 1 and '--patch' in err, f'--patch with --invert should be refused: exit {code} {err}')
+
+
+@check
+def dxo_matte_lines_up_with_the_trimmed_frame():
+    path = os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT); lightcraft()
+    if not Path(path).is_file() or not MATTE.exists(): raise Skip(f'no DxO DNG at {path} (set FILMLAB_SELFTEST_DXO), or filmlab-matte is not built')
+    a = next(x for x in call('/api/import', dict(paths=[path]))['assets'] if x['path'] == path)['id']
+    try:
+        i = call(f'/api/matte?id={a}&kind=subject'); tool = matte('subject', path)[1]['box']; ok(i['found'], f'no subject in {path}: {i["warnings"]}')
+        f0, f1 = T.dir / 'shots' / 'dxo0.jpg', T.dir / 'shots' / 'dxo1.jpg'; lift = {'light.exposure': 1.5}
+        for f, L in ((f0, dev(lift)), (f1, dev(lift, masks=[dict(kind='subject', adjust=dict(exposure=-3))]))): f.write_bytes(call('/img?' + urllib.parse.urlencode(dict(id=a, size='lg', look=json.dumps(L))), raw=True))
+        try: import numpy as np; from PIL import Image
+        except ImportError: raise Skip('numpy or Pillow is not installed')
+        d = np.abs(np.asarray(Image.open(f0).convert('L'), float) - np.asarray(Image.open(f1).convert('L'), float)) > 12; ys, xs = np.where(d); H, W = d.shape
+        got = [xs.min() / W, ys.min() / H, (xs.max() + 1) / W, (ys.max() + 1) / H]; off = max(abs(x - y) for x, y in zip(got, i['box'])); raw = max(abs(x - y) for x, y in zip(got, tool))
+        ok(off < .004, f'the darkened subject {[round(v, 4) for v in got]} is not where /api/matte says {i["box"]} (off by {off:.4f} of the frame)')
+        ok(raw > off + .003, f'on this file the box in the decoded frame {tool} should be visibly off ({raw:.4f}); is the rim still trimmed?')
+    finally: call('/api/remove', dict(ids=[a]))
+    return f'mapped box within {100 * off:.2f}% of the frame; unmapped it is {100 * raw:.2f}% off'
+
+
+@check
+def checks_and_command_line_use_the_masks():
+    try: checks_and_command_line()
+    finally: call('/api/remove', dict(ids=[T.ids.pop(n) for n in ('disc.png', 'weave.png', 'dusk.png') if n in T.ids]))          # the photos the mask checks added
+
+
+def checks_and_command_line():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft(); a = disc_photo(); w, h, cx, cy, r = 600, 400, 330, 180, 90; q = lambda L: urllib.parse.quote(json.dumps(L))
+    c = call(f'/api/check?id={a}&look={q(dev())}')['checks'][0]; rules = {k['id']: k for k in c['rules']}
+    ok(rules['subject']['level'] != 'na' and rules['cutout']['level'] != 'na' and all(abs(x - y) < .03 for x, y in zip(c['box'], [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h])), f'the checks should find the subject themselves: box {c.get("box")}, {rules["subject"]}')
+    c = call(f'/api/check?id={a}&look={q(dev(masks=[dict(kind="subject", adjust=dict(exposure=-4))]))}')['checks'][0]; rules = {k['id']: k for k in c['rules']}
+    ok(rules['subject']['level'] == 'warn' and '暗' in rules['subject']['text'], f'a subject pushed four stops down should be reported: {rules["subject"]}')
+    c = call(f'/api/check?id={T.ids["grey.png"]}&look={q(dev())}')['checks'][0]; ok({k['id']: k for k in c['rules']}['cutout']['level'] == 'na', 'flat grey has no subject: the subject rules should say so, not guess')
+    call('/api/edit', dict(ids=[a], look=None))
+    r = cli('mask', 'disc.png', 'add', 'subject', '--set', 'exposure=0.3', '--set', 'shadows=20'); e = asset(a)['edit']
+    ok(r.returncode == 0 and e['v'] == 2 and e['masks'][0]['adjust'] == dict(exposure=.3, shadows=20) and '主体' in r.stdout and '占画面' in r.stdout, f'filmlab mask add subject: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    dk = dusk_photo(); r = cli('mask', 'dusk.png', 'add', 'sky', '--set', 'exposure=-0.2'); ok(r.returncode == 0 and '没有启用' in r.stdout and '暗背景' in r.stdout, f'an unsure sky should say that it is not used, and why:\n{r.stdout}{r.stderr}')
+    r = cli('mask', 'dusk.png', 'set', 1, '--force', '--set', 'highlights=-15'); m = asset(dk)['edit']['masks'][0]; ok(m.get('confirmed') and m['adjust'] == dict(exposure=-.2, highlights=-15) and '没有启用' not in r.stdout, f'mask set N --force: {m}\n{r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'add', 'luminance', '--lo', '0.7', '--hi', '1', '--set', 'highlights=-30')
+    r = cli('mask', 'disc.png', 'add', 'radial', '--center', '0.5,0.5', '--rx', '0.4', '--ry', '0.3', '--invert', '--set', 'exposure=-0.3'); r = cli('mask', 'disc.png', 'list')
+    ok([l.split()[0] for l in r.stdout.splitlines()[1:] if l[:3].strip().isdigit()] == ['1', '2', '3'] and '径向（反相）' in r.stdout, f'filmlab mask list:\n{r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'remove', 2); ok([m['kind'] for m in asset(a)['edit']['masks']] == ['subject', 'radial'], f'mask remove 2: {r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'add', 'subject', '--set', 'glow=1'); ok(r.returncode != 0 and '没有这一项' in r.stderr, f'an unknown adjustment should be refused: {r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'clear'); ok('masks' not in asset(a)['edit'] and '没有蒙版' in r.stdout, f'mask clear: {r.stdout}{r.stderr}')
+    r = cli('matte', 'disc.png'); ok(r.returncode == 0 and '占画面' in r.stdout and '* 1' in r.stdout, f'filmlab matte:\n{r.stdout}{r.stderr}')
+    r = cli('matte', 'grey.png', 'sky'); ok(r.returncode == 0 and '没有找到' in r.stdout, f'filmlab matte on flat grey:\n{r.stdout}{r.stderr}')
+    call('/api/edit', dict(ids=[a], look=None))
+# ---- 7. culling: camera previews, bursts, focus scores, proposals ---------------------------------
+
+def frame(path, blur=0, bg=(40, 60, 90), at=(450, 300), when=None, turn=None):
+    """a 900x600 JPEG of a speckled disc on a plain ground, blurred by so many pixels, with a capture time and an orientation in its EXIF"""
+    import random
+    from PIL import Image, ImageDraw, ImageFilter
+    rnd = random.Random(5); im = Image.new('RGB', (900, 600), bg); d = ImageDraw.Draw(im); cx, cy = at; r = 110
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(215, 200, 170))
+    for _ in range(900):                                    # fine detail inside the disc only
+        x, y = rnd.randint(cx - r, cx + r), rnd.randint(cy - r, cy + r)
+        if (x - cx) ** 2 + (y - cy) ** 2 < (r - 4) ** 2: d.rectangle([x, y, x + 2, y + 2], fill=(60, 50, 40))
+    if blur: im = im.filter(ImageFilter.GaussianBlur(blur))
+    im.save(path, quality=92)
+    r = subprocess.run(['exiftool', '-q', '-overwrite_original', f'-DateTimeOriginal={when[0]}', f'-SubSecTimeOriginal={when[1]}', *([f'-Orientation#={turn}'] if turn else []), str(path)], capture_output=True, text=True)
+    ok(r.returncode == 0, f'exiftool could not write the fixture: {r.stderr}')
+
+
+def jpeg_size(b):
+    import io
+    from PIL import Image
+    ok(b[:2] == b'\xff\xd8', 'not a JPEG'); return Image.open(io.BytesIO(b)).size
+
+
+@check
+def cull_thumbnails_are_the_file_not_a_develop():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    if not shutil.which('exiftool'): raise Skip('exiftool is not installed')
+    d = T.dir / 'cull'; d.mkdir(); day = '2026:12:12 09:00:'
+    for k, blur in enumerate((2.5, 1.2, 0, 1.6, 5)): frame(d / f'a{k}.jpg', blur, when=(day + '01', f'{k}00'))           # one burst, 0.1 s apart, a2 the sharp one
+    for k in range(2): frame(d / f'b{k}.jpg', 0, bg=(190, 200, 180), at=(250, 380), when=(day + '01', f'{5 + k}00'))  # no pause, another scene
+    for k, blur in enumerate((0, 2)): frame(d / f'c{k}.jpg', blur, when=(day + f'2{k}', '000'))                         # 10 s later, 1 s apart
+    frame(d / 'tall.jpg', 0, when=(day + '50', '000'), turn=6)                                                          # stored on its side
+    renders = lambda: sum(1 for _ in (T.dir / 'cache' / 'previews').rglob('*.jpg'))
+    before = renders(); s = call('/api/import', dict(paths=[str(d)], new=True)); ok(s['imported'] == 10, f'imported {s["imported"]} of 10')
+    T.cull = {a['name']: a['id'] for a in s['assets']}; j = job('cull', 60); ok(not j.get('error') and j['took'] is not None, f'the cull job: {j}')
+    w, h = jpeg_size(call(f'/img?id={T.cull["a2.jpg"]}&size=sm&look=emb', raw=True)); ok((w, h) == (440, 293), f'the thumbnail is {w}x{h}')
+    w, h = jpeg_size(call(f'/img?id={T.cull["tall.jpg"]}&size=sm&look=emb', raw=True)); ok((w, h) == (293, 440), f'a frame stored on its side came out {w}x{h}')
+    ok(jpeg_size(call(f'/img?id={T.cull["tall.jpg"]}&size=full&look=emb', raw=True)) == (600, 900), 'the full-size picture of a turned frame is not upright')
+    ok(call(f'/img?id={T.cull["a2.jpg"]}&size=full&look=emb', raw=True) == (d / 'a2.jpg').read_bytes(), 'an upright JPEG should be served as it is')
+    w, h = jpeg_size(call(f'/img?id={T.ids["chart.png"]}&size=sm&look=emb', raw=True)); ok(w == 300, f'a PNG as its own thumbnail is {w} px wide')
+    ok(renders() == before, f'{renders() - before} preview(s) were developed for thumbnails')
+    return f'job {j["took"]} s'
+
+
+@check
+def cull_bursts_scores_and_proposals():
+    if not getattr(T, 'cull', None): raise Skip('the culling fixtures were not made')
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    r = call('/api/bursts'); B = r['bursts']; ids = T.cull; name = {v: k for k, v in ids.items()}
+    ok([[name[i] for i in b['ids']] for b in B] == [['a0.jpg', 'a1.jpg', 'a2.jpg', 'a3.jpg', 'a4.jpg'], ['b0.jpg', 'b1.jpg'], ['c0.jpg', 'c1.jpg'], ['tall.jpg']],
+       f'bursts: {[[name[i] for i in b["ids"]] for b in B]}')            # a to b is a change of scene without a pause; c0 to c1 is one second
+    a = B[0]; F = {name[f['id']]: f for f in a['frames']}
+    ok(a['scored'] and name[a['best'][0]] == 'a2.jpg' and F['a2.jpg']['rel'] == 1, f'the sharp frame is not the proposal: {[name[i] for i in a["best"]]}')
+    ok([name[i] for i in a['best']] == ['a2.jpg', 'a1.jpg', 'a3.jpg', 'a0.jpg', 'a4.jpg'], f'frames are not ordered by blur: {[(name[i], F[name[i]]["rel"]) for i in a["best"]]}')
+    ok('soft' in F['a4.jpg']['flags'] and not F['a2.jpg']['flags'], f'flags: {[(n, f["flags"]) for n, f in F.items()]}')
+    b = F['a2.jpg']['box']; ok(abs(b[0] - 340 / 900) < .03 and abs(b[3] - 410 / 600) < .03 and b[0] < F['a2.jpg']['c'][0] < b[2], f'the subject box is {b}')
+    ok(abs(a['t1'] - a['t0'] - .4) < .01 and name[B[2]['best'][0]] == 'c0.jpg', 'sub-second times or the second burst are off')
+    c = r['counts']; ok(c == dict(photos=10, kept=0, rejected=0, undecided=10, bursts=4, bursts_undecided=4), f'counts: {c}')
+    s = call('/api/state'); ok(len(s['bursts']) == 4 and s['bursts'][0]['best'] == a['best'] and next(x for x in s['assets'] if x['name'] == 'a4.jpg')['cull']['flags'] == ['soft'], 'the state does not carry bursts and flags')
+    ok([len(b['ids']) for b in call('/api/bursts?gap=.5')['bursts']] == [5, 2, 1, 1, 1] and len(call('/api/cull', dict(gap=.05))['bursts']) == 10, 'the gap does not regroup the bursts')
+    call('/api/cull', dict(gap=2))
+    # proposals: reading changes nothing; applying keeps and never rejects unless told to
+    p = call('/api/cull?keep=2')['proposals']; ok([[name[i] for i in x['keep']] for x in p] == [['a2.jpg', 'a1.jpg'], ['b0.jpg', 'b1.jpg'], ['c0.jpg'], ['tall.jpg']], f'proposals: {[x["keep_names"] for x in p]}')       # a second frame only when it is not flagged: c1 is soft
+    ok(all(x['flag'] == 0 for x in call('/api/state')['assets']), 'reading the proposals flagged something')
+    call('/api/rate', dict(ids=[ids['a2.jpg']], flag=-1)); p = call('/api/cull?keep=1')['proposals']; ok(p[0]['keep_names'] == ['a1.jpg'], 'a rejected frame was proposed')
+    call('/api/rate', dict(ids=[ids['a2.jpg']], flag=0)); call('/api/rate', dict(ids=[ids['c1.jpg']], flag=1))
+    r = call('/api/cull', dict(keep=1, brief=True)); ok(set(r) == {'rev', 'proposals', 'applied'} and r['applied'] and len(r['proposals']) == 3, f'a brief answer: {sorted(r)}')
+    flags = {x['name']: x['flag'] for x in call('/api/state')['assets']}
+    ok(flags == {**dict.fromkeys(flags, 0), 'a2.jpg': 1, 'b0.jpg': 1, 'c1.jpg': 1, 'tall.jpg': 1}, f'after applying: {flags}')        # the burst decided by hand keeps its choice
+    c = call('/api/bursts')['counts']; ok((c['kept'], c['rejected'], c['bursts_undecided']) == (4, 0, 0), f'counts after applying: {c}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    call('/api/rate', dict(ids=list(ids.values()), flag=0)); r = cli('cull', '--propose'); ok(r.returncode == 0 and r.stdout.count('\n') == 4 and 'a2.jpg' in r.stdout, f'filmlab cull --propose: {r.stdout}{r.stderr}')
+    ok(all(x['flag'] == 0 for x in call('/api/state')['assets']), 'filmlab cull --propose flagged something')
+    r = cli('cull', '--apply-proposals', '--reject-rest'); flags = {x['name']: x['flag'] for x in call('/api/state')['assets']}
+    ok(r.returncode == 0 and sum(v == 1 for v in flags.values()) == 4 and sum(v == -1 for v in flags.values()) == 6 and flags['a2.jpg'] == 1, f'--apply-proposals --reject-rest: {flags} {r.stderr}')
+    r = cli('bursts'); ok(r.returncode == 0 and r.stdout.count('\n') == 4 and '最清晰 a2.jpg' in r.stdout and '留 1' in r.stdout, f'filmlab bursts: {r.stdout}{r.stderr}')
+    ok(any(e['path'].startswith('/api/bursts') for e in call('/api/describe')['endpoints']), '/api/bursts is not described')
+    call('/api/project', dict(id=T.project))
+    return f'a2 {F["a2.jpg"]["rel"]}, a1 {F["a1.jpg"]["rel"]}, a4 {F["a4.jpg"]["rel"]}'
+
+
+@check
+def cull_reads_the_pictures_inside_a_raw():
+    f = next((Path(p) for p in ([os.environ['FILMLAB_SELFTEST_RAW']] if os.environ.get('FILMLAB_SELFTEST_RAW') else []) + RAW_DEFAULTS if Path(p).suffix.lower() == '.arw' and Path(p).is_file()), None)
+    if not f or not shutil.which('exiftool'): raise Skip('no Sony ARW at hand, or no exiftool')
+    s = call('/api/import', dict(paths=[str(f)], new=True)); a = s['assets'][0]; job('cull', 60)
+    emb = lambda tag: subprocess.run(['exiftool', '-b', '-' + tag, str(f)], capture_output=True).stdout
+    ok(call(f'/img?id={a["id"]}&size=lg&look=emb', raw=True) == emb('PreviewImage'), 'lg is not the embedded preview')
+    full = call(f'/img?id={a["id"]}&size=full&look=emb', raw=True); ok(full == emb('JpgFromRaw') and len(full) > 500000, 'full is not the full-size embedded JPEG')
+    b = call('/api/bursts')['bursts'][0]; fr = b['frames'][0]; note = ''
+    if f == Path(EAGLE) and MATTE.exists(): ok(overlap(fr['box'], EAGLE_BOX) > .7 and b['scored'], f'the eagle is at {EAGLE_BOX}, the preview gave {fr.get("box")}'); note = f'box overlap {overlap(fr["box"], EAGLE_BOX):.2f}'
+    call('/api/project', dict(id=s['project'], delete=True)); call('/api/project', dict(id=T.project))
+    return note
+
+
 # ---- 9. the denoise job (DxO PureRAW) and the switch of a photo's source ------------------------------
 
 FAKE_DXO = """import os, shutil, sys, time
@@ -968,13 +1249,11 @@ def denoise_maps_crops_and_masks_between_frames():
     ok(near([c[0] * 6842, c[1] * 4576], [.98 * .4 * 7008 - 30.5, .985 * .6 * 4672 + 12.25], .5) and abs(D[0]['rx'] * 6842 - .98 * .1 * 7008) < .5 and abs(D[0]['ry'] * 4576 - .985 * .2 * 4672) < .5, f'the radial mask moved off its place: {D[0]}')
     ok(near([D[1]['end'][0] * 6842, D[1]['end'][1] * 4576], [.98 * .5 * 7008 - 30.5, .985 * .4 * 4672 + 12.25], .5) and D[2] == L['masks'][2], f'the linear mask moved off its place, or the luminance mask changed: {D[1:]}')
     B = there(dict(L, masks=D), True)['masks']; ok(near(B[0]['center'] + [B[0]['rx'], B[0]['ry']] + B[1]['start'] + B[1]['end'], [.4, .6, .1, .2, .5, 0, .5, .4], 3e-4), f'masks there and back: {B}')
-    # a matte is a picture over the frame: the white square must cover the same picture area in the other frame
-    pgm = T.dir / 'square.pgm'; w, h = 400, 300; pgm.write_bytes(b'P5\n400 300\n255\n' + b''.join(bytes(255 if 100 <= x < 200 and 90 <= y < 150 else 0 for x in range(w)) for y in range(h)))
-    out = there(dict(v=2, film=None, p={}, masks=[dict(kind='object', invert=False, feather=0, choke=0, matte=str(pgm), adjust=dict(exposure=.4))]))['masks'][0]['matte']
-    ok(Path(out).parent == T.dir / 'home' / 'dxo' / 'mattes', f'the matte for the other frame should be in filmlab\'s own folder: {out}')
-    b = Path(out).read_bytes(); px = b[len(b) - w * h:]; xs = [x for x in range(w) if px[120 * w + x]]; ys = [y for y in range(h) if px[y * w + 150]]
-    wx = [(.98 * k * 7008 - 30.5) / 6842 * w for k in (.25, .5)]; wy = [(.985 * k * 4672 + 12.25) / 4576 * h for k in (.3, .5)]
-    ok(xs and ys and near([xs[0], xs[-1] + 1, ys[0], ys[-1] + 1], wx + wy, 1.01), f'the matte\'s square is at x {xs[:1]}…{xs[-1:]}, y {ys[:1]}…{ys[-1:]}, expected {wx}, {wy}')
+    # a matte file stays the file it is; the part of the frame it lies over moves, and a point that picks a subject moves with the picture
+    K = there(dict(v=2, film=None, p={}, masks=[dict(kind='object', invert=False, feather=0, choke=0, matte='/m.pgm', adjust=dict(exposure=.4)), dict(kind='subject', invert=False, feather=0, pick=[.4, .6], adjust=dict(exposure=.4))]))['masks']
+    ok(K[0]['matte'] == '/m.pgm' and near([K[0]['rect'][0] * 6842, K[0]['rect'][1] * 4576, K[0]['rect'][2] * 6842, K[0]['rect'][3] * 4576], [-30.5, 12.25, .98 * 7008 - 30.5, .985 * 4672 + 12.25], .1), f'the matte should lie over the same picture area: {K[0]}')
+    ok(near([K[1]['pick'][0] * 6842, K[1]['pick'][1] * 4576], [.98 * .4 * 7008 - 30.5, .985 * .6 * 4672 + 12.25], .5), f'the pick point moved off its subject: {K[1]}')
+    B = there(dict(v=2, film=None, p={}, masks=K), True)['masks']; ok('rect' not in B[0] and near(B[1]['pick'], [.4, .6], 3e-4), f'a matte and a pick point there and back: {B}')
     try: import numpy as np
     except ImportError: return 'registration not checked: no numpy'
     r = np.random.default_rng(1); A = np.kron(r.normal(size=(140, 200)), np.ones((6, 6))) + r.normal(size=(840, 1200)); got = dxo.register(A, A[10:-14, 6:-2])
@@ -982,6 +1261,17 @@ def denoise_maps_crops_and_masks_between_frames():
     ok(dxo.register(np.zeros((600, 800)), np.zeros((590, 790))) is None, 'a flat picture should not register')
     ok(dxo.wants(dict(path='a.ARW', meta=dict(iso=800))) and not dxo.wants(dict(path='a.ARW', meta=dict(iso=640))) and not dxo.wants(dict(path='a.dng', meta=dict(iso=3200))) and not dxo.wants(dict(path='a.ARW', meta='{"iso": 3200}', dxo='{"on": true}')),
        'wants() should say yes to a camera RAW from ISO 800 that has no denoised DNG')
+
+
+@check
+def a_matte_may_reach_past_the_frame():
+    """after a switch of source a matte lies over a rectangle a little larger or smaller than the frame"""
+    lightcraft(); a = T.ids['chart.png']; pgm = T.dir / 'half.pgm'; pgm.write_bytes(b'P5\n256 256\n255\n' + b''.join(bytes(255 if x < 128 else 0 for x in range(256)) for y in range(256)))
+    m = lambda rect: shot(a, dev(masks=[dict(kind='object', matte=str(pgm), adjust=dict(exposure=2), **({'rect': rect} if rect else {}))])); left = lambda p: mean(p.crop(0, 0, p.w // 2 - 8, p.h // 2).luma()); right = lambda p: mean(p.crop(p.w // 2 + 8, 0, p.w // 2 - 8, p.h // 2).luma())
+    base, whole, wide, off = shot(a, dev()), m(None), m([-.012, -.01, 1.012, 1.01]), m([.5, 0, 1.5, 1])
+    ok(left(whole) > left(base) + .03 and abs(right(whole) - right(base)) < .01, 'a matte of the left half should lift the left half only')
+    ok(abs(left(wide) - left(whole)) < .01 and abs(right(wide) - right(base)) < .01, f'a matte that reaches 1% past the frame should do what the whole-frame one does: left {left(wide):.3f} against {left(whole):.3f}')
+    ok(right(off) > right(base) + .03 and abs(left(off) - left(base)) < .01, 'a matte laid over the right half and beyond should lift the right half, and nothing where it does not lie')
 
 
 @check
@@ -1075,6 +1365,96 @@ def baseline_is_one_for_a_raw_and_its_dxo_dng_and_keeps_deep_shadows():
 
 
 # ---- last: removal ------------------------------------------------------------------------------
+
+# ---- 9. 一键出图 (lab/auto.py): no model is ever called here ------------------------------------------
+
+@check
+def oneclick_rules_are_pure():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))
+    from lab import auto as A
+    ok(A.ratio_of('16:9') == 16 / 9 and A.ratio_of('2:3') == 1.5 and A.ratio_of('none') is None and A.ratio_of('1.5') == 1.5, 'ratio_of')
+    try: A.ratio_of('wide'); raise AssertionError('a ratio that is not one was accepted')
+    except ValueError: pass
+    inst = lambda area, edge: dict(instances=[dict(index=1, area=area, touches_edge=edge)], chosen=[1], box=[.3, .3, .6, 1]); person = dict(coverage=.1, box=[.32, .3, .58, 1])
+    ok([A.kind_of(inst(.02, False), None), A.kind_of(None, None), A.kind_of(inst(.3, True), None), A.kind_of(inst(.26, False), dict(coverage=.006, box=[0, 0, 1, 1])), A.kind_of(inst(.3, True), person),
+        A.kind_of(inst(.08, False), dict(coverage=.34, box=[0, .1, .65, 1])), A.kind_of(None, person)] == ['animal', 'landscape', 'landscape', 'animal', 'person', 'animal', 'person'],
+       'kind_of: a small subject is an animal, none or one that runs off the frame is a landscape, a person is a person matte where the subject is; a "person" somewhere else (an owl day) is not')
+    u = dict(w=6000, h=4000, kind='animal', box=[.36, .48, .49, .77]); inside = lambda c, b: c[0] <= b[0] and c[1] <= b[1] and c[0] + c[2] >= b[2] and c[1] + c[3] >= b[3]
+    for r in (16 / 9, 1.5, 1, .8, 4 / 3):
+        for v in (u, dict(u, w=4000, h=6000), dict(u, box=[.02, .5, .2, .9]), dict(u, kind='person', box=[.3, .3, .6, .95])):
+            c, word = A.crop_for(v, r); want = r if v['w'] >= v['h'] else 1 / r
+            if c is None: ok(word == '' or '没有裁切' in word, f'no crop without a reason: {word}'); continue
+            ok(abs(c[2] * v['w'] / (c[3] * v['h']) - want) < .01 * want, f'crop {c} of {v["w"]}x{v["h"]} is not {want:.3f}')
+            ok(inside(c, v['box']) and c[0] >= 0 and c[1] >= 0 and c[0] + c[2] <= 1.0001 and c[1] + c[3] <= 1.0001, f'crop {c} cuts the subject {v["box"]} or leaves the frame')
+    c, _ = A.crop_for(u, 16 / 9); ok(abs(c[0] + c[2] / 2 - .425) < .01 and abs(c[1] + c[3] / 2 - .625) < .01 and .45 < c[3] < .62, f'a small subject should sit in the middle of a crop about half the frame high: {c}')
+    c, word = A.crop_for(dict(u, box=[.3, .02, .7, .98]), 16 / 9); ok(c is None and '装不下' in word, f'a subject taller than a 16:9 crop must leave the photo uncropped and say so: {c} {word}')
+    c, word = A.crop_for(dict(u, kind='landscape', box=None), 1.5); ok(c is None and word == '', f'3:2 of a 3:2 landscape is no crop: {c}')
+    c, _ = A.crop_for(dict(u, kind='landscape', box=None), 16 / 9); ok(c[0] == 0 and c[2] == 1 and abs(c[1] + c[3] / 2 - .5) < .001, f'a landscape is cut evenly top and bottom: {c}')
+    c, _ = A.crop_for(dict(u, kind='person', box=[.36, .36, .62, .97]), 16 / 9); ok(abs(c[1] - .1562) < .01, f'a person keeps the feet when headroom and feet do not both fit: {c}')
+    c, _ = A.crop_for(dict(u, kind='person', box=[.36, .36, .62, .8]), 16 / 9); ok(abs(c[1] - .1562) < .01 or abs(c[1] - .23) < .01, f'headroom above a person: {c}')
+    c, _ = A.crop_for(dict(u, frame=[.2, .4, .6, .7]), 16 / 9); ok(inside(c, [.2, .4, .6, .7]), f'two subjects are framed together: {c}')
+    third = [.4, .2, .5, .36]; c0, _ = A.crop_for(u, 16 / 9); c, _ = A.crop_for(dict(u, all=[u['box'], third]), 16 / 9)
+    ok(c0[1] > third[1] and inside(c, third) and inside(c, u['box']), f'another subject on the edge of the crop comes in whole: {c0} -> {c}')
+    # exposure: only a dim frame is raised, a landscape is left, white feathers are pulled under the top; never chased by the subject
+    t = lambda kind, s, ev=0, **k: A.target(dict(kind=kind, **k), s, ev)
+    ok(t('animal', dict(p95=30, sub=5)) > .5 and t('animal', dict(p95=60, sub=5)) == 0 and t('landscape', dict(p95=20)) == 0 and t('person', dict(p95=50)) > .5, 'target: a dim frame goes up, a dark subject in a bright frame does not move the exposure')
+    ok(t('animal', dict(p95=30), ev=1.5) == 0 and t('animal', dict(p95=95, sub95=99), white=True) < 0, 'target: the exposure stops at its limit; white feathers come down')
+    L = dict(p={'light.highlights': -10, 'light.whites': 10, 'vignette.amount': -8}, masks=[dict(name='主体', adjust=dict(exposure=.25, shadows=14)), dict(name='四周收光', adjust=dict(exposure=-.3))])
+    did = A.second_try(L, [('white', 'warn', '', ''), ('light', 'bad', '', ''), ('cutout', 'warn', '', '')])
+    ok(did and L['p']['light.highlights'] == -40 and L['p']['light.whites'] == 0 and [m['name'] for m in L['masks']] == ['主体'] and L['masks'][0]['adjust']['exposure'] < .25 and 'vignette.amount' not in L['p'],
+       f'the second try should pull back what caused each warning: {did} {L}')
+    ok(A.second_try(dict(p={}, masks=[]), [('err', 'bad', '', '')]) == '', 'nothing to pull back should say so')
+    from lab.schema import ITEMS
+    ok(all(set(A.RULES[k]['p'] if k != 'base' else A.RULES[k]) <= set(ITEMS) for k in ('base', 'animal', 'white', 'landscape', 'person')), 'a rule sets a path the schema does not have')
+
+
+@check
+def oneclick_batch():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft()
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    w, h, cx, cy, r = 600, 400, 330, 180, 70; d = T.dir / 'oneclick'; d.mkdir(); tex = lambda x, y: (x * 37 + y * 91) % 23 - 11
+    def disc(name, inside, outside): write_png(d / name, w, h, bytes(max(0, min(255, c + tex(x, y))) for y in range(h) for x in range(w) for c in (inside if (x - cx) ** 2 + (y - cy) ** 2 <= r * r else outside)))
+    disc('bird.png', (176, 140, 100), (84, 104, 122)); disc('black.png', (4, 4, 4), (150, 160, 172)); disc('night.png', (58, 50, 40), (12, 13, 16))
+    write_png(d / 'flat.png', 120, 80, bytes([110, 120, 130]) * (120 * 80))
+    ids = {a['name']: a['id'] for a in call('/api/import', dict(paths=[str(d)]))['assets'] if a['name'] in ('bird.png', 'black.png', 'night.png', 'flat.png')}; ok(len(ids) == 4, f'the fixtures were not imported: {ids}')
+    before = dev({'light.contrast': 20}); call('/api/edit', dict(ids=[ids['bird.png']], look=before)); before = asset(ids['bird.png'])['edit']
+    plan = call(f'/api/auto/plan?id={ids["bird.png"]}&ratio=16:9'); ok(plan['look']['v'] == 2 and asset(ids['bird.png'])['edit'] == before, 'a plan must not save anything')
+    ok('没有选照片' in refused('/api/auto', dict(ids=[])) and '比例' in refused('/api/auto', dict(ids=[1], ratio='wide')) and '没有这个预设' in refused('/api/auto', dict(ids=[1], style='nope')), 'bad requests were not refused')
+    s = call('/api/auto', dict(ids=list(ids.values()), ratio='16:9')); ok(s['job']['auto']['total'] == 4, f'the job did not start: {s["job"]["auto"]}')
+    j = job('auto'); it = {x['name']: x for x in j['items']}
+    ok(j['done'] == 4 and not j['failed'] and not j['calls'] and '4 张' in j['say'] and all(x['state'] in ('done', 'look') and x['line'] for x in j['items']), f'the batch: {j}')
+    ok([x['state'] for x in j['items']] == sorted((x['state'] for x in j['items']), key=['failed', 'look', 'done'].index), 'the photos that need a look come first')
+    b = asset(ids['bird.png'])['edit']; box = plan['u']['box']; want = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
+    ok(plan['u']['kind'] == 'animal' and all(abs(p - q) < .04 for p, q in zip(box, want)), f'the disc is at {want}, understood as {plan["u"]}')
+    ok(b['v'] == 2 and b['film'] is None and b['p']['light.shadows'] == 14 and b['p']['curve.master'], f'the accepted base is not in the edit: {b}')
+    m = {x.get('name'): x for x in b['masks']}; ok(m['主体']['kind'] == 'object' and Path(m['主体']['matte']).is_file() and str(T.dir / 'home') in m['主体']['matte'] and m['四周收光']['invert'] and m['四周收光']['adjust']['exposure'] < 0, f'masks: {b["masks"]}')
+    c = b['crop']; ok(abs(c[2] * w / (c[3] * h) - 16 / 9) < .02 and c[0] <= box[0] and c[1] <= box[1] and c[0] + c[2] >= box[2] and c[1] + c[3] >= box[3], f'the crop {c} is not 16:9 round the subject {box}')
+    mine, plain = shot(ids['bird.png'], b), shot(ids['bird.png'], dev()); ok(apart(mine, plain) > .004, 'the one-click edit renders like the default develop')
+    corner, mid = (lambda p: mean(p.crop(4, 4, 30, 20).luma())), (lambda p: mean(p.crop(int(cx / w * p.w) - 8, int(cy / h * p.h) - 8, 16, 16).luma()))
+    ok(corner(mine) < corner(plain) and mid(mine) - corner(mine) > mid(plain) - corner(plain), f'the surroundings should be quieter and the subject stand out more: corner {corner(plain):.3f} -> {corner(mine):.3f}, subject {mid(plain):.3f} -> {mid(mine):.3f}')
+    ok(it['black.png']['state'] == 'look' and any('主体几乎是黑的' in y for y in it['black.png']['why']), f'a black subject must be flagged, not passed: {it["black.png"]}')
+    n = asset(ids['night.png'])['edit']; ok(n['p'].get('light.exposure', 0) > .4 and '曝光 +' in it['night.png']['line'], f'a dim frame should be raised: {n["p"]} {it["night.png"]}')
+    f = asset(ids['flat.png'])['edit']; ok(not f.get('masks') and abs(f['crop'][3] - .84375) < .01 and '风光' in it['flat.png']['line'], f'a frame without a subject is a landscape, cut to 16:9: {f} {it["flat.png"]}')
+    kept = call('/api/state')['auto']; ok(kept[str(ids['bird.png'])]['prev'] == before and kept[str(ids['flat.png'])]['prev'] is None and kept[str(ids['bird.png'])]['look'] == b, 'the earlier edit of each photo is not kept')
+    call('/api/edit', dict(ids=[ids['night.png']], patch=dict(p={'light.contrast': 33})))          # changed by hand after the batch: undo must leave it
+    s = call('/api/auto/undo', dict(ids=list(ids.values()))); back = {a['name']: a['edit'] for a in s['assets']}
+    ok((s['undone'], s['changed']) == (3, 1) and back['bird.png'] == before and back['flat.png'] is None and back['night.png']['p']['light.contrast'] == 33 and str(ids['bird.png']) not in s['auto'], f'undo: {s["undone"]} {s["changed"]} {back["bird.png"]}')
+    ok(call('/api/auto/undo', dict(ids=[ids['bird.png']]))['undone'] == 0, 'a second undo should do nothing')
+    call('/api/auto', dict(ids=[ids['flat.png']], ratio='none', style='黑白')); job('auto'); f = asset(ids['flat.png'])['edit']
+    ok(f['p']['treatment'] == 'bw' and f['p']['light.contrast'] == 22 and 'crop' not in f, f'--style lays the preset over the automatic tone; ratio none does not crop: {f}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    out = T.out / 'oneclick'; r = cli('auto', 'bird.png,black.png', '--ratio', '1:1', '--no-model', '--export', str(out)); c = asset(ids['bird.png'])['edit']['crop']
+    ok(r.returncode == 0 and r.stdout.startswith('看一眼  black.png') and '好了    bird.png' in r.stdout and '1 张需要你看一眼' in r.stdout and abs(c[2] * w / (c[3] * h) - 1) < .02, f'filmlab auto: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    ok(len(list(out.glob('bird*.jpg'))) == 1 and len(list((out / '需要看一眼').glob('black*.jpg'))) == 1, f'--export should put the finished ones in the folder and the others under 需要看一眼: {sorted(p.name for p in out.rglob("*"))}')
+    r = cli('auto', 'bird.png', '--undo'); ok(r.returncode == 0 and '还原了 1 张' in r.stdout and asset(ids['bird.png'])['edit'] == before, f'filmlab auto --undo: {r.stdout}{r.stderr}')
+    ok('--stock' in cli('--help').stdout and any(e['path'] == '/api/ai/auto' for e in call('/api/describe')['endpoints']), 'the AI that picks a film stock should still be reachable (filmlab auto --stock)')
+    call('/api/remove', dict(ids=list(ids.values())))
+    return f'{j["seconds"]} s for 4 photos, no model'
+
 
 @check
 def removal():

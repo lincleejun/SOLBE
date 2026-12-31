@@ -10,15 +10,22 @@ export const S = {
   saveT: null, drawT: null, fullT: null,      // timers: save, redraw of the 风格 cards, loading the full-size render
   cropping: null,                             // { box } while the crop tool is open
   checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
+  byBurst: false, open: new Set(), cmp: null, // 图库 grouped by burst; bursts opened by hand (their n); the compare view while it is up
+  cmpN: 2,                                    // frames side by side in the compare view
+  posting: 0,                                 // culling flags on their way to the daemon: the page already shows them
 }
 export const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 
 export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.assets.find(a => a.id === id)
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
-// what goes from one photo to another: not the crop, and not a mask drawn for this photo (an object mask's matte)
-export const portable = l => { const r = strip(l); if (r.masks) r.masks = r.masks.filter(m => m.kind !== 'object'); return r }
+// what goes from one photo to another: not the crop, and only the masks that find their own place on each photo (the same rule as travels() in lab/masks.py):
+// a pick point, a gradient or an ellipse placed by hand and a matte file stay; a sky must earn its confidence again
+export const portable = l => { const r = strip(l), tool = m => S.st.masks.kinds.find(k => k.kind === m.kind).tool
+  if (r.masks) { r.masks = r.masks.filter(m => tool(m) && !m.pick || m.kind === 'luminance').map(({ confirmed, ...m }) => m); if (!r.masks.length) delete r.masks } return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
-export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
+// a thumbnail of a photo without an edit is the camera's own picture (look=emb), not a develop: thousands of them must be there at once
+export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : size === 'sm' ? 'emb' : 'orig'}`
+export const emb = (a, size) => `/img?id=${a.id}&k=${a.key}&size=${size}&look=emb`
 // a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
 export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0

@@ -14,7 +14,7 @@ SIZES = {'sm': 440, 'lg': 1800, 'full': None}
 lock = threading.RLock()
 gpu = threading.Semaphore(4)            # solbe-film processes at once
 busy = {}                               # cache file -> Lock, so one image is rendered once
-JOB = dict(export=None, ai=None, denoise=None)        # background work the page polls
+JOB = dict(export=None, ai=None, auto=None, denoise=None)      # background work the page follows
 FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0, 0], [0]          # RENDERS: previews made, stage 1 pictures made
 
 
@@ -33,7 +33,9 @@ def db():
             CREATE TABLE IF NOT EXISTS asset(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT, meta TEXT,
                 rating INTEGER DEFAULT 0, flag INTEGER DEFAULT 0, edit TEXT, ai TEXT, added REAL, UNIQUE(project_id, path));
             CREATE TABLE IF NOT EXISTS preset(id INTEGER PRIMARY KEY, name TEXT NOT NULL, look TEXT NOT NULL, created REAL);
-            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);''')
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+            -- lab/cull.py: what the culling job knows about a photo
+            CREATE TABLE IF NOT EXISTS cull(asset_id INTEGER PRIMARY KEY, src TEXT, data TEXT, sig BLOB);''')
         if not any(r['name'] == 'dxo' for r in c.execute('PRAGMA table_info(asset)')):          # a library from before the denoise job
             try: c.execute('ALTER TABLE asset ADD COLUMN dxo TEXT')
             except sqlite3.OperationalError: pass                                             # another thread got there first

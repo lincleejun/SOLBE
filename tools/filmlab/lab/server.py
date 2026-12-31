@@ -4,14 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import dxo, engine
+from . import auto as oneclick, cull, dxo, engine, masks
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
 from .library import choose, import_, ls, state
-from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit
+from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit, trim_of
 from .match import match
-from .schema import MASK_ADJUST, SCHEMA
+from .schema import MASK_ADJUST, MASKS, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate, row
 
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8'}
@@ -61,6 +61,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == '/api/describe': return self.send(200, describe())
             if u.path == '/api/engine': return self.send(200, engine.info())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
+            if u.path == '/api/job': return self.send(200, JOB)
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
             if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look'])), asset(q['id']) if q.get('id') else None))
             if u.path == '/api/check':             # id= or ids=1,2; look= as for /img but its crop counts; box=l,t,r,b of the subject in the full frame
@@ -69,13 +70,24 @@ class H(BaseHTTPRequestHandler):
                 if box and (len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)): raise ValueError('box 是主体在整幅画面里的 左,上,右,下，都在 0 到 1 之间')
                 parallel(lambda i: out.__setitem__(i, check(i, L, box)), ids)
                 return self.send(200, dict(checks=sorted((out[i] for i in ids), key=lambda r: ORDER[r['level']]), note=NOTE))
+            if u.path == '/api/bursts':             # the project's bursts, their proposed best frames first, and the counts
+                B = cull.bursts(int(q['project']) if q.get('project') else None, q.get('gap'))
+                return self.send(200, dict(bursts=B, counts=cull.counts(B=B), job=JOB['cull']))
+            if u.path == '/api/cull': return self.send(200, dict(proposals=cull.proposals(int(q['project']) if q.get('project') else None, int(q.get('keep') or 1)), applied=False))
+            if u.path == '/api/matte':             # what filmlab-matte finds in a photo: kind=subject|person|background|sky, pick=x,y or all=1, choke=
+                a = asset(q['id']); pick = [float(v) for v in q['pick'].split(',')] if q.get('pick') else None
+                return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
+                                                  float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
+            if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
+                return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every'))))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
+                if look == 'emb': return self.send(200, cull.picture(a, q.get('size') if q.get('size') in SIZES else 'sm'), 'image/jpeg')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
                 angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1)
                 # k names the photo and its source: a request that was on its way while the source changed must not be kept by the browser under the old name
                 fresh = 'k' not in q or q['k'] == dxo.seen(row(a), a)['key']
-                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle).read_bytes(), 'image/jpeg', fresh)
+                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle, int(q['show']) if q.get('show') else None).read_bytes(), 'image/jpeg', fresh)
             self.static(u.path)
         except Exception as e: self.send(400, dict(error=str(e)))
 
@@ -99,16 +111,22 @@ class H(BaseHTTPRequestHandler):
                         c.commit(); kv('project', project)
                     extra['imported'], extra['found'] = import_(project, paths, b.get('recursive', True))
                     if Path(paths[0]).is_dir(): kv('lastdir', str(Path(paths[0]).parent))
+                    cull.start()
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
             elif p == '/api/edit':                  # k: the key the client knew the photo by; when its source has changed since, the look is in the other frame
                 look = dxo.current(ids_of(b)[0], b['look'], b['k']) if b.get('k') and b.get('look') and len(ids_of(b)) == 1 else b.get('look')
                 set_edit(ids_of(b), look, b.get('patch'))
             elif p == '/api/rate': rate(ids_of(b), b.get('rating'), b.get('flag'))
+            elif p == '/api/cull':                  # {keep, reject_rest} flags the proposed frames; {gap} sets the burst gap; {scan} looks for photos the job has not seen
+                if b.get('gap'): kv('cull_gap', min(max(float(b['gap']), .02), 600))
+                if b.get('scan'): cull.start()
+                if 'keep' in b: extra.update(proposals=cull.apply(project, int(b['keep'] or 1), bool(b.get('reject_rest'))), applied=True)
             elif p == '/api/preset':
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
                 else:
                     L = look_of(b['look']); L.pop('crop', None)
-                    if L.get('masks'): L['masks'] = [m for m in L['masks'] if m['kind'] != 'object']          # a matte belongs to its photo
+                    if L.get('masks'): L['masks'] = masks.portable(L['masks'])          # a pick point, a hand-placed gradient, a matte file belong to their photo
+                    if not L.get('masks'): L.pop('masks', None)
                     c.execute('INSERT INTO preset(name, look, created) VALUES(?,?,?)', ((b.get('name') or '').strip() or label(L), json.dumps(L), time.time()))
                 c.commit()
             elif p == '/api/export':
@@ -123,6 +141,12 @@ class H(BaseHTTPRequestHandler):
                 if not ids_of(b): raise ValueError('没有选照片')
                 if 'use' in b: dxo.use(ids_of(b), b['use'])
                 else: dxo.queue(ids_of(b)); time.sleep(.05)
+            elif p == '/api/auto':                  # {ids, ratio: '3:2' | 'none', model: false | 'haiku' | 'sonnet', style: <preset name>, out: <folder>}
+                if JOB['auto'] and JOB['auto']['running']: raise ValueError('上一批一键出图还没完')
+                if not ids_of(b): raise ValueError('没有选照片')
+                args = (ids_of(b), oneclick.ratio_of(b.get('ratio', '3:2')), b.get('model') or False, oneclick.style_of(b.get('style')), b.get('out'))
+                threading.Thread(target=oneclick.run, args=args, daemon=True).start(); time.sleep(.05)
+            elif p == '/api/auto/undo': extra['undone'], extra['changed'] = oneclick.undo(ids_of(b))
             elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
             elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
@@ -134,7 +158,7 @@ class H(BaseHTTPRequestHandler):
                 else: threading.Thread(target=instruct, args=(b['text'], ids_of(b), project), daemon=True).start()
                 time.sleep(.05)
             else: return self.send(404, dict(error='没有这个地址'))
-            bump(); self.send(200, {**state(project), **extra})
+            bump(); self.send(200, dict(rev=REV[0], **extra) if b.get('brief') else {**state(project), **extra})       # brief: a client that keeps its own copy current
         except Exception as e: self.send(400, dict(error=str(e)))
 
 
@@ -146,17 +170,22 @@ def describe():
                 'LightCraft\'s own settings keys and units. A look without "v" is from before LightCraft: a film through solbe-film alone, and it renders as it always did.',
         look=dict(v=2, film='kodak_gold_200', scan=False, print='kodak_portra_endura', ev=0.3, mm=35,
                   p={'wb.temp': 300, 'light.shadows': 20, 'mixer.green.sat': -20, 'curve.master': [[0, 0], [.25, .2], [.5, .5], [.75, .8], [1, 1]], 'finish.angle': -1.2},
-                  masks=[dict(kind='radial', center=[.5, .5], rx=.4, ry=.3, angle=0, feather=60, invert=True, adjust=dict(exposure=-.3)),
+                  masks=[dict(kind='subject', pick=[.41, .62], choke=.0013, algo='vision-fg-2pass/1', adjust=dict(exposure=.25, shadows=14, texture=15)),
+                         dict(kind='background', adjust=dict(exposure=-.12, saturation=-18, clarity=-12)),
+                         dict(kind='sky', adjust=dict(exposure=-.25, highlights=-15)),
+                         dict(kind='radial', center=[.5, .5], rx=.4, ry=.3, angle=0, feather=60, invert=True, on=False, adjust=dict(exposure=-.3)),
                          dict(kind='linear', start=[.5, 0], end=[.5, .4], adjust=dict(exposure=-.5)),
                          dict(kind='luminance', lo=.7, hi=1, feather=10, adjust=dict(highlights=-40)),
                          dict(kind='object', matte='/path/to/matte.pgm', feather=0, choke=0, adjust=dict(exposure=.4, shadows=20))],
                   crop=[0.1, 0.1, 0.8, 0.8]),
-        mask_adjust={k: list(v) for k, v in MASK_ADJUST.items()}, ai_knobs=knobs(),
+        masks=MASKS, mask_adjust={k: list(v) for k, v in MASK_ADJUST.items()}, ai_knobs=knobs(),
         endpoints=[
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
+            E('GET', '/api/job', None, 'the background jobs alone: {export, ai, cull: {running, stage, done, total, took}}'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
-            E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
-            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions, without it the subject rules are na'),
+            E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=&show=', None, 'JPEG preview, rendered on first request; show=N paints mask N (from 0) red over the picture instead of applying it'),
+            E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=', None, 'what filmlab-matte finds, cached: {found, box, instances: [{index, box, point, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
+            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions; without it the look\'s subject mask, or what filmlab-matte finds, gives the box'),
             E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/engine', None, 'the two engines: solbe-film and LightCraft, their paths, whether they are there, how to build what is missing'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
@@ -165,12 +194,19 @@ def describe():
             E('POST', '/api/remove', '{ids}', 'take photos out of the project; files stay'),
             E('POST', '/api/edit', '{ids, look|null, k?} | {ids, patch}', 'replace or clear the edit, or merge keys onto each photo\'s own edit. k (one photo): the asset key the look was made under; if the photo has switched between original and denoised DNG since, crop and masks are moved to the frame in use'),
             E('POST', '/api/rate', '{ids, rating:0-5, flag:1|0|-1}', 'stars and keep/reject'),
+            E('GET', '/img?id=&size=sm|lg|full&look=emb', None, 'the camera\'s own JPEG of the photo, no develop: thumbnail, embedded preview, full-size embedded JPEG; the plain decode when the file has none'),
+            E('GET', '/api/bursts?gap=&project=', None, '{bursts: [{n, ids, names, t0, t1, count, scored, best: [ids, the proposed frame first], kept, rejected, decided, frames: [{id, t, rel: score against the burst\'s best, flags: none|cut|soft, box, c, flag}]}], counts: {photos, kept, rejected, undecided, bursts, bursts_undecided}, job}; a burst is decided once a frame is kept or all are rejected'),
+            E('GET', '/api/cull?keep=1', None, '{proposals: [{burst, count, keep: [ids], keep_names, flags, rest: [ids]}]} for bursts without a kept frame; changes nothing'),
+            E('POST', '/api/cull', '{keep: 1, reject_rest: false, brief?} | {gap: seconds} | {scan: true}', 'flag the proposed frames as kept (the rest rejected only with reject_rest); set the gap that starts a new burst; wait for job.cull before reading scores'),
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
             E('POST', '/api/denoise', '{ids} | {ids, use:false|true}', 'queue photos for DxO PureRAW, one at a time in the background; watch job.denoise ({total, done, running, current, results: {id: {name, state: done|skipped|failed, why, seconds}}}). '
               'A photo with a denoised DNG is rendered from it (asset.dxo = {on}); use:false goes back to the original, use:true to the DNG again; crop and masks are moved to the other frame. asset.wants = it would gain (RAW from ISO 800)'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
+            E('POST', '/api/auto', '{ids, ratio:"3:2"|"16:9"|"none", model:false|"haiku", style:"<preset name>", out:"<folder>"}', '一键出图: tone, crop, level and check each photo with no model (or a small one for the unsure ones); watch job.auto {total, done, items:[{id, name, state: done|look|failed, why, line}], say}; state.auto keeps each photo\'s report and its earlier edit'),
+            E('POST', '/api/auto/undo', '{ids}', 'give these photos back the edit they had before 一键出图 ({undone}); one that was changed by hand since is left alone ({changed})'),
+            E('GET', '/api/auto/plan?id=&ratio=&style=', None, 'what 一键出图 would do to one photo, nothing saved: {look, state, why, line, u}'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
             E('POST', '/api/ai/clear', '{}', 'forget the conversation of the current project (state.chat)'),
             E('POST', '/api/ai/recommend', '{id}', 'three stocks for one photo with reasons'),
@@ -200,6 +236,7 @@ def main(doc=None):
     atexit.register(lambda: info.unlink(missing_ok=True) if info.exists() and json.loads(info.read_text()).get('pid') == os.getpid() else None)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))          # so `filmlab daemon stop` leaves no stale daemon.json
     if a.with_parent: threading.Thread(target=follow, args=(a.with_parent,), daemon=True).start()
+    cull.start()                                                    # photos imported by an earlier version, or while the daemon was down
     print(f'filmlabd：{url}   （Ctrl-C 退出）', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
