@@ -44,3 +44,15 @@ Evidence: `studio/evidence/round1-accepted-vs-filmlab.jpg` (left accepted, right
 | F11 | Nothing guards against regressions | tool | No selftest. Every change so far was checked by hand. |
 
 Known from earlier sessions, still open: DxO DNGs carry an 18 px faded edge; feathers are soft at 100% even without grain; the "before" image of a RAW is a flat decode, not the camera's look; each render is a new process (about 0.8 s), so sliders are not live.
+
+## Round 2 (2026-12-31): after the new engine (LightCraft develops, solbe-film decodes and is the optional film)
+
+Evidence: `studio/evidence/engine2-accepted-vs-filmlab.jpg`. The lead looked at it: Half Dome and the portrait are now close to the accepted finals with no film (F3, F5, F6, F8 hold on these photos); tool changes re-render in about 20 ms.
+
+| # | Finding | Photo |
+|---|---|---|
+| F12 | The eagle is flatter and greyer than accepted and its white head is dull. It needs the subject lifted and given contrast on its own, and the sky held. Masks exist in the engine and `filmlab-matte` makes the matte, but the page has no way to add one. | DSC00176 (DxO DNG) |
+| F13 | Skin is darker and flatter than accepted; the accepted final lit the face through a mask. | _DSC5416 |
+| F14 | Turning the shadow bias off for DxO DNGs brought the eagle's body back but made the whole frame flatter (ΔE 2.8 to 5.3 against accepted). The default baseline was fitted on three A7 IV files before that change. Sony ARW still clips its deepest shadows the same way. | DSC00176 |
+| F15 | The "before" picture and the checks still compare against the flat decode, not the default develop, so every picture looks like a big improvement and 检查 measures against the wrong reference. | all |
+| F16 | Masks, spot removal and the DxO denoise job have no page. Curve has no per-channel editing. White balance takes 0.3 to 0.5 s per change, everything else about 20 ms. | tool |
