@@ -77,6 +77,26 @@ tools/filmlab/filmlab selftest --swift    # also runs the Swift package tests, a
 
 Run it before and after every change to the daemon, the page's API or `solbe-film`. It starts its own daemon on a temporary library and cache (never yours; started with `--with-parent`, so it exits by itself even when the selftest is killed), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time) and colour matching. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
 
+## Mattes: `filmlab-matte`
+
+A standalone command in the same Swift package (the daemon does not call it yet). One photo in (RAW, DNG, HIF, HEIC, JPEG, PNG, TIFF), one greyscale PNG out, white where the mask applies, and a JSON description on stdout. Apple Vision and Core Image only.
+
+```sh
+M=ios/Packages/SpektrafilmCore/.build/release/filmlab-matte
+$M subject in.ARW                                  # no -o: only the JSON, with every instance and its box
+$M subject in.ARW -o m.png --pick 0.41,0.62        # the instance under that point; --all for every instance
+$M subject in.ARW -o bg.png --invert               # background
+$M person  in.ARW -o m.png --long-edge 0 --bits 16 # full resolution, 16 bit
+$M sky     in.ARW -o m.png                         # read "confidence" and "warnings" before using it
+```
+
+- `subject`: Vision's foreground instance mask in two passes, the first on a 2048 px copy to find the instances, the second on a full-resolution crop round each chosen one for the outline. Without `--pick` the most salient instance is chosen (`score` is its share of the frame's attention saliency).
+- `person`: Vision's person matte (accurate), again on a full-resolution crop. It has partial values on loose hair and leaves the background between strands alone; the outermost strands fall outside. It is not combined with the foreground mask, which lights the background between strands.
+- `sky`: no model on this machine knows a sky, so this is a heuristic on the 2048 px copy: the smooth region connected to the top edge, bounded by tone edges, with what it encloses filled and subjects taken out. It is right on a plain sky over a clear horizon. It runs onto ridges, water or out-of-focus hills where no edge separates them from the sky; it stops at cloud edges, so a cloudy sky is cut into pieces and sky under a cloud layer is left out; sky behind branches is left out; a sky that does not reach the top edge is not found; a frame that is smooth all over gives exit 2. `confidence` says how clear the boundary is, not whether the region is a sky: it is the share of the lower boundary with a clear tone step, scaled down when part of the matte hangs on a soft change of tone (`sky.steady_share`), misses half the top edge, fills the frame or is darker than the rest of the frame. A smooth wall or blurred water at the top of the frame can still score 1, so show the matte to the person before applying it, whatever the number; treat any warning as "do not apply unseen".
+- `--choke f` pulls the edge inward by f of the long edge so the soft edge ends at the outline (default 0.0013 for subject, 0.0006 for person, 0 for sky; negative grows), `--feather f` blurs it, `--invert` is applied last. `--long-edge N` (default 2048, 0 for native) only resamples the result: the matte is always computed from a plain decode at fixed sizes, never from the edit.
+- Coordinates and boxes (`[x0, y0, x1, y1]`) are fractions of the upright, uncropped, unstraightened frame, origin top left; the frame has the pixel size `solbe-film` gives.
+- Exit 0 with a matte; 2 when nothing was found (JSON with warnings, no file); 1 on errors, with one line on stderr. A cache key for a matte: file path, size, mtime, kind, pick or all, choke, feather, invert, long edge, and `algorithm` and `macos_build` from the JSON.
+
 ## API
 
 `GET /api/describe` returns the endpoints, a sample look and the slider schema as JSON. `GET /api/events` is a server-sent event stream of `{rev, job}`; a client reloads the state when `rev` moves. POST needs `Content-Type: application/json` and returns the new state. Other front ends on `localhost` or `127.0.0.1` may call it across ports.

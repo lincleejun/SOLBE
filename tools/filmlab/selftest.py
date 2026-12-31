@@ -15,6 +15,8 @@ from lab.schema import DXO_TRIM                   # the table only; the daemon's
 PACKAGE = HERE.parents[1] / 'ios/Packages/SpektrafilmCore'
 BIN = Path(os.environ.get('SOLBE_FILM', PACKAGE / '.build/release/solbe-film'))
 DXO_DEFAULT = '/Volumes/Media/fineart-jobs/fast-24c/dxo/fast-24c_DSC00176.dng'       # a DxO PureRAW linear DNG; FILMLAB_SELFTEST_DXO overrides
+MATTE = Path(os.environ.get('FILMLAB_MATTE', PACKAGE / '.build/release/filmlab-matte'))
+EAGLE, EAGLE_BOX = '/Volumes/Media/fineart-jobs/_input/verify-24/DSC00176.ARW', [.363, .485, .491, .77]    # the box the owner's earlier pipeline stored
 RAW_DEFAULTS = ['/Volumes/Media/fineart-jobs/_input/verify-24/DSC00176.ARW', '/Volumes/Media/landscape/2026-1-11 del valle/_DSC5416.ARW']
 FILM = 'kodak_portra_400'
 QUIET = {'film_render.grain.active': False}       # the direction checks compare means; grain would only add noise
@@ -598,6 +600,68 @@ def check_api_and_cli():
     g = next(x['id'] for x in call('/api/import', dict(paths=[str(gone)]))['assets'] if x['name'] == 'gone.png'); call('/api/edit', dict(ids=[g], look=look())); gone.unlink()
     r = cli('check', 'gone.png'); ok(r.returncode == 2 and r.stdout.startswith('没查成'), f'filmlab check on a photo that cannot be checked: exit {r.returncode}\n{r.stdout}{r.stderr}')
     call('/api/remove', dict(ids=[g]))
+# ---- 6. mattes (filmlab-matte), on their own: the daemon does not call it yet -------------------
+
+def matte(*args):
+    """exit code, the JSON on stdout, the one line on stderr"""
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    r = subprocess.run([str(MATTE), *map(str, args)], capture_output=True, text=True)
+    try: j = json.loads(r.stdout) if r.stdout.strip() else None
+    except ValueError: raise AssertionError(f'filmlab-matte {" ".join(map(str, args))}: stdout is not JSON: {r.stdout[:200]}')
+    return r.returncode, j, r.stderr.strip()
+
+
+def overlap(a, b):
+    i = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
+
+
+@check
+def matte_finds_a_disc():
+    w, h, cx, cy, r = 600, 400, 330, 180, 90; disc = T.fix / 'disc.png'; want = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
+    write_png(disc, w, h, bytes(c for y in range(h) for x in range(w) for c in ((235, 225, 200) if (x - cx) ** 2 + (y - cy) ** 2 <= r * r else (28, 30, 34))))
+    out = T.dir / 'shots' / 'matte.png'; code, j, err = matte('subject', disc, '-o', out)
+    ok(code == 0 and j, f'subject on a bright disc: exit {code} {err} {j and j["warnings"]}')
+    ok(all(k in j for k in ('kind', 'algorithm', 'macos_build', 'input', 'output', 'instances', 'chosen', 'coverage', 'seconds', 'warnings')), f'keys missing from the JSON: {sorted(j)}')
+    ok(j['algorithm'] == 'vision-fg-2pass/1' and j['input']['width'] == w and len(j['instances']) == 1 and j['chosen'] == [1], f'unexpected description: {j}')
+    ok(all(abs(a - b) < .03 for a, b in zip(j['box'], want)), f'the disc is at {[round(v, 3) for v in want]}, the matte box is {j["box"]}')
+    m = read_png(out); ok((m.w, m.h) == (w, h), f'the matte is {m.w}x{m.h}'); v = m.channel(0)
+    ok(v[cy * w + cx] > .98 and v[10 * w + 10] < .02, 'the matte is not white on the disc and black in the corner')
+    ok(abs(mean(v) - j['coverage']) < .002, f'coverage says {j["coverage"]}, the file has {mean(v):.4f}')
+    inv = T.dir / 'shots' / 'matte-inv.png'; code, ji, err = matte('subject', disc, '-o', inv, '--invert'); ok(code == 0, f'--invert: exit {code} {err}')
+    ok(max(abs(a + b - 1) for a, b in zip(v, read_png(inv).channel(0))) < .005 and abs(ji['coverage'] + j['coverage'] - 1) < .001, '--invert is not the complement')
+    code, jc, err = matte('subject', disc, '-o', T.dir / 'shots' / 'matte-choke.png', '--choke', .02); ok(code == 0 and jc['coverage'] < j['coverage'] * .9, f'--choke 0.02 should shrink the matte: {j["coverage"]} -> {jc and jc.get("coverage")}')
+    code, jp, err = matte('subject', disc, '--pick', '0.05,0.05'); ok(code == 2 and jp['instances'] and 'under --pick' in ' '.join(jp['warnings']), f'--pick on the background: exit {code} {jp and jp["warnings"]}')
+    code, jp, err = matte('subject', disc, '--pick', f'{cx / w},{cy / h}'); ok(code == 0 and jp['chosen'] == [1], f'--pick on the disc: exit {code}')
+    return f'box {j["box"]}, {j["seconds"]} s'
+
+
+@check
+def matte_finds_nothing_on_flat_grey():
+    out = T.dir / 'shots' / 'matte-grey.png'
+    for kind in ('subject', 'person', 'sky'):
+        code, j, err = matte(kind, T.fix / 'grey.png', '-o', out)
+        ok(code == 2 and j and j['warnings'] and not out.exists(), f'{kind} on flat grey: exit {code}, warnings {j and j["warnings"]}, file written: {out.exists()}')
+    code, j, err = matte('subject', T.fix / 'notes.txt', '-o', out); ok(code == 1 and err.startswith('filmlab-matte: ') and '\n' not in err, f'a text file: exit {code}, stderr {err!r}')
+
+
+@check
+def matte_finds_the_sky_over_a_horizon():
+    w, h = 600, 400; f = T.fix / 'horizon.png'            # blue sky getting paler down to a dark, speckled ground at 55%
+    def px(x, y):
+        if y < 220: return (90 + y // 4, 140 + y // 4, 215)
+        g = 40 + (x * 37 + y * 91) % 40; return (g, g + 10, g // 2)
+    write_png(f, w, h, bytes(c for y in range(h) for x in range(w) for c in px(x, y)))
+    code, j, err = matte('sky', f, '-o', T.dir / 'shots' / 'matte-sky.png'); ok(code == 0, f'sky over a clear horizon: exit {code} {err} {j and j["warnings"]}')
+    ok(abs(j['box'][3] - .55) < .02 and abs(j['coverage'] - .55) < .02 and j['confidence'] > .9, f'the sky ends at 0.55: box {j["box"]}, coverage {j["coverage"]}, confidence {j["confidence"]}')
+
+
+@check
+def matte_agrees_with_the_stored_eagle_box():
+    if not Path(EAGLE).is_file(): raise Skip(f'{EAGLE} is not there')
+    code, j, err = matte('subject', EAGLE); ok(code == 0, f'exit {code} {err}')
+    ok(overlap(j['box'], EAGLE_BOX) > .8, f'the eagle is at {EAGLE_BOX}, the matte box is {j["box"]}')
+    return f'overlap {overlap(j["box"], EAGLE_BOX):.2f}, {j["seconds"]} s'
 
 
 # ---- last: removal ------------------------------------------------------------------------------
