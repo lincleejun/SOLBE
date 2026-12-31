@@ -16,7 +16,7 @@ original ─ solbe-film (Apple's decoder: white balance, RAW noise reduction)
 - **With a film**, the film runs in stage 1 on Apple's decode exactly as today; LightCraft then works on the developed picture as it does on a JPEG. Before the film: white balance, RAW noise reduction, the film's exposure. After it: everything else (tone, curve, HSL, grading, clarity, dehaze, masks, vignette, straighten). A mask on exposure is a dodge or burn on the print, not a change of the negative.
 - **Without a film**, LightCraft gets scene light and gives its normal neutral rendering with all its tools on scene light.
 - **One stored edit, one schema.** The tools are the same list in both cases; only the film's own parameters appear and disappear.
-- **Cost in the LightCraft fork: 8 lines** (a float TIFF is read as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set). In `solbe-film`, CLI code only: `--float` (a half-float TIFF writer, 15 lines) and `--finish` (crop, resize, border, encode and EXIF in Core Graphics, 35 lines).
+- **Cost in the LightCraft fork: 8 lines** (a float TIFF is read as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set), and since the tools round 15 more for `vignette.crop_frame`. In `solbe-film`, CLI code only: `--float` (a half-float TIFF writer, 15 lines) and `--finish` (crop, resize, border, encode and EXIF in Core Graphics, 35 lines).
 
 ## Evidence, by criterion
 
@@ -66,7 +66,7 @@ LightCraft's memory stayed near 200 MB over 30 photos at 1800 px and reached 2.2
 
 **The Core Image finishing stage** (`finish.shadows`, `highlights`, `contrast`, `saturation`, `vibrance`, `bw`, `vignette`). Replaced by LightCraft's tools for new edits; kept only so version 1 edits render as before.
 
-**LightCraft's crop.** LightCraft only straightens (its largest inscribed frame is the same zoom as `finish.angle`: 1.127 at 5° on 3:2 in both). The crop stays a cut from the finished picture by `solbe-film --finish`, so a preview and an export are the same pixels and the vignette does not move when the crop does. Difference from the recipes: their vignette is centred on the crop.
+**LightCraft's crop.** LightCraft only straightens (its largest inscribed frame is the same zoom as `finish.angle`: 1.127 at 5° on 3:2 in both). The crop stays a cut from the finished picture by `solbe-film --finish`, so a preview and an export are the same pixels. The vignette is the one tool that has to know the crop: it is centred on it, as in the recipes, through `vignette.crop_frame`, the fork's second commit (15 lines; LightCraft still renders the whole frame). Checked for the rest: film grain, halation and diffusion are made on the whole frame in stage 1 and a crop enlarges them as it would on a negative; masks are placed on the uncropped photo; LightCraft's own grain is not offered.
 
 ## After the merge with `filmlab` (RAW decode changes by another builder)
 

@@ -21,7 +21,9 @@ export const strip = l => { if (!l) return null; const { crop, ...r } = l; retur
 // what goes from one photo to another: not the crop, and not a mask drawn for this photo (an object mask's matte)
 export const portable = l => { const r = strip(l); if (r.masks) r.masks = r.masks.filter(m => m.kind !== 'object'); return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
-export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'default'}`      // no look: the default develop
+// what a preview is rendered from: the look without its crop, unless a vignette sits on that crop (lab/engine.py vignetted)
+const pic = l => l.v === 2 && l.crop && l.p['vignette.amount'] ? l : strip(l)
+export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(pic(look))) : 'default'}`      // no look: the default develop
 // a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
 export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0

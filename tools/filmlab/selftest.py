@@ -726,10 +726,11 @@ def engines_are_reported():
     d = e['develop']; ok(d['path'] and d['config'].startswith(str(T.dir / 'home')), f'LightCraft must keep its settings inside FILMLAB_HOME, got {d["config"]}')
     ok((d['missing'] is None) == d['available'] and (s['lightcraft'] is None) == d['available'], 'the engine report and the state disagree on whether LightCraft is there')
     ok(d['available'] or 'cargo build' in d['missing'], f'the message for a missing LightCraft does not say how to build it: {d["missing"]}')
-    sys.path.insert(0, str(HERE)); from lab.engine import FLAG, problem             # a LightCraft without the fork's change must be refused: it would develop a RAW as a finished picture
+    sys.path.insert(0, str(HERE)); from lab.engine import FLAG, FRAME, problem             # a LightCraft without the fork's changes must be refused: it would develop a RAW as a finished picture, or put the vignette off the crop
     fake = T.dir / 'upstream-lightcraft-cli'; fake.write_bytes(b'#!/bin/sh\necho lightcraft-cli 0.11.0\n'); why = problem(fake) or ''
     ok(FLAG in why and 'cargo build' in why, f'a LightCraft build without {FLAG} should be refused with the reason, got: {why!r}')
-    fake.write_bytes(b'... ' + FLAG.encode() + b' ...'); ok(problem(fake) is None, 'a build that has the flag was refused')
+    fake.write_bytes(b'... ' + FLAG.encode() + b' ...'); time.sleep(.01); why = problem(fake) or ''; ok(FRAME in why and FLAG not in why, f'a fork built before {FRAME} should be refused with the reason, got: {why!r}')
+    fake.write_bytes(b'... ' + FLAG.encode() + b' ' + FRAME.encode() + b' ...'); time.sleep(.01); ok(problem(fake) is None, 'a build that has both changes was refused')
     return f'LightCraft {d["version"]}' if d['available'] else 'LightCraft is not built'
 
 
@@ -899,7 +900,7 @@ def film_then_develop():
 @check
 def export_of_a_developed_look():
     lightcraft(); a = T.ids['chart.png']
-    q = dev({'vignette.amount': -60, 'finish.angle': 3, 'light.contrast': 20}, masks=[dict(kind='radial', center=[.4, .4], rx=.3, ry=.3, invert=True, adjust=dict(exposure=-.5))])
+    q = dev({'finish.angle': 3, 'light.contrast': 20}, masks=[dict(kind='radial', center=[.4, .4], rx=.3, ry=.3, invert=True, adjust=dict(exposure=-.5))])
     call('/api/edit', dict(ids=[a], look=q)); whole, = export([a]); W = read_png(whole)
     ok(whole.name == 'chart__develop.png' and 250 < W.w < 300 and abs(W.w / W.h - 1.5) < .02, f'a straightened export without a film: {whole.name} {W.w}x{W.h}')
     call('/api/edit', dict(ids=[a], patch=dict(crop=[.25, .25, .5, .5]))); f, = export([a]); C = read_png(f)
@@ -923,6 +924,23 @@ def the_reference_is_the_default_develop():
     same = chk(dev()); ok(same['level'] == 'ok' and abs(same['m']['stops']) < .01 and same['m']['cast'] < .1 and abs(same['m']['dense'] - 1) < .01, f'the default develop measured against the reference should be no change at all: {same["m"]}')
     up = chk(dev({'light.exposure': 1, 'finish.angle': 3})); tone = next(k for k in up['rules'] if k['id'] == 'tone')
     ok(.6 < up['m']['stops'] < 1.4 and '默认显影' in tone['text'] and '过胶片前' not in json.dumps(up, ensure_ascii=False), f'one stop over the default develop: {up["m"]["stops"]} stops, "{tone["text"]}"')
+
+
+@check
+def the_vignette_sits_on_the_crop():
+    """previews stay uncropped, but a vignette is centred on the crop and sized to it, in the preview and in the export"""
+    lightcraft(); a = T.ids['grey.png']; v = {'vignette.amount': -100}; crop = [.5, 0, .5, 1]          # a flat grey, so only the vignette shapes it; the crop is the right half
+    flat, whole, right = shot(a, dev()), shot(a, dev(v)), shot(a, dev(v, crop=crop))
+    at = lambda p, x, y=.5: mean(p.crop(min(int(x * p.w), p.w - 4), min(int(y * p.h), p.h - 4), 4, 4).luma())          # brightness at fractions x, y of the frame
+    ok((right.w, right.h) == (whole.w, whole.h) == (flat.w, flat.h), 'a preview with a crop and a vignette is still the whole frame')
+    ok(abs(at(whole, .48) - at(flat, .48)) < .01 and at(whole, 1) < at(flat, 1) - .05, 'without a crop the vignette is centred on the frame')
+    corners = [at(right, x, y) for x in (.52, .96) for y in (.02, .96)]; mid = at(right, .73, .48)
+    ok(abs(mid - at(flat, .73, .48)) < .01 and max(corners) < mid - .05 and max(corners) - min(corners) < .03 and abs(at(right, 0, .48) - at(flat, 0, .48)) > .05,
+       f'with the right half as the crop the vignette should be centred on it: its corners {[round(c, 3) for c in corners]}, its centre {mid:.3f} (no vignette {at(flat, .73, .48):.3f})')
+    ok(shot(a, dev(crop=crop)).v == flat.v, 'a crop without a vignette should not change the preview')
+    call('/api/edit', dict(ids=[a], look=dev(v, crop=crop))); f, = export([a]); C = read_png(f); edge = lambda x, y: mean(C.crop(x, y, 3, 3).luma()); cs = [edge(x, y) for x in (1, C.w - 4) for y in (1, C.h - 4)]
+    ok(C.w == 60 and max(cs) - min(cs) < .03 and edge(C.w // 2 - 1, C.h // 2 - 1) > max(cs) + .05, f'the cropped export should carry the vignette centred on itself: corners {[round(c, 3) for c in cs]}, centre {edge(C.w // 2 - 1, C.h // 2 - 1):.3f}')
+    call('/api/edit', dict(ids=[a], look=None))
 
 
 @check

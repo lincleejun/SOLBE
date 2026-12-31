@@ -88,7 +88,7 @@ def mask_of(m):
     except (KeyError, IndexError, TypeError) as e: raise ValueError(f'蒙版 {m.get("kind") if isinstance(m, dict) else m} 缺少参数：{e}')
 
 
-def render_key(L): return json.dumps({k: v for k, v in L.items() if k != 'crop'}, sort_keys=True) if L else 'orig'
+def render_key(L): return json.dumps({k: v for k, v in L.items() if k != 'crop' or engine.vignetted(L)}, sort_keys=True) if L else 'orig'       # previews are uncropped; the crop only moves a vignette
 
 
 def label(L):

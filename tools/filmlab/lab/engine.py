@@ -15,17 +15,19 @@ from .store import BIN, HERE, HOME
 FORK = HERE.parents[2] / 'lightcraft'
 LC = Path(os.environ.get('LIGHTCRAFT_CLI', FORK / 'target/release/lightcraft-cli'))
 HOW = f'编译：cd {FORK} && git checkout filmlab-engine && ~/.cargo/bin/cargo build --release -p lightcraft-cli；装在别处就设环境变量 LIGHTCRAFT_CLI。'
-FLAG = 'LIGHTCRAFT_SCENE_FLOAT_TIFF'      # the fork's one change: with it set, a float TIFF is scene light, not a finished picture
+FLAG = 'LIGHTCRAFT_SCENE_FLOAT_TIFF'      # the fork's first change: with it set, a float TIFF is scene light, not a finished picture
+FRAME = 'crop_frame'                      # its second: vignette.crop_frame, the part of the frame the vignette is centred on (filmlab's crop)
 CHECKED = {}
 
 
 def problem(lc=LC):
     """None when LightCraft can be used, else what is wrong and how to build it: not there, or a build without the
-    fork's change (an upstream LightCraft would render every RAW without a film as a finished picture, quietly wrong)"""
+    fork's changes (an upstream LightCraft would render every RAW without a film as a finished picture, and an older fork
+    would centre the vignette on the whole frame instead of the crop: both quietly wrong)"""
     if not lc.is_file(): return f'没有找到 LightCraft：{lc}。不过胶片的显影和新的调整工具要用它（旧版的胶片效果不受影响）。{HOW}'
     key = (str(lc), lc.stat().st_mtime_ns)
-    if key not in CHECKED: CHECKED[key] = FLAG.encode() in lc.read_bytes()        # ponytail: the flag's name is looked for in the binary; render a test picture instead if that ever lies
-    return None if CHECKED[key] else f'{lc} 不是 filmlab 的 LightCraft fork（里面没有 {FLAG}），用它显影 RAW 会不对，所以不用。{HOW}'
+    if key not in CHECKED: b = lc.read_bytes(); CHECKED[key] = [n for n in (FLAG, FRAME) if n.encode() not in b]        # ponytail: the names are looked for in the binary; render a test picture instead if that ever lies
+    return None if not CHECKED[key] else f'{lc} 不是 filmlab 现在的 LightCraft fork（里面没有 {"、".join(CHECKED[key])}），用它显影会不对，所以不用。{HOW}'
 
 
 BASE_EV = 0.75          # Apple's linear decode sits this far under where LightCraft's tone map expects it; fitted on three A7 IV files
@@ -45,7 +47,13 @@ def settings(L):
             for part in parents: d = d.setdefault(part, {})
             d[leaf] = v
     s['masks'] = [mask(m, n) for n, m in enumerate(L.get('masks') or [], 1)]
+    if vignetted(L): s['vignette']['crop_frame'] = L['crop']          # the vignette belongs to the crop, which is cut out of the whole frame afterwards
     return s
+
+
+def vignetted(L):
+    """the look's picture depends on its crop: only a vignette does (looks.render_key, and pic() in web/core.js)"""
+    return bool(L and L.get('v') == 2 and L.get('crop') and L['p'].get('vignette.amount'))
 
 
 def mask(m, n):
