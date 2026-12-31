@@ -14,6 +14,7 @@ tools/filmlab/
                   export.py   batch export            match.py   追色
                   check.py    检查: the result measured against the photo before film, a verdict per rule
                   ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
+                  cull.py     culling: camera previews as thumbnails, bursts, focus scores, proposals
   filmlab         command line client
   selftest.py     the checks behind `filmlab selftest`
   web/            web client, served by the daemon at /: plain ES modules, no build step
@@ -23,6 +24,7 @@ tools/filmlab/
                   stage.js    the picture: zoom, pan, compare, histogram      crop.js
                   tabs.js     tab-films.js (风格)  tab-adjust.js (调整, from the daemon's schema)  tab-ai.js (AI, chat)
                   dialogs.js  projects, folder browser, export       keys.js  keyboard       checks.js  检查
+                  cull.js     图库 by burst, score bars, counts, culling keys        compare.js  frames side by side at 100%
 ```
 
 ```sh
@@ -35,6 +37,12 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 ## Web page
 
 **图库.** 导入 opens a folder browser: jump to a volume, click down into folders or type a path, then import the folder, or click photos (shift-click for a run) to import only those. Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating. `0`–`5` rate, `P` keep, `X` reject, `U` unflag. With a selection: paste an effect, apply a preset, 追色, AI 定片, clear, export. Double-click or Enter opens a photo in 修图.
+
+**选片（连拍）.** A photo without an edit is shown by the camera's own picture (the JPEG inside the RAW), so thousands of thumbnails are there in seconds; an edited photo shows its result as before. After an import a job reads capture times, makes the thumbnails, finds the subject of every frame and measures how sharp it is; the toolbar shows `预览 812/2248` while it runs and the page stays usable.
+- 按连拍 folds each burst into one stack showing its best frame, the count and the time span. A burst starts after a gap (间隔, 2 s by default) or when the picture clearly changes. Click a stack to open it: every frame has a bar (its sharpness on the subject against the best of the burst), the proposed frame says 最清晰, and frames are marked 没找到主体, 主体切边 or 偏虚. These are proposals; nothing is rejected for you.
+- Keys, in the burst list and in the compare view alike: `←` `→` through the burst, `↑` `↓` or `N` / `Shift+N` to the next and previous burst, `P` keep, `X` reject, `U` clear, `0`–`5` stars, `K` keep this frame and reject the rest of the burst, `Shift+X` reject the whole burst (both go on to the next burst), `C` compare, `Esc` back. To keep two frames press `P` on both, then `N`.
+- 对比 (`C`): the current frame on the left and the burst's sharpest other frames beside it (2, 3 or 4 panes), at 100% of the full-size JPEG the camera embedded, on the spot the camera focused on in most frames of the burst. All panes show the same place of the subject and move together when dragged or zoomed; `Z` or a double-click shows the whole frames. With two to four photos selected, those are compared. A label says when the full-size picture has replaced the preview.
+- The header counts kept, rejected, undecided photos and undecided bursts (no frame kept and not all rejected). 旗标 → 未定的连拍 shows only those; 旗标 → 留用 and then 修图 goes on with the keepers.
 
 **修图.**
 - 风格: your presets, ten built-in starting points and all 20 stocks, each rendered on this photo as a card. Name and save the current effect at the top; 追色 fits stock and settings to a reference picture.
@@ -60,6 +68,9 @@ filmlab import ~/Pictures/trip --new
 filmlab ls stars>=4
 filmlab edit all --preset 暖调日常
 filmlab edit _DSC5416.ARW --film kodak_portra_160 --ev 0.3 --set finish.shadows=0.3 --set finish.angle=-1.2
+filmlab bursts                          # one line per burst: time, span, frames, the proposed frame and its marks
+filmlab cull --propose --keep 2         # what would be kept; changes nothing
+filmlab cull --apply-proposals          # flags the proposed frame of every burst without a kept frame; rejects nothing unless --reject-rest
 filmlab match keep --ref ~/Desktop/reference.jpg
 filmlab ai "把有鸟的照片标成留用"
 filmlab check edited && filmlab export edited --long-edge 3000 --border 4 --out ~/Desktop/out    # check exits 1 when a photo has a problem, 2 when one could not be checked
@@ -71,11 +82,11 @@ PHOTOS is ids, file names or globs, or `all`, `edited`, `unedited`, `keep`, `rej
 ## Selftest
 
 ```sh
-tools/filmlab/filmlab selftest            # about 15 seconds; exit code 1 when a check fails
+tools/filmlab/filmlab selftest            # about 25 seconds; exit code 1 when a check fails
 tools/filmlab/filmlab selftest --swift    # also runs the Swift package tests, about six minutes more
 ```
 
-Run it before and after every change to the daemon, the page's API or `solbe-film`. It starts its own daemon on a temporary library and cache (never yours; started with `--with-parent`, so it exits by itself even when the selftest is killed), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time) and colour matching. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
+Run it before and after every change to the daemon, the page's API or `solbe-film`. It starts its own daemon on a temporary library and cache (never yours; started with `--with-parent`, so it exits by itself even when the selftest is killed), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time), colour matching, and culling on ten generated JPEGs with capture times (thumbnails without a develop, a frame stored on its side, bursts by time and by change of scene, the sharp frame proposed, proposals that never reject unless told to, the command line) plus the embedded pictures of a real ARW when one is at hand. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
 
 ## Mattes: `filmlab-matte`
 
@@ -114,4 +125,5 @@ A look: `{"film": "kodak_gold_200", "scan": false, "print": "kodak_portra_endura
 - RAW noise reduction is on unless the edit sets it: colour 0.5 always, luminance 0.3 from ISO 800 (0 below), decided per photo when it is rendered and never written into the edit, a preset or a pasted effect. The image before film gets the same. 亮度降噪 stops at 0.6. An edit saved with the old single `raw.noiseReduction` keeps that value for both. On a DxO DNG the decoder has no noise reduction, so the sliders do nothing there.
 - A DNG (not a JPEG or TIFF) whose EXIF `Software` says DxO is cut by 48 px on every edge right after decode (`solbe-film --trim`), in previews, the image before film and exports alike: DxO leaves a black wedge there. A crop is a fraction of that trimmed frame. Importing a folder again refreshes what the files say about themselves; when that turns the trim on for a photo that already has a crop, the crop is recalculated to frame the same pixels.
 - Apple's decoder subtracts a "shadow bias" (0.3% of white on Sony ARW, 0.5% on DNG) before exposure. For a linear DNG with zero black (DxO) it is turned off, or the deepest shadows are exact black at any exposure; other RAW files keep Apple's default. `--params {"raw": {"shadowBias": 0}}` sets it by hand.
+- Culling. The subject comes from `filmlab-matte subject` run on the embedded preview (about 40 ms a frame, eight at a time); with several instances the one under the camera's AF point (Sony `FocusLocation`) is taken. The score is Laplacian energy in 32 px blocks inside the subject box of the full-size embedded JPEG, the mean of the best eighth of the blocks: a relative number, only comparable inside one burst. It knows nothing about eyes, heads turned away or blinks, and a frame with more contrasty plumage in view can outscore one that is equally sharp. A frame where no subject was found is measured round the AF point and counts at half its score, one whose subject touches the frame edge at 0.7. 偏虚 means under 60% of the burst's best, so a burst that is soft throughout has no such mark. Files without embedded JPEGs (HIF, DNG, 16-bit TIFF and PNG, a trimmed DxO frame) fall back to the plain decode for thumbnails and scores, which is slower. Without `numpy` and Pillow there are no scores and bursts are cut by time only.
 - Not here: portrait retouching, sky replacement, generative fill, local masks, tethered shooting.

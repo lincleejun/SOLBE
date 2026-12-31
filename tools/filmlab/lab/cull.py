@@ -21,11 +21,12 @@ try:
 except ImportError: np = Image = None                    # without them: thumbnails as the camera wrote them, bursts by time only, no scores
 
 MATTE = Path(os.environ.get('FILMLAB_MATTE', BIN.parent / 'filmlab-matte'))
-TAGS = ['-Orientation', '-DateTimeOriginal', '-SubSecTimeOriginal', '-PreviewImageStart', '-PreviewImageLength', '-JpgFromRawStart', '-JpgFromRawLength', '-FocusLocation']
+TAGS = ['-Orientation', '-DateTimeOriginal', '-SubSecTimeOriginal', '-PreviewImageStart', '-PreviewImageLength', '-JpgFromRawStart', '-JpgFromRawLength', '-FocusLocation', '-DefaultCropSize']
 EDGE = dict(sm=440, lg=1616)
 GAP, SCENE, SCENE_PAUSE, PAUSE = 2.0, .25, .15, .4      # a new burst: a gap this long (s), or the picture changed this much, or less after a pause in the shooting
 SOFT = .6                                               # a frame with less than this share of its burst's best score is flagged soft
-NONE = .5                                               # a frame where no subject was found counts with this share of its score (measured round the AF point)
+NONE, CUT = .5, .7                                      # a frame where no subject was found (it is measured round the AF point), or whose subject is cut by
+                                                        # the frame edge, counts with this share of its score: it must be that much sharper to be proposed
 WORKERS = 8
 AGAIN = [False]
 JOB.setdefault('cull', None)
@@ -65,8 +66,13 @@ def blob(path, where):
 def source(a, d, size):
     """a picture the camera made, as bytes, or None: a RAW's embedded preview (about 1600 px) or its full-size JPEG; any other file PIL reads is its own"""
     p = Path(a['path']); ext = p.suffix.lower()
-    if trim_of(p, json.loads(a['meta'] or '{}')): return None            # the frame is cut after decode, an embedded picture is not
-    if ext in RAW: return blob(p, d.get('full')) if size == 'full' else blob(p, d.get('pv')) or blob(p, d.get('full'))
+    if trim_of(p, json.loads(a['meta'] or '{}')): return None                                        # the frame is cut after decode, an embedded picture is not
+    def fits(b, whole):
+        """the embedded picture shows the frame the RAW decodes to: same shape (Lightroom writes its crop into a DNG's preview), and big enough to be called full size"""
+        if not b or not Image or not d.get('size'): return b
+        w, h = Image.open(io.BytesIO(b)).size; W, H = max(d['size']), min(d['size'])
+        return b if abs(max(w, h) / min(w, h) - W / H) < .02 * W / H and (not whole or max(w, h) > .9 * W) else None
+    if ext in RAW: return fits(blob(p, d.get('full')), True) if size == 'full' else fits(blob(p, d.get('pv')), False) or fits(blob(p, d.get('full')), False)
     return p.read_bytes() if ext in ('.jpg', '.jpeg', '.png', '.tif', '.tiff') else None
 
 
@@ -113,6 +119,8 @@ def facts(path, e):
     except (KeyError, ValueError): d['t'] = Path(path).stat().st_mtime
     for k, tag in (('pv', 'PreviewImage'), ('full', 'JpgFromRaw')):
         if e.get(tag + 'Start') and e.get(tag + 'Length'): d[k] = [e[tag + 'Start'], e[tag + 'Length']]
+    try: d['size'] = [float(v) for v in str(e['DefaultCropSize']).split()[:2]]         # the frame a RAW decodes to, as stored
+    except (KeyError, ValueError): pass
     try:
         w, h, x, y = (float(v) for v in str(e['FocusLocation']).split()[:4])
         if w and h and (x or y): d['af'] = [round(v, 4) for v in POINT[d['ori']](x / w, y / h)]      # where the camera focused, in the upright frame
@@ -244,14 +252,13 @@ def bursts(project=None, gap=None):
     res = []
     for n, b in enumerate(out, 1):
         scored = all('score' in f for f in b)
-        for f in b: f['eff'] = (f.get('score') or 0) * (NONE if f.get('none') else 1)
+        for f in b: f['eff'] = (f.get('score') or 0) * (NONE if f.get('none') else CUT if f.get('cut') else 1)
         top = max(f['eff'] for f in b)
         for f in b:
             f['rel'] = round(f['eff'] / top, 3) if top else None
             f['on'] = 1 if f.get('box') and inside(f.get('af'), f['box'], 0) else None       # c is the AF point and it lies on the subject
             f['flags'] = [k for k, on in (('none', f.get('none')), ('cut', f.get('cut')), ('soft', f['rel'] is not None and f['rel'] < SOFT)) if on]
-        # proposals: whole subjects before ones cut by the frame edge, the sharper first
-        order = sorted(b, key=lambda f: (1 if f.get('cut') else 0, -f['eff'], f['t'])) if scored else b
+        order = sorted(b, key=lambda f: (-f['eff'], f['t'])) if scored else b      # the proposals, best first
         res.append(dict(n=n, ids=[f['id'] for f in b], names=[f['name'] for f in b], t0=b[0]['t'], t1=b[-1]['t'], count=len(b), scored=scored and top > 0,
                         best=[f['id'] for f in order], kept=sum(f['flag'] == 1 for f in b), rejected=sum(f['flag'] == -1 for f in b),
                         frames=[{k: f[k] for k in ('id', 't', 'rel', 'flags', 'box', 'c', 'on', 'flag') if f.get(k) is not None} for f in b]))
