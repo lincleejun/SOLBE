@@ -23,9 +23,8 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 **图库.** 导入 opens a folder browser: jump to a volume, click down into folders or type a path, then import the folder, or click photos (shift-click for a run) to import only those. Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating. `0`–`5` rate, `P` keep, `X` reject, `U` unflag. With a selection: paste an effect, apply a preset, 追色, AI 定片, clear, export. Double-click or Enter opens a photo in 修图.
 
 **修图.**
-- 胶片: all 20 stocks rendered on this photo.
+- 风格: your presets, ten built-in starting points and all 20 stocks, each rendered on this photo as a card. Name and save the current effect at the top; 追色 fits stock and settings to a reference picture.
 - 调整: paper or scanner, then every slider in five groups: 拍摄 (exposure, white balance, diffusion filter), 胶片 (contrast, couplers, grain, halation), 印相, 扫描与锐化, and 成片微调 (shadows, highlights, contrast, saturation, black and white, vignette, straighten). Orange means changed; double-click a name for that stock's default.
-- 预设: 追色 fits stock and settings to a reference picture; save the current effect by name; ten built-in starting points.
 - Histogram with clipping percentages at the top right.
 - Wheel zooms at the pointer, drag pans, double-click toggles fit and 100%. Zoomed in, the full-size render is loaded so grain can be judged.
 - 对比 shows a line with a round handle to drag; hold Space to see only the photo before film. For a RAW file that is a plain decode without the camera's own colour, so it looks flatter than the camera JPEG.
