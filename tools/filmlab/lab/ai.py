@@ -103,7 +103,9 @@ p 里可用的参数路径：
             ids_ = [int(i) for i in op.get('ids', []) if int(i) in known]
             if not ids_: continue
             if op['op'] == 'edit':
-                set_edit(ids_, patch={**(op.get('look') or {}), 'v': 2}); done.append(f'改效果 {len(ids_)} 张')        # the AI only knows the version 2 tools
+                old = [i for i in ids_ if (e := json.loads(asset(i)['edit'] or 'null')) and e.get('v') != 2]        # the AI only knows the version 2 tools
+                set_edit(ids_, patch={**(op.get('look') or {}), 'v': 2}); done.append(f'改效果 {len(ids_)} 张')
+                if old: done.append(f'其中 {len(old)} 张是旧版效果，已换到新引擎，原来“成片微调”里的数值没有带过来')
             elif op['op'] == 'clear': set_edit(ids_, None); done.append(f'去掉效果 {len(ids_)} 张')
             elif op['op'] == 'rate': rate(ids_, op.get('rating'), op.get('flag')); done.append(f'评级 {len(ids_)} 张')
             elif op['op'] == 'select': job['select'] = ids_; done.append(f'选中 {len(ids_)} 张')

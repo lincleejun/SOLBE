@@ -15,6 +15,8 @@ export const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 
 export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.assets.find(a => a.id === id)
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
+// what goes from one photo to another: not the crop, and not a mask drawn for this photo (an object mask's matte)
+export const portable = l => { const r = strip(l); if (r.masks) r.masks = r.masks.filter(m => m.kind !== 'object'); return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
 export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
 // a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made

@@ -1,5 +1,5 @@
 // 修图: opening a photo, the film strip, and how an edit is made, saved and undone.
-import { $, api, byId, el, film, img, lookName, pending, S, strip, tidy, toast, V, v2, viewBox } from './core.js'
+import { $, api, byId, el, film, img, lookName, pending, portable, S, strip, tidy, toast, V, v2, viewBox } from './core.js'
 import { drawHead, drawLib, shown } from './library.js'
 import { drawFoot, drawStage } from './stage.js'
 import { endCrop } from './crop.js'
@@ -51,7 +51,7 @@ export function upgrade() { edit(() => { S.L = tidy({ v: 2, ...S.L }) }, true) }
 export function carry() { const a = byId(S.cur); if (a) a.edit = S.L ? structuredClone(S.L) : null }
 
 $('#undo').onclick = () => { if (!S.undo.length) return; const s = S.undo.pop(); S.L = s ? JSON.parse(s) : null; changed(true) }
-$('#copy').onclick = () => { if (S.L) { S.clip = strip(S.L); toast('已复制效果：' + lookName(S.L)); drawFoot() } }
+$('#copy').onclick = () => { if (S.L) { S.clip = portable(S.L); toast('已复制效果：' + lookName(S.L)); drawFoot() } }
 $('#paste').onclick = () => S.clip && edit(() => { S.L = { ...structuredClone(S.clip), ...(S.L && S.L.crop ? { crop: S.L.crop } : {}) } }, true)
 $('#reset').onclick = () => edit(() => { S.L = null }, true)
 $('#vLib').onclick = () => setView('lib'); $('#vDev').onclick = () => setView('dev')

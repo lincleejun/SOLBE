@@ -146,7 +146,7 @@ def main():
         e = api('/api/engine')
         if as_json: return out(e)
         for x in e.values():
-            print(f"{x['name']:<11} {'有' if x['available'] else '没有'}  {x.get('version') or ''}  {('编译于 ' + x['built']) if x['built'] else ''}\n{'':<11} {x['does']}\n{'':<11} {x['path']}"
+            print(f"{x['name']:<11} {'有' if x['available'] else '不能用' if x.get('version') else '没有'}  {x.get('version') or ''}  {('编译于 ' + x['built']) if x['built'] else ''}\n{'':<11} {x['does']}\n{'':<11} {x['path']}"
                   + (f"\n{'':<11} 设置目录 {x['config']}，{'在运行，pid ' + str(x['pid']) if x['running'] else '用到时启动'}" if x.get('config') and x['available'] else ''))
             if x.get('missing'): print(f"{'':<11} {x['missing']}")
         return
@@ -199,7 +199,7 @@ def main():
             patch = {}; name = opt(rest, '--preset')
             if name:
                 p = next((p for p in s['presets'] + s['builtins'] if p['name'] == name), None) or die(f'没有这个预设：{name}')
-                patch = dict(p['look'])
+                patch = {'v': 1, **p['look']}                 # a whole look: the result has its version
             for k, cast in (('film', str), ('ev', float), ('print', str), ('scanner', str)):
                 v = opt(rest, '--' + k)
                 if v is not None: patch[k] = None if k == 'film' and v in ('none', '无') else cast(v)

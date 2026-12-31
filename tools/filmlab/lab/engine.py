@@ -14,14 +14,26 @@ from .store import BIN, HERE, HOME
 # the fork: a clone of LightCraft beside this repository, branch filmlab-engine (it reads a float TIFF as scene light)
 FORK = HERE.parents[2] / 'lightcraft'
 LC = Path(os.environ.get('LIGHTCRAFT_CLI', FORK / 'target/release/lightcraft-cli'))
-MISSING = (f'没有找到 LightCraft：{LC}。不过胶片的显影和新的调整工具要用它（旧版的胶片效果不受影响）。'
-           f'编译：cd {FORK} && git checkout filmlab-engine && ~/.cargo/bin/cargo build --release -p lightcraft-cli；装在别处就设环境变量 LIGHTCRAFT_CLI。')
+HOW = f'编译：cd {FORK} && git checkout filmlab-engine && ~/.cargo/bin/cargo build --release -p lightcraft-cli；装在别处就设环境变量 LIGHTCRAFT_CLI。'
+FLAG = 'LIGHTCRAFT_SCENE_FLOAT_TIFF'      # the fork's one change: with it set, a float TIFF is scene light, not a finished picture
+CHECKED = {}
+
+
+def problem(lc=LC):
+    """None when LightCraft can be used, else what is wrong and how to build it: not there, or a build without the
+    fork's change (an upstream LightCraft would render every RAW without a film as a finished picture, quietly wrong)"""
+    if not lc.is_file(): return f'没有找到 LightCraft：{lc}。不过胶片的显影和新的调整工具要用它（旧版的胶片效果不受影响）。{HOW}'
+    key = (str(lc), lc.stat().st_mtime_ns)
+    if key not in CHECKED: CHECKED[key] = FLAG.encode() in lc.read_bytes()        # ponytail: the flag's name is looked for in the binary; render a test picture instead if that ever lies
+    return None if CHECKED[key] else f'{lc} 不是 filmlab 的 LightCraft fork（里面没有 {FLAG}），用它显影 RAW 会不对，所以不用。{HOW}'
+
+
 BASE_EV = 0.75          # Apple's linear decode sits this far under where LightCraft's tone map expects it; fitted on three A7 IV files
 SECTIONS = ('light', 'curve', 'color', 'treatment', 'mixer', 'bw_mix', 'grading', 'effects', 'detail', 'vignette')
 SEG_SIDE = 512          # grid of an object mask's matte, as LightCraft stores a segmentation
 
 
-def available(): return LC.is_file()
+def available(): return problem() is None
 
 
 def settings(L):
@@ -96,10 +108,10 @@ class Engine:
     def __init__(self): self.lock, self.p, self.n, self.ids = threading.Lock(), None, 0, {}
 
     def start(self):
-        if not available(): raise ValueError(MISSING)
+        if problem(): raise ValueError(problem())
         HOME.mkdir(parents=True, exist_ok=True)
         # its settings folder is filmlab's own, never the user's LightCraft; no library, so nothing is kept
-        env = {**os.environ, 'LIGHTCRAFT_CONFIG_DIR': str(HOME / 'lightcraft'), 'LIGHTCRAFT_SCENE_FLOAT_TIFF': '1'}
+        env = {**os.environ, 'LIGHTCRAFT_CONFIG_DIR': str(HOME / 'lightcraft'), FLAG: '1'}
         self.p = subprocess.Popen([str(LC), 'mcp', '--compact'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(HOME / 'lightcraft.log', 'a'), env=env, text=True)
         self.ids = {}
         self.rpc('initialize', dict(protocolVersion='2024-11-05', capabilities={}, clientInfo=dict(name='filmlab', version='1')))
@@ -155,10 +167,10 @@ ENGINE = Engine()
 def info():
     """which engines are here, for `filmlab engine` and /api/engine"""
     built = lambda f: time.strftime('%Y-%m-%d %H:%M', time.localtime(f.stat().st_mtime)) if f.is_file() else None
-    lc = available(); alive = bool(ENGINE.p and ENGINE.p.poll() is None); version = None
+    lc = LC.is_file(); alive = bool(ENGINE.p and ENGINE.p.poll() is None); version = None
     if lc:
         try: version = subprocess.run([str(LC), '--version'], capture_output=True, text=True, timeout=10, env={**os.environ, 'LIGHTCRAFT_CONFIG_DIR': str(HOME / 'lightcraft')}).stdout.strip() or None
         except (OSError, subprocess.TimeoutExpired): pass
     return dict(film=dict(name='solbe-film', does='Apple 解码、胶片模拟、成片的裁切和编码', path=str(BIN), available=BIN.is_file(), built=built(BIN)),
-                develop=dict(name='LightCraft', does='不过胶片的显影和全部调整工具', path=str(LC), available=lc, version=version, built=built(LC), running=alive,
-                             pid=ENGINE.p.pid if alive else None, config=str(HOME / 'lightcraft'), base_ev=BASE_EV, missing=None if lc else MISSING))
+                develop=dict(name='LightCraft', does='不过胶片的显影和全部调整工具', path=str(LC), available=available(), version=version, built=built(LC), running=alive,
+                             pid=ENGINE.p.pid if alive else None, config=str(HOME / 'lightcraft'), base_ev=BASE_EV, missing=problem()))

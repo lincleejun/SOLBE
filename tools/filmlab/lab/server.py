@@ -104,6 +104,7 @@ class H(BaseHTTPRequestHandler):
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
                 else:
                     L = look_of(b['look']); L.pop('crop', None)
+                    if L.get('masks'): L['masks'] = [m for m in L['masks'] if m['kind'] != 'object']          # a matte belongs to its photo
                     c.execute('INSERT INTO preset(name, look, created) VALUES(?,?,?)', ((b.get('name') or '').strip() or label(L), json.dumps(L), time.time()))
                 c.commit()
             elif p == '/api/export':
@@ -178,7 +179,7 @@ def main(doc=None):
     a.add_argument('--with-parent', type=int, metavar='PID', help='exit when this process is no longer the daemon\'s parent; the selftest passes its own pid')
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
-    if not engine.available(): print(engine.MISSING, flush=True)          # the daemon still runs: version 1 film edits need only solbe-film
+    if engine.problem(): print(engine.problem(), flush=True)          # the daemon still runs: version 1 film edits need only solbe-film
     atexit.register(engine.ENGINE.stop)
     for port in range(a.port, a.port + 20):
         try: srv = ThreadingHTTPServer(('127.0.0.1', port), H); break

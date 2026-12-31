@@ -115,6 +115,7 @@ for i in ITEMS.values():
     head = i['path'].split('.')[0]
     if 'when' not in i and (head in ('ev', 'mm', 'camera', 'film_render', 'settings', 'enlarger', 'print_render', 'scanner') or i['path'] in ('raw.saturation', 'raw.vibrance')): i['when'] = 'film'
     if head == 'finish' and i['path'] != 'finish.angle': i['when'] = 'v1'
+ITEMS['ev']['label'] = '胶片曝光（进胶片之前）'          # light.exposure is 曝光; this one is the film's own
 LOOK_KEYS = ('ev', 'mm')
 NR = ('raw.colorNoiseReduction', 'raw.luminanceNoiseReduction')
 # DxO PureRAW corrects lens distortion and leaves a black wedge at every edge of its DNG. Measured on 11 files: 9 to 20 px

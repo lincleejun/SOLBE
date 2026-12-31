@@ -55,9 +55,10 @@ def match(ids, ref):
                 one_k, (one_d, one_sc) = min(good.items(), key=lambda kv_: kv_[1][1]); sc = score(both)
                 q, cur = (both, sc) if sc < one_sc else (moved(q, one_k, one_d), one_sc)
             job['done'] = 2 + rnd; bump()
-        set_edit(ids, patch=q)
+        for i in ids:               # the fit replaces the edit, so the distance below is that of the picture it leaves; only the crop stays
+            crop = (json.loads(asset(i)['edit'] or 'null') or {}).get('crop'); set_edit([i], look={**q, **({'crop': crop} if crop else {})})
         job['say'] = (f'最接近参考图的是 {next((f["name"] for f in FILMS if f["id"] == q["film"]), "不过胶片")}。和参考图的差距从 {before:.1f} 降到 {cur:.1f}'
-                      f'（越小越像；只比整体的亮度和色调，不比画面里的具体位置）。已用到 {len(ids)} 张上，可以存成预设。')
+                      f'（越小越像；只比整体的亮度和色调，不比画面里的具体位置）。已用到 {len(ids)} 张上，原来的调整和蒙版换掉了，裁切保留；可以存成预设。')
     except Exception as e: job['failed'].append(str(e)); job['say'] = f'追色没做成：{e}'
     chat(asset(ids[0])['project_id'], 'ai', job['say'])
     job['done'] = job['total']; job['running'] = False; bump()

@@ -33,7 +33,7 @@ tools/filmlab/filmlab engine          # which engines are there
 tools/filmlab/filmlab open            # starts the daemon if needed and opens http://127.0.0.1:8795/
 ```
 
-The fork is a local clone of LightCraft in the folder beside this repository (`lightcraft/`, next to the repository's own folder), branch `filmlab-engine`: upstream `c66014e6` plus one commit that reads a float TIFF as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set. It is never pushed. Without LightCraft the daemon still runs and says what is missing; edits made before it (version 1: a film and 成片微调) render as they always did, new ones need it. `LIGHTCRAFT_CLI` points at a binary elsewhere. LightCraft is started by the daemon when first needed, kept alive, restarted if it dies; its settings folder is `lightcraft/` inside filmlab's own (`FILMLAB_HOME`), never the one of a LightCraft you use yourself.
+The fork is a local clone of LightCraft in the folder beside this repository (`lightcraft/`, next to the repository's own folder), branch `filmlab-engine`: upstream `c66014e6` plus one commit that reads a float TIFF as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set. It is never pushed. A LightCraft without that commit (the upstream one) is refused, because it would develop a RAW as a finished picture. Without LightCraft the daemon still runs and says what is missing; edits made before it (version 1: a film and 成片微调) render as they always did, new ones need it. `LIGHTCRAFT_CLI` points at a binary elsewhere. LightCraft is started by the daemon when first needed, kept alive, restarted if it dies; its settings folder is `lightcraft/` inside filmlab's own (`FILMLAB_HOME`), never the one of a LightCraft you use yourself.
 
 ## How a photo is rendered
 
@@ -42,6 +42,19 @@ Decided by measurement in `studio/research/pipeline.md`.
 1. **Stage 1, `solbe-film`.** Apple's decoder reads the file (white balance and RAW noise reduction happen here). Without a film a RAW is handed on as scene light (a float TIFF, raised 0.75 EV); with a film it goes through the film and paper or scanner exactly as before. Cached per photo, size and stage 1 settings.
 2. **Stage 2, LightCraft.** Every develop tool, the masks and the straighten angle, on scene light without a film and on the developed picture with one. 15 to 60 ms at 1800 px, so these sliders are live. A change to white balance, the film or a film parameter re-runs stage 1 (0.5 to 0.8 s).
 3. **Export only:** `solbe-film --finish` cuts the crop out of LightCraft's full-size 16-bit result, resizes, adds the border, encodes and copies the camera's EXIF.
+
+Where both engines have a tool, one is used:
+
+| Tool | Used | The other one |
+|---|---|---|
+| Exposure | LightCraft `light.exposure` | the film's own exposure `ev`, before the film, only with a film |
+| White balance | Apple's decoder `wb.temp`, `wb.tint` (RAW only) | LightCraft's is not offered |
+| Shadows, highlights, contrast, saturation, vibrance, black and white, vignette | LightCraft | `finish.*` (Core Image) only in version 1 edits; `raw.saturation`, `raw.vibrance` only with a film, before it |
+| Noise reduction | both, at different stages: Apple's at decode (`raw.colorNoiseReduction`, `raw.luminanceNoiseReduction`, on by default), LightCraft's after it (`detail.nr_luminance`, `detail.nr_color`, off by default) | |
+| Sharpening | LightCraft `detail.sharpen_*`, off by default, on top of what Apple's decode does | the scanner's unsharp mask, only with a film |
+| Straighten | LightCraft | `solbe-film` turns the "before" picture of a version 1 edit |
+| Crop, resize, border, encoding | `solbe-film --finish` | LightCraft's crop and export are not used |
+| Grain, halation | the film | LightCraft's grain is not offered |
 
 Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`), `exiftool` for EXIF, `numpy` and `Pillow` for colour matching and the checks, the `claude` CLI for the AI parts. Local only (127.0.0.1). Originals stay where they are and are never written to.
 
@@ -131,14 +144,15 @@ A look (the stored edit, one small JSON per photo), version 2:
 - `p` holds the schema paths. The develop tools are a subset of LightCraft's own settings document, flattened: `light.exposure` is `light.exposure` there, in its units, so nothing is translated and a new tool is one line in `lab/schema.py`. `wb.*` and `raw.*` go to Apple's decoder; the other paths are the film's parameters; `finish.angle` straightens.
 - `masks`: `linear` (`start`, `end`: full at start and beyond, gone at end), `radial` (`center`, `rx`, `ry`, `angle`, `feather`), `luminance` (`lo`, `hi`, `feather`), `object` (`matte`: a greyscale PNG as `filmlab-matte` writes it, or a binary PGM, white = selected, stretched over the uncropped photo; `feather`, `choke`). Each has `invert` and `adjust` (exposure, contrast, highlights, shadows, whites, blacks, temp, tint, texture, clarity, dehaze, saturation, sharpness, noise). All positions are fractions of the uncropped photo.
 - `crop` is a fraction of the straightened frame, cut from the finished picture.
-- A look without `"v"` is version 1, from before LightCraft: `{"film": "kodak_gold_200", "scan": false, "print": "kodak_portra_endura", "ev": 0.3, "mm": 35, "p": {"wb.temp": 300, "finish.shadows": 0.2}}`. It is rendered by `solbe-film` alone, as it always was. A new edit is version 2 unless its first patch uses a `finish.*` control.
+- Copying an effect or saving a preset leaves out the crop and `object` masks (a matte belongs to its photo).
+- A look without `"v"` is version 1, from before LightCraft: `{"film": "kodak_gold_200", "scan": false, "print": "kodak_portra_endura", "ev": 0.3, "mm": 35, "p": {"wb.temp": 300, "finish.shadows": 0.2}}`. It is rendered by `solbe-film` alone, as it always was. A new edit is version 2 unless its first patch uses a `finish.*` control. A whole look laid over an edit (a preset, a pasted effect; the patch says `"v": 1` for an old one) gives an edit of that look's version. The AI knows only the version 2 tools: when it changes a version 1 edit it moves it to version 2 and says so.
 
 ## Where things are, and limits
 
 - `~/Library/Application Support/filmlab/`: `filmlab.db` (projects, ratings, edits, presets, export settings), `daemon.json` (the running daemon), `daemon.log`. `FILMLAB_HOME` moves it.
 - `~/.cache/filmlab/`: previews and the stage 1 hand-offs (`stage1/`, at most four full-size ones of 200 MB), safe to delete.
 - Defaults that differ from the SOLBE app, both adjustable: Adaptation Surface is off (on, deep-blue skies turn purple) and slides use the drum scanner (the minilab scanners rebalance colour by image content).
-- 追色 compares overall brightness and colour statistics, not places in the frame. It is fitted on the first photo and applied to the rest.
+- 追色 compares overall brightness and colour statistics, not places in the frame. It is fitted on the first photo and applied to the rest; it replaces the edit (the crop stays), so the distance it reports is that of the picture it leaves.
 - White balance shift works on RAW files only, and it is Apple's decoder that does it, so moving it takes half a second where the develop tools take a few hundredths.
 - 检查 compares with the photo before film. For a RAW that is the flat decode, darker and paler than the scene, so the cast rule counts only a change of hue (the owner's rule also counts more of the same hue) and brighter-than-before is never a warning. `filmlab export` prints the photos with a problem and exports them anyway; `--no-check` skips the check.
 - RAW noise reduction is on unless the edit sets it: colour 0.5 always, luminance 0.3 from ISO 800 (0 below), decided per photo when it is rendered and never written into the edit, a preset or a pasted effect. The image before film gets the same. 亮度降噪 stops at 0.6. An edit saved with the old single `raw.noiseReduction` keeps that value for both. On a DxO DNG the decoder has no noise reduction, so the sliders do nothing there.

@@ -221,6 +221,7 @@ def develop(a, L, out, size='full', p3=False, **export):
 def preview(a, L, size, angle=0):
     """angle only matters without a look: the reference image turned to line up with a straightened edit"""
     src = Path(a['path']); st = src.stat(); au = auto(a); v2 = bool(L) and L.get('v') == 2
+    if v2: au = dict(au, mattes=[Path(m['matte']).stat().st_mtime_ns for m in L.get('masks', []) if m['kind'] == 'object' and Path(m['matte']).is_file()])     # a matte made again is another picture
     name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name
     with lock: one = busy.setdefault(out, threading.Lock())
@@ -256,6 +257,7 @@ def set_edit(ids, look=None, patch=None):
             # a new edit is version 2; one that uses the finishing controls from before LightCraft stays version 1 and renders as it always did
             if 'v' not in q and not cur and not any(ITEMS.get(k, {}).get('when') == 'v1' for k in q['p']): q['v'] = 2
             if 'film' in patch and patch['film'] in (None, '', 'none'): q['v'] = 2             # only version 2 can do without a film
+            if q.get('v') != 2: q.pop('v', None)                                               # "v": 1 in a patch: a whole version 1 look (a preset, a pasted effect) laid over the edit
             if 'film' in patch and patch['film'] != cur.get('film'):            # another stock: its own paper and scanner unless given
                 for k in ('print', 'scanner', 'scan'):
                     if k not in patch: q.pop(k, None)

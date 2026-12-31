@@ -56,6 +56,19 @@ class Pic:
     def row(self, y): return self.crop(0, y, self.w, 1)
 
 
+def write_grey_png(path, w, h, px):
+    """8-bit greyscale, the rows filtered in turn with each of PNG's five filters, as an encoder like ImageIO's does"""
+    def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    rows, prev = b'', bytes(w)
+    for y in range(h):
+        line = px[y * w:(y + 1) * w]; f = y % 5; out = bytearray(w)
+        for x in range(w):
+            a, b, c = line[x - 1] if x else 0, prev[x], prev[x - 1] if x else 0; q = a + b - c
+            out[x] = (line[x] - (0, a, b, (a + b) >> 1, a if abs(q - a) <= abs(q - b) and abs(q - a) <= abs(q - c) else b if abs(q - b) <= abs(q - c) else c)[f]) & 255
+        rows += bytes([f]) + out; prev = line
+    Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 0, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
 def read_png(path):
     """8 or 16 bit, grey or RGB, with or without alpha, not interlaced"""
     b = Path(path).read_bytes(); ok(b[:8] == b'\x89PNG\r\n\x1a\n', f'{path} is not a PNG'); i, idat = 8, b''
@@ -303,6 +316,9 @@ def presets():
     s = call('/api/preset', dict(name='selftest', look=dict(film=FILM, crop=[.2, .2, .5, .5], p={'finish.contrast': 1.1})))
     p = s['presets'][-1]; ok(len(s['presets']) == n + 1 and p['name'] == 'selftest' and 'crop' not in p['look'] and p['look']['p']['finish.contrast'] == 1.1, f'saved preset: {p}')
     ok(len(call('/api/preset', dict(id=p['id'], delete=True))['presets']) == n, 'the preset was not deleted')
+    s = call('/api/preset', dict(name='selftest 2', look=dict(v=2, film=None, crop=[.2, .2, .5, .5], masks=[dict(kind='object', matte='/x.png', adjust=dict(exposure=1)), dict(kind='linear', start=[.5, 0], end=[.5, .5], adjust=dict(exposure=-1))])))
+    p = s['presets'][-1]; ok([m['kind'] for m in p['look']['masks']] == ['linear'] and 'crop' not in p['look'], f'a preset should not carry the crop or a mask drawn for one photo: {p}')
+    call('/api/preset', dict(id=p['id'], delete=True))
 
 
 @check
@@ -670,7 +686,7 @@ def matte_agrees_with_the_stored_eagle_box():
 def lightcraft():
     """the engine report; a check that needs LightCraft is skipped with one clear line when it is not built"""
     e = call('/api/engine')['develop']
-    if not e['available']: raise Skip(f'LightCraft is not built at {e["path"]} (`filmlab engine` says how to build it)')
+    if not e['available']: raise Skip(f'LightCraft cannot be used ({e["path"]} is not built, or is not filmlab\'s fork; `filmlab engine` says which and how to build it)')
     return e
 
 
@@ -708,6 +724,10 @@ def engines_are_reported():
     d = e['develop']; ok(d['path'] and d['config'].startswith(str(T.dir / 'home')), f'LightCraft must keep its settings inside FILMLAB_HOME, got {d["config"]}')
     ok((d['missing'] is None) == d['available'] and (s['lightcraft'] is None) == d['available'], 'the engine report and the state disagree on whether LightCraft is there')
     ok(d['available'] or 'cargo build' in d['missing'], f'the message for a missing LightCraft does not say how to build it: {d["missing"]}')
+    sys.path.insert(0, str(HERE)); from lab.engine import FLAG, problem             # a LightCraft without the fork's change must be refused: it would develop a RAW as a finished picture
+    fake = T.dir / 'upstream-lightcraft-cli'; fake.write_bytes(b'#!/bin/sh\necho lightcraft-cli 0.11.0\n'); why = problem(fake) or ''
+    ok(FLAG in why and 'cargo build' in why, f'a LightCraft build without {FLAG} should be refused with the reason, got: {why!r}')
+    fake.write_bytes(b'... ' + FLAG.encode() + b' ...'); ok(problem(fake) is None, 'a build that has the flag was refused')
     return f'LightCraft {d["version"]}' if d['available'] else 'LightCraft is not built'
 
 
@@ -748,6 +768,11 @@ def version_2_looks_are_canonical():
     ok(ea == dict(v=2, film=None, p={'light.contrast': 10}), f'a first patch without a film should make a version 2 look: {ea}'); ok('v' not in eb and eb['p']['finish.shadows'] == .2, f'a first patch with an old finishing control should stay version 1: {eb}')
     call('/api/edit', dict(ids=[b], patch=dict(film=None))); eb = asset(b)['edit']; ok(eb == dict(v=2, film=None, p={}), f'"no film" on a version 1 edit: {eb}')
     call('/api/edit', dict(ids=[a], patch=dict(film='kodak_gold_200'))); ea = asset(a)['edit']; ok(ea['v'] == 2 and ea['film'] == 'kodak_gold_200' and ea['p']['light.contrast'] == 10, f'a film patched onto a version 2 edit: {ea}')
+    # a whole version 1 look (a preset or a pasted effect says "v": 1) laid over a version 2 edit gives that look, and the other way round
+    call('/api/edit', dict(ids=[a], patch=dict(v=1, film=FILM, scan=False, ev=0, mm=35, p={'finish.bw': True}))); ea = asset(a)['edit']
+    ok('v' not in ea and ea['p']['finish.bw'] is True and 'light.contrast' not in ea['p'], f'a version 1 look laid over a version 2 edit should give a version 1 edit: {ea}')
+    call('/api/edit', dict(ids=[a], patch=dict(v=2, film=None, p={'treatment': 'bw'}))); ea = asset(a)['edit']
+    ok(ea == dict(v=2, film=None, p={'treatment': 'bw'}), f'a version 2 look laid over a version 1 edit should give a version 2 edit without the old finishing values: {ea}')
     d = call('/api/defaults?look=' + urllib.parse.quote(json.dumps(dev())))
     ok(d['light.exposure'] == 0 and d['curve.master'] == [] and d['treatment'] == 'color' and d['grading.blending'] == 50 and d['film_render.density_curve_gamma'] is None, f'defaults of a look without a film: {d}')
     s = call('/api/state'); paths = {i['path'] for g in s['schema'] for i in g['items']}; hsl = [i for g in s['schema'] for i in g['items'] if i['path'].startswith('mixer.')]
@@ -820,8 +845,13 @@ def masks_change_their_part():
     matte = T.dir / 'matte.pgm'; matte.write_bytes(b'P5\n40 20\n255\n' + b''.join(bytes([255] * 20 + [0] * 20) for _ in range(20)))          # the left half, drawn elsewhere
     obj = shot(a, dev(masks=[dict(kind='object', matte=str(matte), adjust=dict(exposure=-2))]))
     ok(L(left(obj)) < L(left(base)) - .05 and abs(L(right(obj)) - L(right(base))) < .01, 'an object mask from a matte file of the left half should darken the left half only')
-    png = T.dir / 'matte.png'; write_png(png, 40, 20, b''.join(bytes([0] * 60 + [255] * 60) for _ in range(20)))              # the right half, as a PNG; read as its first channel
-    q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(png), adjust=dict(exposure=1))]))))
+    soft = lambda x: 255 if x < 18 else 0 if x > 22 else 255 - (x - 18) * 51                    # the left half with a soft edge, so the PNG's filters have something to undo
+    png = T.dir / 'matte.png'; write_grey_png(png, 40, 25, bytes(soft(x) for _ in range(25) for x in range(40))); look_png = dev(masks=[dict(kind='object', matte=str(png), adjust=dict(exposure=-2))])
+    one = shot(a, look_png); ok(L(left(one)) < L(left(base)) - .05 and abs(L(right(one)) - L(right(base))) < .01, 'an object mask from a greyscale PNG (as filmlab-matte writes it) should darken the left half only')
+    time.sleep(.01); write_grey_png(png, 40, 25, bytes(255 - soft(x) for _ in range(25) for x in range(40))); two = shot(a, look_png)       # the same file made again, now the right half
+    ok(L(right(two)) < L(right(base)) - .05 and abs(L(left(two)) - L(left(base))) < .01, 'a matte written again at the same path should give a new render, not the cached one')
+    rgb = T.dir / 'matte-rgb.png'; write_png(rgb, 40, 20, bytes(40 * 20 * 3))
+    q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(rgb), adjust=dict(exposure=1))]))))
     ok('灰度' in refused('/img?' + q), 'a colour PNG as a matte should be refused with the reason')
     q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(T.dir / 'none.pgm'), adjust=dict(exposure=1))]))))
     ok('找不到蒙版文件' in refused('/img?' + q), 'a missing matte file was not reported')

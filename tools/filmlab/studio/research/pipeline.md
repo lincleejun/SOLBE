@@ -26,7 +26,7 @@ original ─ solbe-film (Apple's decoder: white balance, RAW noise reduction)
 |---|---:|---:|
 | DSC05735 Half Dome | ΔE 15.2, ΔL +14.4 | **ΔE 5.0, ΔL +0.6** |
 | _DSC5416 portrait | **ΔE 6.5**, ΔL +4.3 | ΔE 8.5, ΔL −1.3 |
-| DSC00176 eagle, DxO DNG | ΔE 9.0, ΔL +7.7 | **ΔE 2.8, ΔL +0.9** |
+| DSC00176 eagle, DxO DNG (before the merge, see below) | ΔE 9.0, ΔL +7.7 | **ΔE 2.8, ΔL +0.9** |
 
 - Order 2 needs one constant: Apple's linear decode sits 0.75 EV under where LightCraft's tone map expects it. With +0.75 EV all three land within 1.3 L of the accepted finals with the recipes' numbers untouched (at 0, +0.5 and +1.0 EV Half Dome is ΔL −9.2, −2.8, +4.1). The constant was fitted on these three A7 IV files (two ARW, one DxO DNG); another camera may want another value. It is `BASE_EV` in `lab/engine.py`.
 - LightCraft's own decode fits a tone curve to each file's embedded JPEG, so its error is not a constant (+14, +4, +8): Half Dome comes out bright with a pale sky, which is what the engine research had to tune away by hand.
@@ -36,14 +36,14 @@ original ─ solbe-film (Apple's decoder: white balance, RAW noise reduction)
 
 **3. Sony HIF and HEIC.** `DSC05735.HIF` → `solbe-film --no-film` → 16-bit TIFF → LightCraft as a finished picture: ΔE 0.5 against `sips`' conversion of the same file, and the tools move it. No fork code. LightCraft itself cannot open HIF.
 
-**4. Speed**, 1800 px, warm, one `lightcraft-cli mcp` process, each number = merge the whole settings document + render + JPEG:
+**4. Speed**, 1800 px, warm (the half second holds for LightCraft's tools; white balance, RAW noise reduction and the film are stage 1), one `lightcraft-cli mcp` process, each number = merge the whole settings document + render + JPEG:
 
 | | time |
 |---|---:|
 | Tool change (exposure, shadows, clarity, curve, HSL) | 15–25 ms; dehaze 56 ms |
 | Another photo whose stage 1 is cached | 25 ms |
 | Stage 1 without film (also a white-balance change) | 0.45–0.6 s |
-| Stage 1 with film (a film or film-parameter change) | 0.8 s, as today |
+| Stage 1 with film (a film or film-parameter change) | 0.8 s, as today; 0.65–1.0 s through the daemon with LightCraft's pass |
 | Full size 33 MP: stage 1 / tool change / 16-bit TIFF out / `--finish` to JPEG | 0.75 s / 0.22 s / 1.1 s / 0.9 s |
 
 LightCraft's memory stayed near 200 MB over 30 photos at 1800 px and reached 2.2 GB with one full-size frame loaded.

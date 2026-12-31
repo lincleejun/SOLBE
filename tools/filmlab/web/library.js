@@ -56,7 +56,7 @@ export function drawHead() {
 $('#selbar').onclick = async e => {
   const act = e.target.dataset.act, ids = targets(); if (!act) return
   if (act === 'none') { S.sel.clear(); return drawSel() }
-  if (act === 'paste') { if (!S.clip) return toast('先在修图里复制一个效果（⌘C）'); await call('/api/edit', { ids, patch: S.clip }) }
+  if (act === 'paste') { if (!S.clip) return toast('先在修图里复制一个效果（⌘C）'); await call('/api/edit', { ids, patch: { v: 1, ...S.clip } }) }
   if (act === 'clear') await call('/api/edit', { ids, look: null })
   if (act === 'pick' || act === 'rej') await call('/api/rate', { ids, flag: act === 'pick' ? 1 : -1 })
   if (act === 'remove') { await call('/api/remove', { ids }); S.sel.clear() }
@@ -64,6 +64,6 @@ $('#selbar').onclick = async e => {
   if (act === 'match') return browse('ref')
   drawLib()
 }
-$('#selPreset').onchange = async e => { const v = e.target.value, p = v[0] === 'b' ? S.st.builtins[+v.slice(1)] : S.st.presets.find(p => p.id === +v); if (!p) return; await call('/api/edit', { ids: targets(), patch: p.look }); drawLib() }
+$('#selPreset').onchange = async e => { const v = e.target.value, p = v[0] === 'b' ? S.st.builtins[+v.slice(1)] : S.st.presets.find(p => p.id === +v); if (!p) return; await call('/api/edit', { ids: targets(), patch: { v: 1, ...p.look } }); drawLib() }      // a whole look: the result has its version
 for (const id of ['fRating', 'fFlag', 'fEdit', 'fSort']) $('#' + id).onchange = () => S.view === 'lib' ? drawLib() : drawStrip()
 $('#fText').oninput = () => S.view === 'lib' ? drawLib() : drawStrip()
