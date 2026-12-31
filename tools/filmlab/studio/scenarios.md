@@ -6,15 +6,15 @@ Real material: `/Volumes/Media/bird-todo/` (14,135 frames in dated folders; `202
 
 | # | Scenario | State |
 |---|---|---|
-| S1 | **Cull a day's shoot.** Import 2,248 frames, see them grouped by burst, get the sharpest frame of each burst proposed, compare neighbours at 100% on the eye, keep one or two per burst, reject the rest, in minutes not hours. | tried 2026-12-31: cannot be done, see C1 to C6 |
-| S2 | **One click for the keepers.** Select the 150 keepers, one action: denoise where needed, a natural look that suits each photo, crop that gives the subject room, level, checks pass, export. No questions asked; a report of what it was unsure about. Runs on Haiku or Sonnet. | waits for the new engine |
-| S3 | **Rescue a dark subject.** The backlit eagle: lift the bird, hold the sky, keep it from looking cut out, clean noise. Target: the accepted final of DSC00176. | waits for masks in the engine |
+| S1 | **Cull a day's shoot.** Import 2,248 frames, see them grouped by burst, get the sharpest frame of each burst proposed, compare neighbours at 100% on the eye, keep one or two per burst, reject the rest, in minutes not hours. | built 2026-12-31 (bursts, focus score, compare, keys); proposals rank by sharpness only, about a quarter need another frame for pose; see wave 4 |
+| S2 | **One click for the keepers.** Select the 150 keepers, one action: denoise where needed, a natural look that suits each photo, crop that gives the subject room, level, checks pass, export. No questions asked; a report of what it was unsure about. Runs on Haiku or Sonnet. | built 2026-12-31 (no model, 0.95 s a photo); on the 24 accepted: 13 ready, 9 acceptable but worse, 2 wrong; birds come out darker than accepted; see wave 4 |
+| S3 | **Rescue a dark subject.** The backlit eagle: lift the bird, hold the sky, keep it from looking cut out, clean noise. Target: the accepted final of DSC00176. | works on a dark bird against a plain ground (eagle, no rim); fails with twigs in front (night heron) and loses skin detail on the portrait |
 | S4 | **One look across a series.** Twelve frames of one scene: grade one, sync to the rest, each keeping its own crop and getting its own exposure nudge so the set matches. | not tried |
 | S5 | **Reframe for delivery.** A small bird in a big frame: subject-aware crops at 3:2, 16:9, 4:5 and 1:1 in one go, each checked for a cut subject. | not tried |
 | S6 | **A black-and-white set.** Pick frames with strong shapes, high-key and low-key versions with a full range of tones, channel mix to separate the bird from the ground. | not tried |
 | S7 | **Competition entry.** Global adjustments only, nothing removed, sRGB, long edge 4000, EXIF kept, and a written record of every adjustment per file. | not tried |
 | S8 | **Clean a sky.** Find sensor dust and insects in a clear sky, show them, remove the chosen ones, say what was removed. | not tried |
-| S9 | **Three directions, pick one.** For a hero frame: natural, low-key and black and white side by side, keep one, without losing the others. | not tried |
+| S9 | **Three directions, pick one.** For a hero frame: natural, low-key and black and white side by side, keep one, without losing the others. | built 2026-12-31 (versions on a photo, side by side); not yet run by the lead |
 | S10 | **A delivery page.** The finished set as a local page: before and after, titles, species from the photographer's own tools, ready to send. | not tried |
 
 ## S1 tried on `2026-12-12` (2,248 ARW)
@@ -29,3 +29,14 @@ What worked: import took seconds, the state for 2,248 photos is 866 KB and loads
 | C4 | No compare view: two or four frames side by side, zoomed to the same spot, moving together. |
 | C5 | No fast keyboard flow: keep, reject, next burst, "keep this, reject the rest of the burst". |
 | C6 | No way to see what a burst is about at a glance (count, time span, best frame). |
+
+## State after wave 3 (2026-12-31)
+
+In the tool now: LightCraft as the develop engine with solbe-film as decoder and optional film; masks (subject, person, background, sky, linear, radial, luminance) from the page, CLI and AI; DxO denoise as a background job with source switch and frame mapping; one decode baseline for a RAW and its DxO DNG; one-click output; culling by burst; checks; per-channel curve, HSL grid, grading wheels, number fields, clipping overlay, white-balance picker, versions, side by side; `filmlab selftest` (about 70 s) as the gate.
+
+Open, by scenario:
+- S1: no eye, blink or head-direction judgement; a burst that is soft throughout is not marked; one subject in one pose spread over several bursts; 14,000 frames would be slow in the flat grid.
+- S2: birds darker than accepted; no room left in the direction the subject faces; never proposes black and white, low-key or high-key; flagged photos have no mark in the grid; DxO is offered, not woven in; not re-measured after the baseline and check recalibration.
+- S3: twigs in front of a bird are lifted with it; skin loses texture under a person mask; linear and radial masks have no handles; with a film on, mask exposure coarsens grain.
+- S4, S5, S6, S7, S8, S10: not built.
+- Tool: white balance still takes half a second (needs a decoder that stays alive); the import dialog opens on the home folder with "include subfolders" ticked; an export with a missing photo hangs its job; every slider step is its own undo entry; DxO adds its output to an open Lightroom catalogue.
