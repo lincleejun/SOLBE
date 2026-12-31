@@ -16,6 +16,8 @@ export function open(id) {
   flush(); endCrop(false); S.cur = id; S.sel = new Set([id]); S.anchor = id
   if (S.view !== 'dev') { S.view = 'dev'; $('#lib').hidden = true; $('#dev').hidden = false }
   const a = byId(id); S.L = a.edit ? structuredClone(a.edit) : null; S.undo = []; V.z = 1; V.x = V.y = 0; clearTimeout(S.fullT)
+  const auto = S.st.auto[id]            // 一键出图 is one undo step: ⌘Z here brings back what the photo had before it
+  if (auto && JSON.stringify(auto.look) === JSON.stringify(a.edit)) S.undo = [auto.prev ? JSON.stringify(auto.prev) : null]
   drawHead(); drawStrip(); drawStage(); drawFoot(); loadDefs().then(() => S.cur === id && drawDev())      // the picture first; the sliders need the stock's defaults
 }
 export async function loadDefs() { if (!S.L) { S.defs = {}; return } try { S.defs = await api('/api/defaults?id=' + S.cur + '&look=' + encodeURIComponent(JSON.stringify(strip(S.L)))) } catch (e) { toast(e.message) } }
@@ -37,7 +39,10 @@ function changed(structural) {
 export function flush() {
   if (S.saveT == null) return; clearTimeout(S.saveT); S.saveT = null
   const a = byId(S.cur); if (!a) return
-  return api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
+  return api('/api/edit', { ids: [a.id], look: a.edit, k: a.key }).then(s => { const n = s.assets.find(x => x.id === a.id)
+    // the photo's source changed while this edit was on its way (its denoised DNG arrived): the daemon moved the crop and masks to the new frame, take its version
+    if (n && n.key !== a.key) { S.st = s; if (S.cur === a.id && S.view === 'dev') { S.L = n.edit ? structuredClone(n.edit) : null; S.undo = []; loadDefs().then(drawDev) } return }
+    S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
 }
 export function edit(fn, structural) { S.undo.push(S.L ? JSON.stringify(S.L) : null); if (S.undo.length > 60) S.undo.shift(); fn(); changed(structural) }
 // another stock, or none (id null: only version 2 can do without); the adjustments, masks and crop stay

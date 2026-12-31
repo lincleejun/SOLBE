@@ -3,6 +3,8 @@ import { $, $$, api, byId, call, el, film, img, lookName, orig, S, stars, toast,
 import { carry, edit } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
+import { drawDn } from './denoise.js'
+import { maskDown, showQ } from './tab-masks.js'
 
 export function layout() {
   const full = $('#stage').getBoundingClientRect(), side = V.side && !S.cropping, s = { width: side ? full.width / 2 : full.width, height: full.height }          // side by side: each picture has half the stage
@@ -38,7 +40,7 @@ function load(a, url, full) {
   big.src = url
 }
 export function drawStage() {
-  const a = byId(S.cur), after = $('#after'), url = img(S.cur, S.L, 'lg')
+  const a = byId(S.cur), after = $('#after'), url = img(S.cur, S.L, 'lg') + showQ()
   if (after.dataset.want !== url) {
     if (after.dataset.photo !== String(S.cur)) { after.removeAttribute('src'); after.src = img(S.cur, a.edit); delete after.dataset.full }
     after.dataset.photo = S.cur; after.dataset.want = url; load(after, url)
@@ -55,7 +57,7 @@ export function drawFoot() {
   $('#rate').replaceChildren(...stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(() => { carry(); drawFoot() })).childNodes)
   $('#undo').disabled = !S.undo.length; $('#paste').disabled = !S.clip; $('#reset').disabled = !S.L; $('#cropBtn').disabled = !S.L; $('#copy').disabled = !S.L
   $('#split').classList.toggle('on', V.split > 0 && V.split < 1); $('#side').classList.toggle('on', !!V.side)
-  $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping
+  $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping; drawDn()
   $('#wbBtn').disabled = !a.raw || !S.L && !!S.st.lightcraft; $('#wbBtn').classList.toggle('on', S.picking); $('#stage').classList.toggle('pick', S.picking)
 }
 
@@ -70,6 +72,7 @@ export function drag(e, move, done) { e.preventDefault(); const mv = ev => move(
 $('#stage').addEventListener('pointerdown', e => {
   if (e.target.closest('#knob')) { const r = () => $('#frame').getBoundingClientRect(); return drag(e, ev => { V.split = Math.min(Math.max((ev.clientX - r().left) / r().width, .001), .999); layout() }) }
   if (S.cropping) return cropDown(e)
+  if (maskDown(e)) return                 // a mask is being picked or placed on the picture
   if (S.picking) return wbPick(e)
   const x0 = e.clientX - V.x, y0 = e.clientY - V.y; $('#stage').classList.add('pan')
   drag(e, ev => { V.x = ev.clientX - x0; V.y = ev.clientY - y0; layout() }, () => $('#stage').classList.remove('pan'))

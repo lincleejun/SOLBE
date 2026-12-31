@@ -128,10 +128,25 @@ NR = ('raw.colorNoiseReduction', 'raw.luminanceNoiseReduction')
 DXO_TRIM = 48
 SURFACE = 'settings.apply_hanatos2025_adaptation_surface'
 ANGLE = 'finish.angle'
-# what a mask may change (LightCraft's mask adjustments, its units) and the mask kinds filmlab stores
-MASK_ADJUST = dict(exposure=(-4, 4), contrast=(-100, 100), highlights=(-100, 100), shadows=(-100, 100), whites=(-100, 100), blacks=(-100, 100), temp=(-100, 100),
-                   tint=(-100, 100), texture=(-100, 100), clarity=(-100, 100), dehaze=(-100, 100), saturation=(-100, 100), sharpness=(-100, 100), noise=(-100, 100))
-MASK_KINDS = ('linear', 'radial', 'luminance', 'object')
+# ---- masks: local adjustments (lab/masks.py). One table for the page's sliders, the clamp and what the AI may set.
+# adjust: what a mask may change, LightCraft's own local adjustments in its units; each one is seen to move its part of a picture in the selftest.
+# kinds: tool = which matte filmlab-matte makes for it, choke = how far its soft edge is pulled inside the outline (fraction of the long edge,
+# the matte tool's defaults), algo = the method and its version, kept in the recipe.
+def _a(key, label, lo=-100, hi=100, step=1): return dict(key=key, label=label, min=lo, max=hi, step=step)
+MASKS = dict(
+    adjust=[_a('exposure', '曝光', -4, 4, .05), _a('contrast', '对比度'), _a('highlights', '高光'), _a('shadows', '阴影'), _a('whites', '白色'), _a('blacks', '黑色'),
+            _a('saturation', '饱和度'), _a('temp', '色温（+ 暖）'), _a('tint', '色调（+ 洋红）'), _a('texture', '纹理'), _a('clarity', '清晰度'), _a('dehaze', '去朦胧'),
+            _a('sharpness', '锐化'), _a('noise', '降噪')],
+    kinds=[dict(kind='subject', label='主体', tool='subject', choke=.0013, algo='vision-fg-2pass/1'),
+           dict(kind='person', label='人物', tool='person', choke=.0006, algo='vision-person-2pass/1'),
+           dict(kind='background', label='背景', tool='subject', choke=.0013, algo='vision-fg-2pass/1'),
+           dict(kind='sky', label='天空', tool='sky', choke=0, algo='sky-topfill/1'),
+           dict(kind='linear', label='线性渐变'), dict(kind='radial', label='径向'), dict(kind='luminance', label='亮度范围'),
+           dict(kind='object', label='外部蒙版')],                # a matte file made elsewhere: the API only
+    # the owner's rule (fineart-retouch, preference.md 三): the subject must not look pasted in
+    exposure_note='接受过的成片里主体多在 +0.25 档，逆光、背景简单时到 +0.75。', cutout_stops=1)
+MASK_ADJUST = {i['key']: (i['min'], i['max']) for i in MASKS['adjust']}
+MASK_KINDS = MASKS['kinds']
 
 
 # starting points shipped with the tool; my own recipes, to be judged by eye. The first three use no film.

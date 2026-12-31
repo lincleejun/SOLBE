@@ -13,17 +13,25 @@ export const S = {
   picking: false,                             // the white-balance picker is waiting for a click on the picture
   cropping: null,                             // { box } while the crop tool is open
   checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
+  byBurst: false, open: new Set(), cmp: null, // 图库 grouped by burst; bursts opened by hand (their n); the compare view while it is up
+  cmpN: 2,                                    // frames side by side in the compare view
+  posting: 0,                                 // culling flags on their way to the daemon: the page already shows them
 }
 export const V = { z: 1, x: 0, y: 0, split: 0, side: false, ar: 1.5 }          // zoom, pan, where the compare line is (0 = off), side by side, the photo's shape
 
 export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.assets.find(a => a.id === id)
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
-// what goes from one photo to another: not the crop, and not a mask drawn for this photo (an object mask's matte)
-export const portable = l => { const r = strip(l); if (r.masks) r.masks = r.masks.filter(m => m.kind !== 'object'); return r }
+// what goes from one photo to another: not the crop, and only the masks that find their own place on each photo (the same rule as travels() in lab/masks.py):
+// a pick point, a gradient or an ellipse placed by hand and a matte file stay; a sky must earn its confidence again
+export const portable = l => { const r = strip(l), tool = m => S.st.masks.kinds.find(k => k.kind === m.kind).tool
+  if (r.masks) { r.masks = r.masks.filter(m => tool(m) && !m.pick || m.kind === 'luminance').map(({ confirmed, ...m }) => m); if (!r.masks.length) delete r.masks } return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
 // what a preview is rendered from: the look without its crop, unless a vignette sits on that crop (lab/engine.py vignetted)
 const pic = l => l.v === 2 && l.crop && l.p['vignette.amount'] ? l : strip(l)
-export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(pic(look))) : 'default'}`      // no look: the default develop
+// a photo without an edit: its thumbnail is the camera's own picture (look=emb), not a develop, because thousands of them must be there at once;
+// anything larger is its default develop, which is what 修图 shows, what the compare view takes as "before" and what the checks measure against
+export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(pic(look))) : size === 'sm' ? 'emb' : 'default'}`
+export const emb = (a, size) => `/img?id=${a.id}&k=${a.key}&size=${size}&look=emb`
 // a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
 export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0

@@ -5,7 +5,7 @@ from pathlib import Path
 from .export import export
 from .library import state
 from .looks import look_of, parallel, preview, reference, set_edit
-from .schema import ITEMS, LOOK_KEYS, SCANNERS
+from .schema import ITEMS, LOOK_KEYS, MASKS, SCANNERS
 from .store import FILMS, JOB, PAPERS, asset, bump, chat, db, export_settings, rate, row
 
 
@@ -30,6 +30,25 @@ def knobs():
         return '，可选 ' + '/'.join(str(o[0]) for o in i['options'])
     return [f'- {i["path"]}: {i["label"]}{how(i)}' + ('（有胶片才起作用）' if i.get('when') in ('film', 'print', 'scan') else '')
             for i in ITEMS.values() if i['path'] not in LOOK_KEYS and i.get('when') != 'v1']
+
+
+def mask_knobs():
+    """how an AI plan writes local adjustments, from the same table as the page's mask sliders"""
+    where = dict(subject='主体（鸟、动物、物体，自动识别）', person='人物（自动识别）', background='背景（主体以外的全部）', sky='天空（自动识别；没把握时软件不会启用，并会告诉用户）',
+                 linear='线性渐变，要写 "start":[x,y]（这里是全量）和 "end":[x,y]（到这里减为 0），坐标是整幅画面的 0 到 1，左上角是 [0,0]',
+                 radial='径向，要写 "center":[x,y]、"rx"、"ry"（半径，占画面长边的比例）；加 "invert":true 就作用在椭圆外面', luminance='亮度范围，要写 "lo"、"hi"（0 到 1）')
+    return (['look 里的 "masks" 是局部调整的列表，每项是 {"kind": "<类型>", "adjust": {"<项>": 值}}。类型：'] + [f'- {k}: {v}' for k, v in where.items()]
+            + ['adjust 里可用的项：' + '；'.join(f'{i["key"]} {i["label"]} {i["min"]} 到 {i["max"]}' for i in MASKS['adjust']),
+               'masks 给的是整个列表：要加一个或改一个，就把表里这张照片现有的 masks 原样带上再改；不提局部调整时不要写 masks 这个键。'
+               f'{MASKS["exposure_note"]}主体和背景的曝光差超过 {MASKS["cutout_stops"]} 档容易像贴上去的，没有特别的理由不要超过。'])
+
+
+def plan_masks(new, cur):
+    """the mask list an AI plan sends, as one photo may take it: a pick point and a sky's confirmation belong to the photo they were
+    made on, so they stay only where this photo's own masks (cur) already have them. A plan for several photos, or one that copies
+    what it read in another row, cannot confirm a sky nobody looked at."""
+    cur = cur or []; picks = [(m['kind'], m['pick']) for m in cur if m.get('pick')]; sure = any(m['kind'] == 'sky' and m.get('confirmed') for m in cur)
+    return [{k: v for k, v in m.items() if not (k == 'pick' and (m.get('kind'), [round(float(x), 4) for x in v]) not in picks or k == 'confirmed' and not sure)} for m in new if isinstance(m, dict)]
 
 
 def recommend(a):
@@ -76,6 +95,7 @@ def instruct(text, ids, project):
         parallel(shoot, [a for a in rows if a['id'] in look_at])
         table = '\n'.join(json.dumps(dict(id=a['id'], name=a['name'], date=a['meta'].get('date'), camera=a['meta'].get('camera'), mm=a['meta'].get('mm'),
                           iso=a['meta'].get('iso'), rating=a['rating'], flag=a['flag'], film=(a['edit'] or {}).get('film'), p=(a['edit'] or {}).get('p') or None,
+                          masks=(a['edit'] or {}).get('masks') or None,
                           preview=shots.get(a['id'])), ensure_ascii=False) for a in rows[:400])
         told = '\n'.join(('用户：' if m['role'] == 'user' else '你：') + m['text'] for m in earlier)
         r = claude(f'''你在操作一个修图软件，和用户是连续对话。照片先显影再调整，胶片是可选的一步风格（film 为 null 就是不过胶片，用户没提胶片就不要加）。{"之前几轮：" + chr(10) + told + chr(10) if told else ""}用户现在说：「{text}」
@@ -85,9 +105,10 @@ def instruct(text, ids, project):
 
 可用胶片：{", ".join(f["id"] + ("(反转片)" if f["positive"] else "") for f in FILMS)}
 相纸：{", ".join(p["id"] for p in PAPERS)}；扫描仪：{", ".join(SCANNERS)}
-look 的写法：{{"film": "..." 或 null, "ev": 0.3（胶片的曝光，有胶片才有）, "mm": 35, "scan": false, "print": "...", "scanner": "...", "p": {{"<参数路径>": 值}}}}，只写要改的键，其余保持原样。
+look 的写法：{{"film": "..." 或 null, "ev": 0.3（胶片的曝光，有胶片才有）, "mm": 35, "scan": false, "print": "...", "scanner": "...", "p": {{"<参数路径>": 值}}, "masks": [..]（局部调整，写法在下面）}}，只写要改的键，其余保持原样。
 p 里可用的参数路径：
 {chr(10).join(knobs())}
+{chr(10).join(mask_knobs())}
 {taste()}
 把这句话变成操作，只输出一行 JSON，不要别的字：
 {{"say": "<一两句话告诉用户你做了什么、为什么>", "ops": [
@@ -104,7 +125,11 @@ p 里可用的参数路径：
             if not ids_: continue
             if op['op'] == 'edit':
                 old = [i for i in ids_ if (e := json.loads(asset(i)['edit'] or 'null')) and e.get('v') != 2]        # the AI only knows the version 2 tools
-                set_edit(ids_, patch={**(op.get('look') or {}), 'v': 2}); done.append(f'改效果 {len(ids_)} 张')
+                look = {**(op.get('look') or {}), 'v': 2}
+                if isinstance(look.get('masks'), list):
+                    for i in ids_: set_edit([i], patch={**look, 'masks': plan_masks(look['masks'], (json.loads(asset(i)['edit'] or 'null') or {}).get('masks'))})
+                else: set_edit(ids_, patch=look)
+                done.append(f'改效果 {len(ids_)} 张')
                 if old: done.append(f'其中 {len(old)} 张是旧版效果，已换到新引擎，原来“成片微调”里的数值没有带过来')
             elif op['op'] == 'clear': set_edit(ids_, None); done.append(f'去掉效果 {len(ids_)} 张')
             elif op['op'] == 'rate': rate(ids_, op.get('rating'), op.get('flag')); done.append(f'评级 {len(ids_)} 张')

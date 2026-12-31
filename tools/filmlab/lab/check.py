@@ -12,7 +12,8 @@ import hashlib, json
 from pathlib import Path
 
 from . import engine
-from .looks import preview, reference
+from .looks import preview, reference, trim_of
+from .masks import subject_box, turned
 from .store import CACHE, RAW, asset
 
 VERSION = 9                                    # part of the cache key: raise it when a rule or a limit changes
@@ -116,8 +117,8 @@ def judge(m, ref='默认显影'):
         add('noise', '噪点和颗粒', lv(0, bad), f"最平的地方亮度起伏 {m['noise']:.1f} 级（{ref} {m['noise0']:.1f} 级）" + ('：天空、纯色背景上能看出颗粒。把颗粒调小、关掉，或换大片幅' if bad else ''))
         add('sharp', '细节', lv(0, m['sharp'] < L['soft_warn']), f"细节最多的地方，边缘强度是{ref}的 {m['sharp']:.0%}（相对值，不判断有没有对上焦）" + (f'：比{ref}软了不少。关掉柔焦、镜头柔化，或开一点锐化' if m['sharp'] < L['soft_warn'] else ''))
     if 'sep' not in m:
-        add('subject', '主体亮度', 'na', '需要主体框：给了主体的位置才能查主体是不是太亮或太暗')
-        add('cutout', '抠图感', 'na', '需要主体框：给了主体的位置才能查主体是不是像贴上去的')
+        add('subject', '主体亮度', 'na', '没有识别到主体（或者它太小、太贴边），也没有给主体框：查不了主体是不是太亮或太暗')
+        add('cutout', '抠图感', 'na', '没有识别到主体（或者它太小、太贴边），也没有给主体框：查不了主体是不是像贴上去的')
     else:
         hot = m['sub_L'] > L['sub_hot'] and m['sub_L'] > m['sub_L0'] + 4 or m['sub_clip'] > .02; dark = m['sub_up'] < L['sub_dark'] and m['sub_L'] < 30
         add('subject', '主体亮度', lv(0, hot or dark), f"主体亮度 {m['sub_L0']:.0f} 变成 {m['sub_L']:.0f}"
@@ -140,6 +141,10 @@ def check(i, L='edit', box=None):
         if not L: return dict(out, level='ok', rules=[], say='还没有效果，没有可比的')
         ren = preview(a, L, 'lg'); org = reference(a, L, 'lg'); c = L.get('crop') or [0, 0, 1, 1]
         ref = '默认显影' if engine.available() else 'RAW 解码' if Path(a['path']).suffix.lower() in RAW else '原片'
+        if not box:                                 # no box given: the look's own subject mask, or what filmlab-matte finds, as it lies in the straightened picture
+            meta = json.loads(a['meta'] or '{}'); t = trim_of(a['path'], meta); box = subject_box(a['path'], L, t)
+            if box: box = [round(v, 4) for v in turned(box, L['p'].get('finish.angle') or 0, ((meta.get('w') or 3) - 2 * t) / ((meta.get('h') or 2) - 2 * t))]
+            if box and not (max(box[0], c[0]) < min(box[2], c[0] + c[2]) and max(box[1], c[1]) < min(box[3], c[1] + c[3])): box = None        # the crop left the subject out
         f = CACHE / 'checks' / (hashlib.sha1(f'{VERSION}|{ren.name}|{org.name}|{c}|{box}'.encode()).hexdigest()[:20] + '.json')
         if f.exists(): return dict(out, **json.loads(f.read_text()))
         try: from PIL import Image; import numpy

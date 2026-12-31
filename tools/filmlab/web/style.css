@@ -26,6 +26,12 @@ main{min-height:0;display:grid}
 #libMain{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0}
 #libAI{width:380px;padding:10px 12px 12px;border-left:1px solid var(--line);background:var(--panel)}
 #ai,#libAI{display:flex;flex-direction:column;overflow:hidden}
+#lib{grid-template-columns:minmax(0,1fr) auto auto}
+#autoPanel{width:360px;padding:10px 12px 12px;border-left:1px solid var(--line);background:var(--panel);overflow-y:auto}
+#autoPanel h3{margin:0 0 6px;font-size:14px}#autoPanel .say{margin:0 0 8px}#autoPanel .acts{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}
+#autoPanel .it{display:grid;grid-template-columns:64px 1fr;gap:8px;padding:7px 4px;border-top:1px solid var(--line);cursor:pointer}#autoPanel .it:hover{background:rgba(255,255,255,.04)}
+#autoPanel .it img{width:64px;height:44px;object-fit:cover;border-radius:3px}#autoPanel .it b{font-weight:600}#autoPanel .it p{margin:2px 0 0;font-size:12px}
+#autoPanel .it.look b::after{content:' 需要你看一眼';color:var(--amber);font-weight:400}#autoPanel .it.failed b::after{content:' 没做成';color:#e66;font-weight:400}#autoPanel .why{color:var(--amber)}
 #chat{display:flex;flex-direction:column;flex:1;min-height:0}
 #chatLog{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px 2px 10px}
 .msg{max-width:92%;padding:7px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word;line-height:1.5}
@@ -49,7 +55,7 @@ main{min-height:0;display:grid}
 .stars b{color:var(--amber);font-weight:400}
 .stars span{cursor:pointer}
 .flag{position:absolute;top:6px;left:6px;padding:1px 7px;border-radius:10px;font-size:11px;background:#000a}
-.flag.p{color:var(--ok)}.flag.x{color:var(--bad)}
+.flag.dn{left:auto;right:6px;color:var(--ok)}.flag.p{color:var(--ok)}.flag.x{color:var(--bad)}
 .cell.rej .pic{opacity:.35}
 #selbar{display:flex;gap:8px;align-items:center;padding:8px 14px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
 #empty{grid-column:1/-1;text-align:center;padding:12vh 20px;color:var(--dim)}
@@ -175,3 +181,48 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
 #paneB{position:absolute;left:0;top:0;bottom:0;width:50%;overflow:hidden;background:#0a0908;border-right:1px solid var(--line);z-index:1}
 #frameB{position:absolute;line-height:0}
 #frameB img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;-webkit-user-drag:none;pointer-events:none}
+/* 蒙版 */
+.maskbar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.maskbar .btn,.masktools .btn{padding:3px 9px;font-size:12.5px}
+.maskhint{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:6px 0;padding:6px 9px;border:1px solid var(--amber);border-radius:6px;color:var(--amber)}
+.mask>summary{display:flex;gap:7px;align-items:baseline;cursor:pointer;padding:9px 2px 3px;font:inherit;letter-spacing:0;color:var(--text)}
+.mask>summary input{accent-color:var(--amber);align-self:center}
+.mask>summary span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.mask.off>summary b{color:var(--dim);text-decoration:line-through}
+.masktools{display:flex;flex-wrap:wrap;gap:6px;margin:4px 2px 6px}
+.masknote{margin:2px;font-size:12.5px}.masknote p{margin:3px 0}
+#stage.aim,#stage.aim *{cursor:crosshair!important}
+#maskGuide{position:absolute;pointer-events:none;border:1.5px solid #fff;box-shadow:0 0 0 1px #000a;z-index:2;transform-origin:0 0}
+#maskGuide.radial{border-radius:50%}
+/* culling: score bars, bursts, the compare view */
+#cullJob{color:var(--amber);font-size:12.5px}
+.score{position:relative;height:15px;background:#0006;font-size:10.5px;line-height:15px;color:var(--dim);overflow:hidden;white-space:nowrap}
+.score i{position:absolute;left:0;top:0;bottom:0;background:#4a463f}
+.score.best i{background:#2f6b55}.score.best{color:var(--ok)}.score.weak{color:var(--amber)}
+.score span{position:relative;padding:0 6px}
+.cell.stack{box-shadow:4px 4px 0 -1px var(--panel),4px 4px 0 0 var(--line),8px 8px 0 -1px var(--panel),8px 8px 0 0 var(--line);margin:0 8px 8px 0;cursor:pointer}
+.cell.stack .n{position:absolute;top:6px;right:6px;padding:0 7px;border-radius:10px;background:#000a;font:11px/18px ui-monospace,Menlo,monospace}
+.cell.stack.done .n{color:var(--ok)}
+.cell.stack .meta{grid-template-columns:1fr}
+.burst{grid-column:1/-1;border:1px solid var(--line);border-radius:8px;background:#131210}
+.burst.done{border-color:#2f6b55}
+.bhead{display:flex;gap:10px;align-items:center;padding:7px 10px;flex-wrap:wrap}
+.bhead .btn{padding:3px 9px;font-size:12.5px}
+.bframes{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;padding:0 10px 10px}
+#cmp{position:fixed;inset:0;z-index:7;background:var(--bg);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#cmpBar{display:flex;gap:12px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+#cmpBar kbd{margin:0 1px}
+#cmpPanes{display:flex;gap:3px;min-height:0;background:#000}
+.cpane{position:relative;flex:1;min-width:0;overflow:hidden;background:#0a0908;border:2px solid transparent;cursor:grab;user-select:none;touch-action:none}
+.cpane.cur{border-color:var(--amber)}
+.cpane img{position:absolute;max-width:none;-webkit-user-drag:none;pointer-events:none}
+.cpane.rej img{opacity:.45}
+.ctag{position:absolute;left:8px;top:8px;display:flex;gap:8px;align-items:center;padding:3px 8px;border-radius:5px;background:#000b;font-size:12px}
+.ctag b{font:12px ui-monospace,Menlo,monospace}.ctag .p{color:var(--ok)}.ctag .x{color:var(--bad)}
+.ctag .score{width:150px;border-radius:3px}
+.csrc{position:absolute;right:8px;bottom:8px;padding:2px 8px;border-radius:5px;background:#000b;font-size:11.5px;color:var(--dim)}
+#cmpStrip{display:flex;gap:6px;padding:8px 10px;overflow-x:auto;border-top:1px solid var(--line);background:var(--panel)}
+#cmpStrip .thumb{width:112px}
+#cmpStrip .thumb.rej img{opacity:.35}
+#cmpStrip .score i{top:0;right:auto;width:auto;height:auto;border-radius:0;box-shadow:none}
+#cmpStrip .thumb>i{background:var(--ok)}

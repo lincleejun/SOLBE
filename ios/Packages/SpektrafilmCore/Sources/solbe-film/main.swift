@@ -1,7 +1,7 @@
 // solbe-film: develop one image through the film engine on macOS.
 //   solbe-film in.ARW -o out.tiff [--film kodak_portra_400] [--print kodak_portra_endura | --scan] [--scanner hs1800|sp3000|flextight_x5|drum]
 //              [--ev 0.3] [--no-auto-exposure] [--no-grain] [--film-mm 60] [--long-edge 3000] [--p3] [--quality 0.94]
-//              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film [--float]]
+//              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film [--float [--toe 0.008]]]
 //              [--params patch.json] [--trim 18] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
 //   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
@@ -42,6 +42,7 @@ let noSpatial = args.flag("--no-spatial") // no blur, scatter or halation, so fl
 let tap = args.value("--tap")           // collect a pipeline tap (e.g. cmy_film) and write raw Float32 to -o, for diagnosis
 let noFilm = args.flag("--no-film")      // write the decoded picture without a film: the reference image, and with --float the input of another developer
 let float = args.flag("--float")         // with --no-film and a .tiff output: 16-bit float, linear Display P3, highlights above 1 kept
+let toe = args.number("--toe") ?? 0       // with --float: a soft black point in the hand-off's own units (see toed in Frame.swift)
 let finishOnly = args.flag("--finish")   // the input is a finished picture: only crop, resize, add the border and encode it, in the colour space it has
 let metaFrom = args.value("--meta")      // with --finish: the file whose EXIF the result carries (the original; the finished picture has none)
 let quality = args.number("--quality") ?? 0.94
@@ -144,7 +145,7 @@ do {
             doubleData: ColorSpace.rgbToRGB(buffer.asDoubleArray(), from: decoded.inputColorSpace, to: "Display P3"))
         if float {
             guard format == .tiff16 else { die("--float needs a .tiff output") }
-            try writeFloatTIFF(p3Buffer, to: output)
+            try writeFloatTIFF(toe > 0 ? toed(p3Buffer, toe) : p3Buffer, to: output)
             print("\(output.path): decoded only, \(buffer.width)x\(buffer.height) linear Display P3, 16-bit float")
             exit(0)
         }

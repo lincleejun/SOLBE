@@ -14,7 +14,7 @@ SIZES = {'sm': 440, 'lg': 1800, 'full': None}
 lock = threading.RLock()
 gpu = threading.Semaphore(4)            # solbe-film processes at once
 busy = {}                               # cache file -> Lock, so one image is rendered once
-JOB = dict(export=None, ai=None)        # background work the page polls
+JOB = dict(export=None, ai=None, auto=None, denoise=None)      # background work the page follows
 FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0, 0], [0]          # RENDERS: previews made, stage 1 pictures made
 
 
@@ -33,11 +33,14 @@ def db():
             CREATE TABLE IF NOT EXISTS asset(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT, meta TEXT,
                 rating INTEGER DEFAULT 0, flag INTEGER DEFAULT 0, edit TEXT, ai TEXT, added REAL, UNIQUE(project_id, path));
             CREATE TABLE IF NOT EXISTS preset(id INTEGER PRIMARY KEY, name TEXT NOT NULL, look TEXT NOT NULL, created REAL);
-            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);''')
-        # versions: looks kept for a photo, [{name, look}]: snapshots beside the edit, which stays the one that is shown, checked and exported
-        if 'versions' not in {r[1] for r in c.execute('PRAGMA table_info(asset)')}:
-            try: c.execute('ALTER TABLE asset ADD COLUMN versions TEXT'); c.commit()
-            except sqlite3.OperationalError: pass                          # another thread added them first
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+            -- lab/cull.py: what the culling job knows about a photo
+            CREATE TABLE IF NOT EXISTS cull(asset_id INTEGER PRIMARY KEY, src TEXT, data TEXT, sig BLOB);''')
+        # dxo: a library from before the denoise job. versions: looks kept for a photo, [{name, look}]: snapshots beside the edit, which stays the one that is shown, checked and exported
+        for col in ('dxo', 'versions'):
+            if not any(r['name'] == col for r in c.execute('PRAGMA table_info(asset)')):
+                try: c.execute(f'ALTER TABLE asset ADD COLUMN {col} TEXT'); c.commit()
+                except sqlite3.OperationalError: pass                                             # another thread got there first
     return c
 
 
@@ -57,14 +60,17 @@ def chat(project, role=None, text=None):
 def asset(i):
     r = db().execute('SELECT * FROM asset WHERE id=?', (int(i),)).fetchone()
     if not r: raise ValueError(f'没有这张照片：{i}')
-    return r
+    # what every render reads: with a denoised DNG in use (lab/dxo.py) its path and EXIF stand in for the original's, which stays in orig
+    a = dict(r, orig=r['path']); d = json.loads(r['dxo'] or 'null')
+    if d and d['on'] and Path(d['path']).is_file(): a.update(path=d['path'], meta=json.dumps(d['meta']))
+    return a
 
 
-def row(r): return dict(id=r['id'], name=r['name'], path=r['path'], meta=json.loads(r['meta'] or '{}'), rating=r['rating'], flag=r['flag'],
+def row(r): return dict(id=r['id'], name=r['name'], path=dict(r).get('orig') or r['path'], meta=json.loads(r['meta'] or '{}'), rating=r['rating'], flag=r['flag'],
                         edit=json.loads(r['edit']) if r['edit'] else None, versions=json.loads(r['versions'] or '[]'), ai=json.loads(r['ai']) if r['ai'] else None,
-                        raw=Path(r['path']).suffix.lower() in RAW,
+                        raw=Path(dict(r).get('orig') or r['path']).suffix.lower() in RAW,
                         # goes into image URLs: row ids are reused after a removal, and browsers cache images by URL
-                        key=hashlib.sha1(f"{r['path']}|{r['added']}".encode()).hexdigest()[:10])
+                        key=hashlib.sha1(f"{dict(r).get('orig') or r['path']}|{r['added']}".encode()).hexdigest()[:10])
 
 
 def export_settings(): return {**dict(format='jpg', quality=0.94, long_edge=0, p3=False, border=0, sharpen='', name='{name}__{style}', out=str(Path.home() / 'Pictures/filmlab')), **(kv('export') or {})}

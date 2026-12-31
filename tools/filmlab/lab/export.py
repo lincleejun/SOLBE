@@ -15,7 +15,7 @@ def export_name(a, L, fmt, out, twins, template=NAME, seq=1):
     """the file an export goes to. template: {name} the original's name (with its extension when a.ARW sits beside a.JPG), {style} the
     film and paper or scanner ("develop" without a film, "original" for a file sent out as it is), {date} the day it was shot as
     YYYYMMDD, {seq} its place in this export as 001. An existing file is never overwritten: -2, -3 ... is added."""
-    src = Path(a['path'])
+    src = Path(a['orig'])                           # the photo's own name, whichever file it is rendered from
     stem = src.stem + (src.suffix.replace('.', '-').lower() if len(twins[src.stem.lower()]) > 1 else '')
     slug = 'original' if not L else 'develop' if not L['film'] else (L['film'] + '-' + (L['scanner'] if L['scan'] else L['print'])).replace('_', '-')
     date = re.sub(r'\D', '', str(json.loads(a['meta'] or '{}').get('date') or ''))[:8] or (time.strftime('%Y%m%d', time.localtime(src.stat().st_mtime)) if src.exists() else '')
@@ -56,7 +56,7 @@ def export(ids, o):
                 try:
                     sharp = dict(sharpen='screen', sharpenAmount=o['sharpen'], longEdge=full_edge(a, L, o)) if o.get('sharpen') else {}        # LightCraft sharpens for the screen at the size that goes out
                     develop(a, L, tmp, p3=bool(o.get('p3')), bitDepth=16, colorSpace='displayP3' if o.get('p3') else 'srgb', **sharp)
-                    run([str(BIN), str(tmp), '-o', str(f), '--finish', '--meta', a['path'], *extra] + (['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
+                    run([str(BIN), str(tmp), '-o', str(f), '--finish', '--meta', a['orig'], *extra] + (['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
                 finally: tmp.unlink(missing_ok=True)
             else: run(command(a['path'], f, L, extra=extra, auto=auto(a)))
             job['files'].append(str(f))

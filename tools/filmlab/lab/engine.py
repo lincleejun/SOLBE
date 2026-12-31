@@ -30,7 +30,10 @@ def problem(lc=LC):
     return None if not CHECKED[key] else f'{lc} 不是 filmlab 现在的 LightCraft fork（里面没有 {"、".join(CHECKED[key])}），用它显影会不对，所以不用。{HOW}'
 
 
-BASE_EV = 0.75          # Apple's linear decode sits this far under where LightCraft's tone map expects it; fitted on three A7 IV files
+# The tonal baseline of a RAW without a film, measured on the owner's 24 photos against his neutral references (studio/research/pipeline.md):
+BASE_EV = 0.85          # Apple's linear decode sits this far under where LightCraft's tone map expects it
+TOE = 0.009             # the black point of the hand-off, as a soft toe (solbe-film --toe): what Apple's shadow bias takes from an ARW, without the cut to exact black
+DXO_EV = -0.1           # a DxO PureRAW DNG decodes 7% brighter than the RAW it was made from (median of 11 pairs, centre of the frame)
 SECTIONS = ('light', 'curve', 'color', 'treatment', 'mixer', 'bw_mix', 'grading', 'effects', 'detail', 'vignette')
 SEG_SIDE = 512          # grid of an object mask's matte, as LightCraft stores a segmentation
 
@@ -62,11 +65,16 @@ def mask(m, n):
     if k == 'linear': shape = dict(kind='linear', start=pt(m['start']), end=pt(m['end']))
     elif k == 'radial': shape = dict(kind='radial', center=pt(m['center']), rx=m['rx'], ry=m['ry'], angle=m.get('angle', 0), feather=f, invert=False)
     elif k == 'luminance': shape = dict(kind='luminanceRange', lo=m['lo'], hi=m['hi'], lo_feather=f / 100, hi_feather=f / 100)
-    else: shape = dict(kind='object', hint=[], seg=seg_of(m['matte'], m.get('choke', 0)), edge=f)
-    return dict(id=n, name=m.get('name') or f'蒙版 {n}', visible=True, invert=bool(m.get('invert')), adjust=m['adjust'], components=[dict(op='add', invert=False, shape=shape)])
+    else:               # a matte of the whole photo, or (rect) of one part of it at a higher resolution: LightCraft's detail pass, nothing selected outside it
+        seg = seg_of(m['matte'], m.get('choke', 0), m.get('rect'))
+        shape = dict(kind='object', hint=[], edge=f, **(dict(detail=[seg]) if m.get('rect') else dict(seg=seg)))
+    return dict(id=n, name=m.get('name') or f'蒙版 {n}', visible=True, invert=bool(m.get('invert')), adjust=SHOW if m.get('show') else m['adjust'], components=[dict(op='add', invert=False, shape=shape)])
 
 
 SEGS = {}
+# "显示蒙版": what the mask covers is painted red instead of getting its adjustments. The colour overlay alone leaves white feathers white,
+# so warmth, magenta and saturation go with it, a little darker so that highlights take the colour
+SHOW = dict(color_hue=0, color_sat=85, temp=100, tint=100, saturation=100, exposure=-.3)
 
 
 def matte_pixels(f):
@@ -94,21 +102,24 @@ def matte_pixels(f):
     return w, h, b''.join(rows)
 
 
-def seg_of(path, choke=0):
+def seg_of(path, choke=0, rect=None):
     """an external matte as LightCraft's stored segmentation: white = selected, any size, stretched over the uncropped
-    photo. choke -100...100 pulls the soft edge in (+) or lets it out (-)."""
+    photo, or over the part rect = [x0, y0, x1, y1] of it. choke -100...100 pulls the soft edge in (+) or lets it out (-)."""
     f = Path(path).expanduser()
     if not f.is_file(): raise ValueError(f'找不到蒙版文件：{f}')
-    key = (str(f), f.stat().st_mtime_ns, choke)
+    key = (str(f), f.stat().st_mtime_ns, choke, tuple(rect or ()))
     if key not in SEGS:
         w, h, px = matte_pixels(f)
         if not w or not h or len(px) < w * h: raise ValueError(f'蒙版文件不完整：{f}')
         # coverage -> logit in steps of 1/8, as lightcraft_develop::SegMask keeps it
         lut = bytes(max(-127, min(127, round(8 * (math.log(max(v, .5) / max(255 - v, .5)) - choke * .04)))) & 255 for v in range(256))
-        rows = (px[(y * h // SEG_SIDE) * w:(y * h // SEG_SIDE + 1) * w] for y in range(SEG_SIDE)); xs = [x * w // SEG_SIDE for x in range(SEG_SIDE)]
-        q = b''.join(bytes(r[x] for x in xs) for r in rows).translate(lut); z = zlib.compressobj(6, zlib.DEFLATED, -15)
-        if len(SEGS) > 8: SEGS.clear()
-        SEGS[key] = dict(side=SEG_SIDE, data=base64.b64encode(z.compress(q) + z.flush()).decode())
+        side = w if w == h and w <= 1024 else SEG_SIDE             # a square matte LightCraft can hold (filmlab-matte --patch) is taken as it is
+        if side != w or side != h:
+            rows = (px[(y * h // side) * w:(y * h // side + 1) * w] for y in range(side)); xs = [x * w // side for x in range(side)]
+            px = b''.join(bytes(r[x] for x in xs) for r in rows)
+        z = zlib.compressobj(6, zlib.DEFLATED, -15)
+        if len(SEGS) > 60: SEGS.clear()
+        SEGS[key] = dict(side=side, data=base64.b64encode(z.compress(px[:side * side].translate(lut)) + z.flush()).decode(), **(dict(rect=list(rect)) if rect else {}))
     return SEGS[key]
 
 
@@ -181,4 +192,4 @@ def info():
         except (OSError, subprocess.TimeoutExpired): pass
     return dict(film=dict(name='solbe-film', does='Apple 解码、胶片模拟、成片的裁切和编码', path=str(BIN), available=BIN.is_file(), built=built(BIN)),
                 develop=dict(name='LightCraft', does='不过胶片的显影和全部调整工具', path=str(LC), available=available(), version=version, built=built(LC), running=alive,
-                             pid=ENGINE.p.pid if alive else None, config=str(HOME / 'lightcraft'), base_ev=BASE_EV, missing=problem()))
+                             pid=ENGINE.p.pid if alive else None, config=str(HOME / 'lightcraft'), base_ev=BASE_EV, toe=TOE, dxo_ev=DXO_EV, missing=problem()))
