@@ -147,9 +147,16 @@ def describe():
         ], schema=[dict(group=g, items=i) for g, i in SCHEMA])
 
 
+def follow(parent):
+    """a private daemon must not outlive the selftest that started it, even one that was killed with SIGKILL"""
+    while os.getppid() == parent: time.sleep(1)           # an orphan gets a new parent
+    os.kill(os.getpid(), signal.SIGTERM)                  # the ordinary way out, so daemon.json is removed
+
+
 def main(doc=None):
     a = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--port', type=int, default=8795)
+    a.add_argument('--with-parent', type=int, metavar='PID', help='exit when this process is no longer the daemon\'s parent; the selftest passes its own pid')
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
     for port in range(a.port, a.port + 20):
@@ -160,6 +167,7 @@ def main(doc=None):
     HOME.mkdir(parents=True, exist_ok=True); info.write_text(json.dumps(dict(pid=os.getpid(), port=port, url=url, started=time.time())))
     atexit.register(lambda: info.unlink(missing_ok=True) if info.exists() and json.loads(info.read_text()).get('pid') == os.getpid() else None)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))          # so `filmlab daemon stop` leaves no stale daemon.json
+    if a.with_parent: threading.Thread(target=follow, args=(a.with_parent,), daemon=True).start()
     print(f'filmlabd：{url}   （Ctrl-C 退出）', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass

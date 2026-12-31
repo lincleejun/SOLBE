@@ -454,7 +454,7 @@ def fixtures():
 
 def daemon():
     env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache'), 'SOLBE_FILM': str(BIN)}
-    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8815'], env=env, stdout=open(T.dir / 'daemon.log', 'w'), stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8815', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'daemon.log', 'w'), stderr=subprocess.STDOUT)
     info = T.dir / 'home' / 'daemon.json'
     for _ in range(150):
         time.sleep(.1)
