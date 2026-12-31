@@ -247,7 +247,7 @@ def edit_with_a_look_is_clamped():
     ok('片幅' in refused('/api/edit', dict(ids=[i], look=dict(film=FILM, mm=50))), 'a film format that is not offered was accepted')
     ok('没有这种胶片' in refused('/api/edit', dict(ids=[i], look=dict(film='nope'))), 'an unknown film was accepted')
     ok(asset(i)['edit'] == e, 'a refused edit changed the photo')
-    call('/api/edit', dict(ids=[i], look=dict(film='fujifilm_velvia_100', crop=[0, 0, 1, 1])))
+    call('/api/edit', dict(ids=[i], look=dict(film='fujifilm_velvia_100', scan=False, print='kodak_portra_endura', crop=[0, 0, 1, 1])))       # asks for paper
     e = asset(i)['edit']; ok(e['scan'] is True and e['scanner'] == 'drum' and 'print' not in e and 'crop' not in e, f'a slide should be scanned on the drum, and a full crop dropped: {e}')
 
 
