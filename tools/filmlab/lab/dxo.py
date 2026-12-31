@@ -44,7 +44,7 @@ def seen(a, r):
     """what the state says about a photo's denoise: dxo = {on} when it has a denoised DNG, wants = it would gain from one"""
     d = record(r); a['dxo'] = dict(on=bool(d['on'])) if d and Path(d['path']).is_file() else None
     a['wants'] = wants(a)
-    if a['dxo'] and a['dxo']['on']: a['key'] += 'd'                  # image URLs carry the key: another source is another picture
+    if a['dxo'] and a['dxo']['on']: a['key'] += 'x'                  # image URLs carry the key: another source is another picture
     return a
 
 
@@ -144,6 +144,13 @@ def remap(edit, m, back=False):
         elif k['kind'] == 'radial': k.update(center=pt(k['center']), rx=round(k['rx'] * sx * W0 / W1, 4), ry=round(k['ry'] * sy * H0 / H1, 4))
         elif k['kind'] == 'object' and Path(k['matte']).is_file(): k['matte'] = str(matte(Path(k['matte']), (sx * W0 / W1, tx / W1, sy * H0 / H1, ty / H1)))
     return json.dumps(L)
+
+
+def current(i, look, k):
+    """a look a client made while it knew the photo by key k, in the frame of the source in use now"""
+    r = db().execute('SELECT * FROM asset WHERE id=?', (int(i),)).fetchone(); d = r and record(r)
+    if not d or k.endswith('x') == bool(d['on']): return look                  # the key ends in x while the DNG is in use (seen)
+    return json.loads(remap(json.dumps(look), d, back=k.endswith('x')))
 
 
 def matte(f, m):

@@ -1020,7 +1020,7 @@ def denoised_dng_becomes_the_source():
     try:
         a = next(x for x in call('/api/import', dict(paths=[EAGLE], new=True))['assets'] if x['path'] == EAGLE); i = a['id']; ok(a['wants'] and a['dxo'] is None, f'an ISO 3200 RAW should be offered for denoising: {a}')
         L = dev({'finish.angle': 2, 'light.exposure': 1.5}, crop=[.25, .4, .45, .45], masks=[dict(kind='radial', center=[.43, .62], rx=.1, ry=.2, adjust=dict(exposure=.5))])
-        call('/api/edit', dict(ids=[i], look=L)); L = asset(i)['edit']; first, = export([i], long_edge=600); P0 = read_png(first); before = shot(i, None)
+        call('/api/edit', dict(ids=[i], look=L)); L = asset(i)['edit']; first, = export([i], long_edge=1200); P0 = read_png(first); before = shot(i, None)
         call('/api/denoise', dict(ids=[i])); j = job('denoise', 120); r = j['results'][str(i)]; ok(r['state'] == 'done', f'the job did not finish: {r}')
         b = asset(i); D = b['edit']; ok(b['dxo'] == dict(on=True) and not b['wants'] and b['key'] != a['key'] and b['path'] == EAGLE and b['name'] == a['name'], f'the asset should say it uses the denoised DNG and stay the same photo: {b}')
         f = next((T.dir / 'home' / 'dxo' / str(i)).glob('*.dng'), None); ok(f and not list(Path(EAGLE).parent.glob('*DxO*')), 'the DNG should be in filmlab\'s own folder and nowhere near the original')
@@ -1028,13 +1028,15 @@ def denoised_dng_becomes_the_source():
         after = shot(i, None); ok(before.w / before.h != after.w / after.h and 425 <= max(after.w, after.h) < 440, f'the picture before the edit should come from the trimmed DNG: {before.w}x{before.h} -> {after.w}x{after.h}')
         img = lambda k: raw_get('/img?' + urllib.parse.urlencode(dict(id=i, k=k, size='sm', look='orig')))[1]['cache-control']
         ok('max-age' in img(b['key']) and img(a['key']) == 'no-store', 'a preview asked for under the photo\'s earlier source must not be cached by the browser')
-        second, = export([i], long_edge=600); P1 = read_png(second); ok(second.name.startswith('DSC00176__develop'), f'an export should keep the photo\'s own name: {second.name}')
-        d1 = offset(P0, P1); ok(max(map(abs, d1)) <= 1, f'the same crop from the DNG lies {d1} px away from the one from the RAW (600 px wide)')
-        call('/api/edit', dict(ids=[i], look=L)); loose, = export([i], long_edge=600); d2 = offset(P0, read_png(loose)); ok(max(map(abs, d2)) >= 2, f'this pair cannot show a crop that was not moved: {d2}')
-        call('/api/edit', dict(ids=[i], look=D)); ok('已经降噪过' in (call('/api/denoise', dict(ids=[i])) and job('denoise')['results'][str(i)]['why']), 'a photo with a DNG should not be denoised twice')
+        second, = export([i], long_edge=1200); P1 = read_png(second); ok(second.name.startswith('DSC00176__develop'), f'an export should keep the photo\'s own name: {second.name}')
+        d1 = offset(P0, P1); ok(max(map(abs, d1)) <= 2, f'the same crop from the DNG lies {d1} px away from the one from the RAW (1200 px wide)')
+        call('/api/edit', dict(ids=[i], look=L)); loose, = export([i], long_edge=1200); d2 = offset(P0, read_png(loose)); ok(max(map(abs, d2)) >= 4, f'this pair cannot show a crop that was not moved: {d2}')
+        call('/api/edit', dict(ids=[i], look=L, k=a['key'])); ok(asset(i)['edit'] == D, f'an edit made on the original that arrives after the DNG should be moved to the DNG\'s frame: {asset(i)["edit"]}')
+        call('/api/edit', dict(ids=[i], look=D, k=b['key'])); ok(asset(i)['edit'] == D, 'an edit made on the DNG should be stored as it is')
+        ok('已经降噪过' in (call('/api/denoise', dict(ids=[i])) and job('denoise')['results'][str(i)]['why']), 'a photo with a DNG should not be denoised twice')
         back = call('/api/denoise', dict(ids=[i], use=False)); c = asset(i); E = c['edit']
         ok(c['dxo'] == dict(on=False) and c['key'] == a['key'] and all(abs(x - y) < 2e-5 for x, y in zip(E['crop'], L['crop'])) and all(abs(x - y) < 3e-4 for x, y in zip(E['masks'][0]['center'], L['masks'][0]['center'])), f'back on the original the edit should be what it was: {E}')
-        third, = export([i], long_edge=600); ok(max(map(abs, offset(P0, read_png(third)))) == 0 and apart(P0, read_png(third)) < .004, 'back on the original the export is not the first one')
+        third, = export([i], long_edge=1200); ok(max(map(abs, offset(P0, read_png(third)))) == 0 and apart(P0, read_png(third)) < .004, 'back on the original the export is not the first one')
         call('/api/denoise', dict(ids=[i], use=True)); ok(asset(i)['dxo'] == dict(on=True) and all(abs(x - y) < 2e-5 for x, y in zip(asset(i)['edit']['crop'], D['crop'])), 'switching to the DNG again should give the same crop again')
     finally: call('/api/project', dict(id=T.project))
     return f'{r["seconds"]} s for the stand-in and the registration; crop from the DNG {d1} px off, unmoved {d2} px'

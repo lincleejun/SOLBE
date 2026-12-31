@@ -37,7 +37,10 @@ function changed(structural) {
 export function flush() {
   if (S.saveT == null) return; clearTimeout(S.saveT); S.saveT = null
   const a = byId(S.cur); if (!a) return
-  api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
+  api('/api/edit', { ids: [a.id], look: a.edit, k: a.key }).then(s => { const n = s.assets.find(x => x.id === a.id)
+    // the photo's source changed while this edit was on its way (its denoised DNG arrived): the daemon moved the crop and masks to the new frame, take its version
+    if (n && n.key !== a.key) { S.st = s; if (S.cur === a.id && S.view === 'dev') { S.L = n.edit ? structuredClone(n.edit) : null; S.undo = []; loadDefs().then(drawDev) } return }
+    S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
 }
 export function edit(fn, structural) { S.undo.push(S.L ? JSON.stringify(S.L) : null); if (S.undo.length > 60) S.undo.shift(); fn(); changed(structural) }
 // another stock, or none (id null: only version 2 can do without); the adjustments, masks and crop stay

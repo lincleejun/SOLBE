@@ -100,7 +100,9 @@ class H(BaseHTTPRequestHandler):
                     extra['imported'], extra['found'] = import_(project, paths, b.get('recursive', True))
                     if Path(paths[0]).is_dir(): kv('lastdir', str(Path(paths[0]).parent))
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
-            elif p == '/api/edit': set_edit(ids_of(b), b.get('look'), b.get('patch'))
+            elif p == '/api/edit':                  # k: the key the client knew the photo by; when its source has changed since, the look is in the other frame
+                look = dxo.current(ids_of(b)[0], b['look'], b['k']) if b.get('k') and b.get('look') and len(ids_of(b)) == 1 else b.get('look')
+                set_edit(ids_of(b), look, b.get('patch'))
             elif p == '/api/rate': rate(ids_of(b), b.get('rating'), b.get('flag'))
             elif p == '/api/preset':
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
@@ -161,7 +163,7 @@ def describe():
             E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
             E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),
             E('POST', '/api/remove', '{ids}', 'take photos out of the project; files stay'),
-            E('POST', '/api/edit', '{ids, look|null} | {ids, patch}', 'replace or clear the edit, or merge keys onto each photo\'s own edit'),
+            E('POST', '/api/edit', '{ids, look|null, k?} | {ids, patch}', 'replace or clear the edit, or merge keys onto each photo\'s own edit. k (one photo): the asset key the look was made under; if the photo has switched between original and denoised DNG since, crop and masks are moved to the frame in use'),
             E('POST', '/api/rate', '{ids, rating:0-5, flag:1|0|-1}', 'stars and keep/reject'),
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),

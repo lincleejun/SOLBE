@@ -5,11 +5,12 @@ import { drawDev, loadDefs } from './develop.js'
 
 let was = false
 // labels follow the job and the current photo; called with every event of the daemon and after every state load
-export function drawDn(j = S.st.job.denoise) {
+export function drawDn(j) {
+  if (j !== undefined) S.st.job.denoise = j; else j = S.st.job.denoise           // an event of the daemon brings the job; everything else reads the state
   const run = !!(j && j.running), want = S.st.assets.filter(a => a.wants).length, a = byId(S.cur), b = $('#dnBtn')
   $('#dnAuto').textContent = run ? `降噪中 ${j.done}/${j.total}` : `降噪 ISO 800 以上（${want}）`; $('#dnAuto').disabled = !want
   $('#dnSel').textContent = run ? `DxO 降噪中 ${j.done}/${j.total}` : 'DxO 降噪'
-  if (was && !run) { const r = Object.values(j.results), n = s => r.filter(x => x.state === s), skip = n('skipped'), bad = n('failed')
+  if (was && !run && j) { const r = Object.values(j.results), n = s => r.filter(x => x.state === s), skip = n('skipped'), bad = n('failed')
     toast(`降噪完成 ${n('done').length} 张` + (skip.length ? `，跳过 ${skip.length} 张（${skip[0].why}）` : '') + (bad.length ? `，失败 ${bad.length} 张：${bad[0].name} ${bad[0].why}` : '')) }
   was = run
   if (!a) return
