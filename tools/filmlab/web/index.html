@@ -20,12 +20,15 @@
    <div id="libMain">
     <div id="tools">
       <label class="dim">评分 <select id="fRating"><option value="0">全部</option><option value="1">≥ 1 星</option><option value="2">≥ 2 星</option><option value="3">≥ 3 星</option><option value="4">≥ 4 星</option><option value="5">5 星</option></select></label>
-      <label class="dim">旗标 <select id="fFlag"><option value="all">全部</option><option value="pick">留用</option><option value="none">未标</option><option value="keep">不含淘汰</option><option value="rej">淘汰</option></select></label>
+      <label class="dim">旗标 <select id="fFlag"><option value="all">全部</option><option value="pick">留用</option><option value="none">未标</option><option value="keep">不含淘汰</option><option value="rej">淘汰</option><option value="open">未定的连拍</option></select></label>
       <label class="dim">效果 <select id="fEdit"><option value="all">全部</option><option value="yes">已修</option><option value="no">未修</option><option value="bad">有问题</option></select></label>
       <label class="dim">排序 <select id="fSort"><option value="name">文件名</option><option value="date">拍摄时间</option><option value="rating">评分</option></select></label>
       <input type="text" id="fText" placeholder="搜文件名、相机、镜头" style="width:190px">
-      <button class="btn" id="autoToggle" hidden style="margin-left:auto" title="一键出图做了什么、哪些需要你看一眼"></button>
-      <span id="count" class="dim"></span>
+      <button class="btn" id="byBurst" title="一组连拍叠成一格，点开看全部；← → 在组里走，↑ ↓ 或 N 换组，P 留 X 汰，K 只留这张，C 并排对比">按连拍</button>
+      <label class="dim" id="gapBox" hidden title="两张之间隔多久算新的一组；画面明显变了也会分开">间隔 <input type="number" id="gap" min="0.05" step="0.5" style="width:64px"> 秒</label>
+      <span id="cullJob" hidden></span>
+      <button class="btn" id="autoToggle" hidden title="一键出图做了什么、哪些需要你看一眼"></button>
+      <span id="count" class="dim" style="margin-left:auto"></span>
     </div>
     <div id="grid"></div>
     <div id="selbar" hidden>
@@ -94,6 +97,15 @@
     </aside>
   </section>
 </main>
+
+<section id="cmp" hidden>
+  <div id="cmpBar"><b id="cmpTitle"></b><span id="cmpInfo" class="dim"></span><span style="flex:1"></span>
+    <span class="dim"><kbd>←</kbd><kbd>→</kbd> 换张　<kbd>P</kbd> 留　<kbd>X</kbd> 汰　<kbd>U</kbd> 清　<kbd>0</kbd>–<kbd>5</kbd> 星　<kbd>K</kbd> 只留这张　<kbd>⇧X</kbd> 整组淘汰　<kbd>N</kbd> 下一组　<kbd>Z</kbd> 全图　<kbd>Esc</kbd> 返回</span>
+    <div class="seg" id="cmpN" title="并排几张：左边是当前这张，右边是这一组里最清晰的"><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button></div>
+    <button class="btn" id="cmp100" title="100% 和全图之间切换（Z 或双击）；滚轮缩放，拖动平移，几格一起动"></button><button class="btn" id="cmpClose">返回</button></div>
+  <div id="cmpPanes"></div>
+  <nav id="cmpStrip" aria-label="这一组的照片"></nav>
+</section>
 
 <dialog id="browse" style="width:min(680px,94vw)">
   <h3 id="bTitle">导入照片：选一个文件夹</h3>

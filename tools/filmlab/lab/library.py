@@ -1,7 +1,9 @@
 """The library as clients see it: the folder browser, import, and the state every POST answers with."""
 import json, subprocess, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import cull
 from . import engine
 from .looks import look_of, trim_of
 from .schema import BUILTINS, MASKS, SCANNERS, SCHEMA
@@ -46,10 +48,12 @@ def scan(paths, recursive=True):
 
 def exif(files):
     meta = {}
-    for k in range(0, len(files), 400):
+    def one(part):
         r = subprocess.run(['exiftool', '-n', '-j', '-Model', '-LensModel', '-ISO', '-ExposureTime', '-FNumber', '-FocalLength', '-DateTimeOriginal',
-                            '-ImageWidth', '-ImageHeight', '-Orientation', '-Software', *map(str, files[k:k + 400])], capture_output=True, text=True)
-        for d in json.loads(r.stdout or '[]'):
+                            '-ImageWidth', '-ImageHeight', '-Orientation', '-Software', *map(str, part)], capture_output=True, text=True)
+        return json.loads(r.stdout or '[]')
+    with ThreadPoolExecutor(8) as ex:               # one exiftool reads about 70 files a second; a day's shoot is thousands
+        for d in (d for part in ex.map(one, [files[k:k + 100] for k in range(0, len(files), 100)]) for d in part):
             w, h = d.get('ImageWidth'), d.get('ImageHeight')
             if d.get('Orientation') in (5, 6, 7, 8): w, h = h, w
             meta[d['SourceFile']] = {k: v for k, v in dict(camera=d.get('Model'), lens=d.get('LensModel'), iso=d.get('ISO'), shutter=d.get('ExposureTime'),
@@ -91,8 +95,10 @@ def state(project=None):
         'SELECT p.id, p.name, COUNT(a.id) n FROM project p LEFT JOIN asset a ON a.project_id=p.id GROUP BY p.id ORDER BY p.created DESC')]
     if projects and not any(p['id'] == project for p in projects): project = projects[0]['id']
     assets = [row(r) for r in c.execute('SELECT * FROM asset WHERE project_id=? ORDER BY name COLLATE NOCASE', (project,))] if projects else []
+    bursts, per = cull.view(project) if projects else ([], {})
+    for a in assets: a['cull'] = per.get(a['id'])
     presets = [dict(id=r['id'], name=r['name'], look=json.loads(r['look'])) for r in c.execute('SELECT * FROM preset ORDER BY created')]
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
                 schema=[dict(group=g, items=i) for g, i in SCHEMA], masks=MASKS, job=JOB, export=export_settings(), rev=REV[0],
-                chat=chat(project) if projects else [], lightcraft=engine.problem(), auto=kv(f'auto:{project}') or {},
+                chat=chat(project) if projects else [], lightcraft=engine.problem(), auto=kv(f'auto:{project}') or {}, bursts=bursts, cull_gap=float(kv('cull_gap') or cull.GAP),
                 builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS])

@@ -12,13 +12,18 @@ import './tab-adjust.js'
 import './tab-masks.js'
 import './keys.js'
 import './auto.js'
+import { drawJob, wireCull } from './cull.js'
+import { wireCompare } from './compare.js'
+
+wireCull(); wireCompare()
 
 call('/api/state').then(() => { setView('lib'); if (S.st.job.export && S.st.job.export.running) pollExport(); if (S.st.job.ai && S.st.job.ai.running) pollAI() })
 addEventListener('beforeunload', flush)
 /* another client changed something (the command line, an AI, a second window): reload, unless an edit of ours is still on its way */
 let syncT
-new EventSource('/api/events').onmessage = e => { const m = JSON.parse(e.data); if (!S.st || m.rev <= S.st.rev) return; clearTimeout(syncT); syncT = setTimeout(sync, 300) }
+new EventSource('/api/events').onmessage = e => { const m = JSON.parse(e.data); drawJob(m.job.cull); if (!S.st || m.rev <= S.st.rev) return; clearTimeout(syncT); syncT = setTimeout(sync, 300) }
 async function sync() {
+  if (S.posting) return void (syncT = setTimeout(sync, 500))      // culling flags of ours are on their way: reload once they have landed
   if (S.saveT != null || S.cropping || document.querySelector('dialog[open]') || (S.st.job.ai && S.st.job.ai.running)) return
   let s; try { s = await api('/api/state') } catch (e) { return }
   if (S.saveT != null) return

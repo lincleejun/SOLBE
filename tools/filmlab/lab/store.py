@@ -33,7 +33,9 @@ def db():
             CREATE TABLE IF NOT EXISTS asset(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT, meta TEXT,
                 rating INTEGER DEFAULT 0, flag INTEGER DEFAULT 0, edit TEXT, ai TEXT, added REAL, UNIQUE(project_id, path));
             CREATE TABLE IF NOT EXISTS preset(id INTEGER PRIMARY KEY, name TEXT NOT NULL, look TEXT NOT NULL, created REAL);
-            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);''')
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+            -- lab/cull.py: what the culling job knows about a photo
+            CREATE TABLE IF NOT EXISTS cull(asset_id INTEGER PRIMARY KEY, src TEXT, data TEXT, sig BLOB);''')
     return c
 
 

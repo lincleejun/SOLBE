@@ -15,6 +15,9 @@
                                               local adjustments; N counts from 1; --force uses a sky the tool is not sure of
     filmlab matte PHOTO [subject|person|sky] [--pick x,y | --all]     what filmlab-matte finds: instances, boxes, warnings
     filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
+    filmlab bursts [--gap SECONDS]            the shoot as bursts: frames, time, span, the proposed best frame and what is flagged in it
+    filmlab cull --propose [--keep N]         what would be kept: the sharpest N frames of every burst that has no kept frame yet; changes nothing
+    filmlab cull --apply-proposals [--keep N] [--reject-rest]     flag those frames as kept, and nothing else; --reject-rest also rejects the others of those bursts
     filmlab preset save <name> --from <photo> | preset rm <name>
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
     filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
@@ -123,11 +126,10 @@ def wait(kind, quiet=False):
     """follow a background job to its end; returns the final state"""
     shown = None
     while True:
-        s = api('/api/state'); j = s['job'][kind]
-        if not j: return s
-        line = f"{j['done']}/{j['total']}"
-        if not quiet and line != shown and j['running']: print('  ' + line, file=sys.stderr); shown = line
-        if not j['running']: return s
+        j = api('/api/job')[kind]
+        if not j or not j['running']: return api('/api/state')
+        line = f"{j.get('stage', '')} {j['done']}/{j['total']}".strip()
+        if not quiet and line != shown: print('  ' + line, file=sys.stderr); shown = line
         time.sleep(.6)
 
 
@@ -321,6 +323,24 @@ def main():
         if flag is not None: body['flag'] = dict(keep=1, reject=-1, none=0).get(flag) if flag in ('keep', 'reject', 'none') else die('--flag keep|reject|none')
         s = api('/api/rate', body); A = [a for a in s['assets'] if a['id'] in ids]
         out(A) if as_json else table(s, A)
+    elif cmd == 'bursts':
+        wait('cull', as_json); gap = opt(rest, '--gap'); r = api('/api/bursts' + (f'?gap={float(gap)}' if gap else ''))
+        if as_json: return out(r)
+        clock = lambda t: time.strftime('%H:%M:%S', time.localtime(t)); words = dict(none='没找到主体', cut='主体切边', soft='偏虚')
+        for b in r['bursts']:
+            best = next(f for f in b['frames'] if f['id'] == b['best'][0]); name = b['names'][b['ids'].index(best['id'])]
+            print(f"{b['n']:>4}  {clock(b['t0'])}  {b['t1'] - b['t0']:5.1f}s  {b['count']:>3} 张  " + (f"最清晰 {name}" if b['scored'] else f"还没评分 {name}")
+                  + ''.join(' ' + words[k] for k in best['flags']) + (f"  留 {b['kept']}" if b['kept'] else '') + (f"  汰 {b['rejected']}" if b['rejected'] else ''))
+        c = r['counts']; print(f"{c['photos']} 张，{c['bursts']} 组连拍；留用 {c['kept']}，淘汰 {c['rejected']}，未定 {c['undecided']}；还没定的连拍 {c['bursts_undecided']} 组", file=sys.stderr)
+    elif cmd == 'cull':
+        keep = int(opt(rest, '--keep', 1)); rr = opt(rest, '--reject-rest', flag=True); wait('cull', as_json)
+        if opt(rest, '--apply-proposals', flag=True): r = api('/api/cull', dict(keep=keep, reject_rest=rr, brief=True))
+        elif opt(rest, '--propose', flag=True): r = api(f'/api/cull?keep={keep}')
+        else: die('cull --propose | --apply-proposals [--keep N] [--reject-rest]')
+        if as_json: return out(r)
+        for p in r['proposals']: print(f"{p['burst']:>4}  {p['count']:>3} 张  留 {' '.join(p['keep_names'])}" + ('' if p['scored'] else '  （没有评分，按时间取第一张）'))
+        n = sum(len(p['keep']) for p in r['proposals']); x = sum(len(p['rest']) for p in r['proposals'])
+        print((f"已标留用 {n} 张" + (f"，淘汰 {x} 张" if rr else '，其余没动') if r['applied'] else f"{len(r['proposals'])} 组连拍会留 {n} 张；什么都没改（--apply-proposals 才标）"), file=sys.stderr)
     elif cmd == 'preset':
         if len(rest) >= 2 and rest[0] == 'save':
             src = opt(rest, '--from') or die('preset save <name> --from <photo>'); a = pick(s, src)[0]

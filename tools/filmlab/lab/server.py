@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import auto as oneclick, engine, masks
+from . import auto as oneclick, cull, engine, masks
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
@@ -61,6 +61,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == '/api/describe': return self.send(200, describe())
             if u.path == '/api/engine': return self.send(200, engine.info())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
+            if u.path == '/api/job': return self.send(200, JOB)
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
             if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look'])), asset(q['id']) if q.get('id') else None))
             if u.path == '/api/check':             # id= or ids=1,2; look= as for /img but its crop counts; box=l,t,r,b of the subject in the full frame
@@ -69,6 +70,10 @@ class H(BaseHTTPRequestHandler):
                 if box and (len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)): raise ValueError('box 是主体在整幅画面里的 左,上,右,下，都在 0 到 1 之间')
                 parallel(lambda i: out.__setitem__(i, check(i, L, box)), ids)
                 return self.send(200, dict(checks=sorted((out[i] for i in ids), key=lambda r: ORDER[r['level']]), note=NOTE))
+            if u.path == '/api/bursts':             # the project's bursts, their proposed best frames first, and the counts
+                B = cull.bursts(int(q['project']) if q.get('project') else None, q.get('gap'))
+                return self.send(200, dict(bursts=B, counts=cull.counts(B=B), job=JOB['cull']))
+            if u.path == '/api/cull': return self.send(200, dict(proposals=cull.proposals(int(q['project']) if q.get('project') else None, int(q.get('keep') or 1)), applied=False))
             if u.path == '/api/matte':             # what filmlab-matte finds in a photo: kind=subject|person|background|sky, pick=x,y or all=1, choke=
                 a = asset(q['id']); pick = [float(v) for v in q['pick'].split(',')] if q.get('pick') else None
                 return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
@@ -77,6 +82,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every'))))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
+                if look == 'emb': return self.send(200, cull.picture(a, q.get('size') if q.get('size') in SIZES else 'sm'), 'image/jpeg')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
                 angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1)
                 return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle, int(q['show']) if q.get('show') else None).read_bytes(), 'image/jpeg')
@@ -103,9 +109,14 @@ class H(BaseHTTPRequestHandler):
                         c.commit(); kv('project', project)
                     extra['imported'], extra['found'] = import_(project, paths, b.get('recursive', True))
                     if Path(paths[0]).is_dir(): kv('lastdir', str(Path(paths[0]).parent))
+                    cull.start()
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
             elif p == '/api/edit': set_edit(ids_of(b), b.get('look'), b.get('patch'))
             elif p == '/api/rate': rate(ids_of(b), b.get('rating'), b.get('flag'))
+            elif p == '/api/cull':                  # {keep, reject_rest} flags the proposed frames; {gap} sets the burst gap; {scan} looks for photos the job has not seen
+                if b.get('gap'): kv('cull_gap', min(max(float(b['gap']), .02), 600))
+                if b.get('scan'): cull.start()
+                if 'keep' in b: extra.update(proposals=cull.apply(project, int(b['keep'] or 1), bool(b.get('reject_rest'))), applied=True)
             elif p == '/api/preset':
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
                 else:
@@ -139,7 +150,7 @@ class H(BaseHTTPRequestHandler):
                 else: threading.Thread(target=instruct, args=(b['text'], ids_of(b), project), daemon=True).start()
                 time.sleep(.05)
             else: return self.send(404, dict(error='没有这个地址'))
-            bump(); self.send(200, {**state(project), **extra})
+            bump(); self.send(200, dict(rev=REV[0], **extra) if b.get('brief') else {**state(project), **extra})       # brief: a client that keeps its own copy current
         except Exception as e: self.send(400, dict(error=str(e)))
 
 
@@ -162,6 +173,7 @@ def describe():
         masks=MASKS, mask_adjust={k: list(v) for k, v in MASK_ADJUST.items()}, ai_knobs=knobs(),
         endpoints=[
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
+            E('GET', '/api/job', None, 'the background jobs alone: {export, ai, cull: {running, stage, done, total, took}}'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=&show=', None, 'JPEG preview, rendered on first request; show=N paints mask N (from 0) red over the picture instead of applying it'),
             E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=', None, 'what filmlab-matte finds, cached: {found, box, instances: [{index, box, point, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
@@ -174,6 +186,10 @@ def describe():
             E('POST', '/api/remove', '{ids}', 'take photos out of the project; files stay'),
             E('POST', '/api/edit', '{ids, look|null} | {ids, patch}', 'replace or clear the edit, or merge keys onto each photo\'s own edit'),
             E('POST', '/api/rate', '{ids, rating:0-5, flag:1|0|-1}', 'stars and keep/reject'),
+            E('GET', '/img?id=&size=sm|lg|full&look=emb', None, 'the camera\'s own JPEG of the photo, no develop: thumbnail, embedded preview, full-size embedded JPEG; the plain decode when the file has none'),
+            E('GET', '/api/bursts?gap=&project=', None, '{bursts: [{n, ids, names, t0, t1, count, scored, best: [ids, the proposed frame first], kept, rejected, decided, frames: [{id, t, rel: score against the burst\'s best, flags: none|cut|soft, box, c, flag}]}], counts: {photos, kept, rejected, undecided, bursts, bursts_undecided}, job}; a burst is decided once a frame is kept or all are rejected'),
+            E('GET', '/api/cull?keep=1', None, '{proposals: [{burst, count, keep: [ids], keep_names, flags, rest: [ids]}]} for bursts without a kept frame; changes nothing'),
+            E('POST', '/api/cull', '{keep: 1, reject_rest: false, brief?} | {gap: seconds} | {scan: true}', 'flag the proposed frames as kept (the rest rejected only with reject_rest); set the gap that starts a new burst; wait for job.cull before reading scores'),
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
@@ -210,6 +226,7 @@ def main(doc=None):
     atexit.register(lambda: info.unlink(missing_ok=True) if info.exists() and json.loads(info.read_text()).get('pid') == os.getpid() else None)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))          # so `filmlab daemon stop` leaves no stale daemon.json
     if a.with_parent: threading.Thread(target=follow, args=(a.with_parent,), daemon=True).start()
+    cull.start()                                                    # photos imported by an earlier version, or while the daemon was down
     print(f'filmlabd：{url}   （Ctrl-C 退出）', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass

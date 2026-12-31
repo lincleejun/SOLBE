@@ -4,6 +4,7 @@ import { drawLib, drawSel, shown, targets } from './library.js'
 import { carry, open, setView } from './develop.js'
 import { drawFoot, layout } from './stage.js'
 import { endCrop, startCrop } from './crop.js'
+import { cullKey } from './cull.js'
 import { cancelMask } from './tab-masks.js'
 
 function step(d) { const l = shown(), i = l.findIndex(a => a.id === S.cur); if (!l.length) return; const n = l[(Math.max(i, 0) + d + l.length) % l.length].id
@@ -14,6 +15,7 @@ addEventListener('keydown', async e => {
   if (typing(e) || document.querySelector('dialog[open]')) return
   const k = e.key, mod = e.metaKey || e.ctrlKey, ids = S.view === 'dev' ? [S.cur] : targets()
   if (S.cropping) { if (k === 'Enter') endCrop(true); if (k === 'Escape') endCrop(false); return }
+  if (cullKey(e)) return                      // 图库: culling keys, and every key while the compare view is up
   if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(k)) { e.preventDefault(); return step(k === 'ArrowDown' || k === 'ArrowRight' ? 1 : -1) }
   if (mod && k === 'a' && S.view === 'lib') { e.preventDefault(); S.sel = new Set(shown().map(a => a.id)); return drawSel() }
   if (mod && k === 'z' && S.view === 'dev') { e.preventDefault(); return $('#undo').click() }
