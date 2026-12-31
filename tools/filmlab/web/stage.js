@@ -1,5 +1,5 @@
 // The picture in 修图: layout, zoom and pan, the compare line, loading renders, the caption bar, the histogram.
-import { $, api, byId, call, el, film, img, lookName, orig, S, stars, toast, V, viewBox } from './core.js'
+import { $, $$, api, byId, call, el, film, img, lookName, orig, S, stars, toast, V, viewBox } from './core.js'
 import { carry } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
@@ -86,6 +86,7 @@ function histogram() {
   t.drawImage(im, c[0] * im.naturalWidth, c[1] * im.naturalHeight, c[2] * im.naturalWidth, c[3] * im.naturalHeight, 0, 0, w, h)
   const d = t.getImageData(0, 0, w, h).data, H = [0, 1, 2, 3].map(() => new Uint32Array(256)), n = w * h
   for (let i = 0; i < d.length; i += 4) { H[0][d[i]]++; H[1][d[i + 1]]++; H[2][d[i + 2]]++; H[3][Math.round(.2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2])]++ }
+  V.hist = H; for (const p of $$('#adjust path.hist')) p.setAttribute('d', histPath(+p.dataset.k))          // the curve editor draws it behind the curve
   let top = 1; for (let v = 4; v < 252; v++) top = Math.max(top, H[3][v])                       // the ends are left out so one spike does not flatten the rest
   const W = cv.width, Ht = cv.height, y = v => Ht - Math.min(1, v / top) * (Ht - 6)
   g.clearRect(0, 0, W, Ht); g.fillStyle = '#6d685f'; g.beginPath(); g.moveTo(0, Ht)
@@ -98,6 +99,9 @@ function histogram() {
   $('#clip').title = `画面里挤在最暗一档（亮度 ≤ ${E[0]}）和最亮一档（≥ ${E[1]}）的比例，那里看不出层次。这张最暗到 ${E[2]}、最亮到 ${E[3]}。过了胶片，黑不会到 0、白不会到 255，所以有胶片时这两档跟着画面自己的最暗、最亮走。直方图上的蓝线、红线是这两档的位置。`
   $('#clip').style.color = lo > 5 || hi > 2 ? 'var(--amber)' : ''; overlay()
 }
+// the histogram of channel k (0, 1, 2 = red, green, blue; 3 = brightness) as an SVG path in a 100 x 100 box
+export function histPath(k) { const h = V.hist && V.hist[k]; if (!h) return ''; let top = 1; for (let v = 4; v < 252; v++) top = Math.max(top, h[v])
+  let d = 'M0 100'; for (let v = 0; v < 256; v += 2) d += `L${(v / 2.55).toFixed(1)} ${(100 - Math.min(1, (h[v] + h[v + 1]) / 2 / top) * 92).toFixed(1)}`; return d + 'L100 100Z' }
 // [darkest tone that still counts as blocked, brightest that counts as blown, the picture's own darkest and brightest tone (0.1% from each end)]
 export function ends(H, n, film) { let lo = 0, hi = 255; for (let c = H[0]; c < n * .001 && lo < 255;) c += H[++lo]; for (let c = H[255]; c < n * .001 && hi > 0;) c += H[--hi]
   return [film && lo <= 20 ? Math.max(8, lo + 4) : 8, film && hi >= 200 ? Math.min(247, hi - 4) : 247, lo, hi] }

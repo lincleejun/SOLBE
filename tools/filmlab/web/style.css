@@ -140,11 +140,16 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
 .cell1 input{width:100%;accent-color:var(--amber);margin:0}
 .cell1 output{font:10.5px ui-monospace,Menlo,monospace;color:var(--dim);text-align:center}
 .cell1.set output{color:var(--amber)}
-.curve{margin:7px 2px}
-.curve label{font-size:12.5px;cursor:default}
-.curve.set label{color:var(--amber)}
-.curve svg{display:block;width:100%;aspect-ratio:1;margin-top:6px;background:var(--bg);border:1px solid var(--line);border-radius:4px;touch-action:none;overflow:visible}
+.curve{margin:4px 2px}
+.curve .row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.curve .seg button{padding:3px 12px;font-size:12.5px}
+.curve .seg button.set::after{content:' •';color:var(--amber)}
+.curve .btn{padding:3px 10px;font-size:12.5px}
+.curve p{margin:6px 0 0;font-size:11.5px}
+.curve svg{display:block;width:100%;aspect-ratio:1;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:4px;touch-action:none;overflow:visible;cursor:crosshair}
 .curve svg .grid{stroke:var(--line);stroke-width:.4;fill:none}
-.curve svg polyline{stroke:var(--text);stroke-width:1;fill:none}
+.curve svg .hist{fill:#fff;opacity:.09;stroke:none}
+.curve svg .line{stroke-width:1.1;fill:none;color:var(--text)}
 .curve svg circle{fill:var(--amber);stroke:#000;stroke-width:.5;cursor:grab}
+.curve svg circle.out{opacity:.25}
 #clipov{pointer-events:none;opacity:.85}

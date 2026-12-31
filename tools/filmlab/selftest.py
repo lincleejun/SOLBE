@@ -762,6 +762,8 @@ def version_2_looks_are_canonical():
     ok('蒙版' in refused('/api/edit', dict(ids=[a], look=dev(masks=[dict(kind='circle')]))) and '蒙版' in refused('/api/edit', dict(ids=[a], look=dev(masks=[dict(kind='radial')]))), 'a bad mask was accepted')
     ok('处理方式' in refused('/api/edit', dict(ids=[a], look=dev({'treatment': 'sepia'}))), 'a treatment that is not offered was accepted')
     call('/api/edit', dict(ids=[a], look=dev({'curve.master': [[0, 0], [.5, .5], [1, 1]]}))); ok(asset(a)['edit']['p']['curve.master'] == [], 'a straight curve should be stored as no curve')
+    call('/api/edit', dict(ids=[a], look=dev({'curve.blue': [[0, .0312345], [.33333333, .25], [1, 1]]}))); stored = json.dumps(asset(a)['edit']['p'])
+    ok(stored == '{"curve.blue": [[0.0, 0.031], [0.333, 0.25], [1.0, 1.0]]}', f'a channel curve should be stored as short pairs: {stored}')
     call('/api/edit', dict(ids=[a], look=dict(v=2, film=FILM, p={'light.shadows': 20, 'finish.shadows': .3})))
     e = asset(a)['edit']; ok(e['v'] == 2 and e['print'] == 'kodak_portra_endura' and e['ev'] == 0 and e['p'] == {'light.shadows': 20, 'settings.apply_hanatos2025_adaptation_surface': False}, f'a version 2 look with a film: {e}')
     # a patch: a new edit is version 2, the old finishing controls keep version 1, and "no film" moves an old edit to version 2
@@ -782,7 +784,7 @@ def version_2_looks_are_canonical():
     ok({'light.whites', 'light.blacks', 'curve.master', 'grading.shadows.hue', 'grading.balance', 'effects.clarity', 'effects.dehaze', 'bw_mix.red', 'detail.sharpen_amount', 'detail.nr_luminance', 'vignette.amount'} <= paths, 'a develop tool is missing from the schema')
     ok(s['builtins'][0]['look'] == dict(v=2, film=None, p={}) and all(x['look']['v'] == 2 for x in s['builtins']), 'the built-in starting points should be version 2, the first one without a film')
     knobs = '\n'.join(call('/api/describe')['ai_knobs'])            # what the AI prompt lists: built from the schema, without the old finishing controls
-    ok(all(k in knobs for k in ('light.exposure', 'mixer.green.sat', 'curve.master', 'grading.highlights.hue', 'wb.temp', 'finish.angle')) and 'finish.contrast' not in knobs, 'the AI\'s parameter list does not follow the schema')
+    ok(all(k in knobs for k in ('light.exposure', 'mixer.green.sat', 'curve.master', 'curve.red', 'curve.blue', 'grading.highlights.hue', 'wb.temp', 'finish.angle')) and 'finish.contrast' not in knobs, 'the AI\'s parameter list does not follow the schema')
     call('/api/edit', dict(ids=[a, b], look=None))
 
 
@@ -802,7 +804,7 @@ def develop_tools_move_the_picture():
     lightcraft(); a = T.ids['chart.png']
     looks = dict(base={}, contrast={'light.contrast': 80}, shadows={'light.shadows': 100}, highlights={'light.highlights': -100}, whites={'light.whites': 100}, blacks={'light.blacks': -100},
                  saturation={'color.saturation': -100}, vibrance={'color.vibrance': 100}, bw={'treatment': 'bw'}, bwmix={'treatment': 'bw', 'bw_mix.red': 100},
-                 curve={'curve.master': [[0, 0], [.5, .7], [1, 1]]}, blue={'mixer.blue.sat': -100}, redlum={'mixer.red.lum': -100}, greenhue={'mixer.green.hue': 100},
+                 curve={'curve.master': [[0, 0], [.5, .7], [1, 1]]}, redcurve={'curve.red': [[0, 0], [.5, .7], [1, 1]]}, blue={'mixer.blue.sat': -100}, redlum={'mixer.red.lum': -100}, greenhue={'mixer.green.hue': 100},
                  grade={'grading.shadows.hue': 240, 'grading.shadows.sat': 100}, clarity={'effects.clarity': 100}, texture={'effects.texture': 100}, dehaze={'effects.dehaze': 100},
                  sharpen={'detail.sharpen_amount': 150}, vignette={'vignette.amount': -100}, angle={'finish.angle': 5})
     P = dict(zip(looks, par(lambda p: shot(a, dev(p)), list(looks.values())))); base = P['base']; bl = base.luma()
@@ -813,6 +815,8 @@ def develop_tools_move_the_picture():
     ok(part('highlights', bright) < part('base', bright) - .01, f'highlights -100 should lower the bright pixels: {part("base", bright):.3f} -> {part("highlights", bright):.3f}')
     ok(part('whites', bright) > part('base', bright) + .003 and part('blacks', dark) < part('base', dark) - .003, 'whites +100 should raise the top and blacks -100 lower the bottom')
     ok(part('curve', mid) > part('base', mid) + .05, f'a curve lifted in the middle should brighten the middle: {part("base", mid):.3f} -> {part("curve", mid):.3f}')
+    warm = lambda p: mean(p.crop(120, 20, 60, 60).channel(0)) - mean(p.crop(120, 20, 60, 60).channel(1))          # the middle of the grey ramp
+    ok(warm(P['redcurve']) > warm(base) + .05 and abs(warm(P['curve']) - warm(base)) < .01, f'the red curve lifted in the middle should redden the mid greys, the master curve should not: {warm(base):.3f} -> {warm(P["redcurve"]):.3f}')
     ok(chroma(base) > .05 and chroma(P['saturation']) < .012 and chroma(P['bw']) < .012, 'saturation -100 and black and white should give equal channels')
     ok(chroma(swatch(P['vibrance'], 4)) > chroma(swatch(base, 4)) + .01, 'vibrance +100 should add colour to the pale patch')
     ok(mean(swatch(P['bwmix'], 0).luma()) > mean(swatch(P['bw'], 0).luma()) + .03, 'the red slider of the black and white mix should brighten the red patch')

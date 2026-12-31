@@ -28,7 +28,7 @@ def catalog():
 
 def clamp(item, v):
     if item.get('kind') == 'curve':                # [[x, y], ...] in 0...1 by rising x; the straight line is no curve
-        pts = sorted({round(min(max(float(x), 0), 1), 4): round(min(max(float(y), 0), 1), 4) for x, y in (v or [])}.items())[:16]
+        pts = sorted({round(min(max(float(x), 0), 1), 3): round(min(max(float(y), 0), 1), 3) for x, y in (v or [])}.items())[:16]
         return [list(p) for p in pts] if len(pts) >= 2 and any(x != y for x, y in pts) else []
     if item.get('kind') == 'bool': return v in ('1', 'true', 'True') if isinstance(v, str) else bool(v)
     if item.get('kind') == 'choice':

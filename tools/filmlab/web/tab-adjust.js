@@ -1,8 +1,8 @@
 // 调整: every control, built from the schema the daemon sends (lab/schema.py). Nothing here names a parameter:
-// a slider, a switch, a choice, a point curve (kind 'curve') or a cell of a grid (items with row and col).
+// a slider, a switch, a choice, the point curves of a group in one editor (kind 'curve') or a cell of a grid (items with row and col).
 import { $, $$, el, film, S, shows } from './core.js'
 import { edit, setFilm, upgrade } from './develop.js'
-import { drag } from './stage.js'
+import { drag, histPath } from './stage.js'
 
 let find = '', only = false                 // the search box and "只看改过的"
 const fmt = (v, i) => typeof v !== 'number' ? v : i.step >= 1 ? String(Math.round(v)) : v.toFixed(i.step < .01 ? 3 : 2)
@@ -38,11 +38,12 @@ export function drawAdjust() {
       const own = i.path === 'ev' || i.path === 'mm', val = own ? S.L[i.path] : (i.path in S.L.p ? S.L.p[i.path] : S.defs[i.path]), def = S.defs[i.path]
       if (!shows(i, S.L) || val == null || q && !(i.label + ' ' + g.group).toLowerCase().includes(q) || only && eq(val, def)) continue
       const set = v => edit(() => { if (own) S.L[i.path] = v; else if (eq(v, def)) delete S.L.p[i.path]; else S.L.p[i.path] = v })
-      rows.push({ i, node: i.kind === 'curve' ? curveRow(i, val, set, def) : i.row ? cell(i, val, set, def) : knobRow(i, val, set, def), set: !eq(val, def) })
+      rows.push({ i, val, def, set, node: i.kind === 'curve' ? null : i.row ? cell(i, val, set, def) : knobRow(i, val, set, def), changed: !eq(val, def) })
     }
     if (!rows.length) continue
     const d = el('details', { open: q || only ? true : first ? ['光影', '曲线', '颜色'].includes(g.group) || S.L.v !== 2 && g.group !== '扫描与锐化' : open.has(g.group) }); d.dataset.g = g.group
-    d.append(el('summary', { textContent: g.group + (rows.some(r => r.set) ? ' •' : '') }))
+    d.append(el('summary', { textContent: g.group + (rows.some(r => r.changed) ? ' •' : '') }))
+    const curves = rows.filter(r => r.i.kind === 'curve'); if (curves.length) d.append(curveEditor(curves))
     const cells = rows.filter(r => r.i.row)
     if (cells.length) {                                       // a grid: one line per row name, one column per col name
       const cols = [...new Set(cells.map(r => r.i.col))], t = el('div', { className: 'cells' }); t.style.gridTemplateColumns = `34px repeat(${cols.length}, 1fr)`
@@ -50,7 +51,7 @@ export function drawAdjust() {
       for (const name of new Set(cells.map(r => r.i.row))) t.append(el('span', { textContent: name }), ...cols.map(c => (cells.find(r => r.i.row === name && r.i.col === c) || { node: el('span') }).node))
       d.append(t)
     }
-    for (const r of rows) { if (r.set) r.node.classList.add('set'); if (!r.i.row) d.append(r.node) }
+    for (const r of rows) if (r.node) { if (r.changed) r.node.classList.add('set'); if (!r.i.row) d.append(r.node) }
     box.append(d)
   }
   box.append(el('p', { className: 'dim', style: 'margin:12px 2px 0', textContent: '橙色 = 改过。双击名字（或格子）回到默认值。' }))
@@ -74,30 +75,45 @@ function cell(i, val, set, def) {
   c.ondblclick = () => { set(def); drawAdjust() }
   return c
 }
-// a point curve: drag a point; click an empty place for a new one; double-click a point to take it out. x and y run 0...1, y upwards.
-const NS = 'http://www.w3.org/2000/svg', START = [[0, 0], [.25, .25], [.5, .5], [.75, .75], [1, 1]]
-function curveRow(i, val, set, def) {
-  const P = (val && val.length ? val : START).map(p => [...p]), row = el('div', { className: 'curve' }), lab = el('label', { textContent: i.label, title: '双击恢复成直线' })
-  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', i.label)
-  const at = e => { const r = svg.getBoundingClientRect(); return [Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), Math.min(Math.max(1 - (e.clientY - r.top) / r.height, 0), 1)] }
-  let t
-  const push = () => { clearTimeout(t); t = setTimeout(() => { const bent = P.some(p => p[0] !== p[1]); set(bent ? P.map(p => [+p[0].toFixed(4), +p[1].toFixed(4)]) : []); row.classList.toggle('set', bent) }, 60) }      // each step is a new render
+// the point curves of a group in one editor, a tab per channel. Drag a point; click an empty place for a new one; double-click a point, or drag it
+// out of the box, to take it out. x and y run 0...1, y upwards. The line is the monotone cubic LightCraft draws through the points.
+const NS = 'http://www.w3.org/2000/svg', svgEl = (t, a = {}) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e }
+function spline(P) {
+  const n = P.length, d = [], m = []
+  for (let i = 0; i < n - 1; i++) d.push((P[i + 1][1] - P[i][1]) / Math.max(P[i + 1][0] - P[i][0], 1e-6))
+  for (let i = 0; i < n; i++) m.push(i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2)
+  for (let i = 0; i < n - 1; i++) { if (!d[i]) { m[i] = m[i + 1] = 0; continue } const a = m[i] / d[i], b = m[i + 1] / d[i], q = a * a + b * b; if (q > 9) { m[i] = 3 / Math.sqrt(q) * a * d[i]; m[i + 1] = 3 / Math.sqrt(q) * b * d[i] } }
+  return x => { let i = 0; while (i < n - 2 && x > P[i + 1][0]) i++; const h = P[i + 1][0] - P[i][0], t = Math.min(Math.max((x - P[i][0]) / Math.max(h, 1e-6), 0), 1), t2 = t * t, t3 = t2 * t
+    return Math.min(Math.max((2 * t3 - 3 * t2 + 1) * P[i][1] + (t3 - 2 * t2 + t) * h * m[i] + (3 * t2 - 2 * t3) * P[i + 1][1] + (t3 - t2) * h * m[i + 1], 0), 1) }
+}
+let channel = 0                               // the open tab of the curve editor
+function curveEditor(rows) {                  // rows: [{ i, val, set, def }], one per channel
+  const tabs = el('div', { className: 'seg' }, ...rows.map((r, n) => Object.assign(el('button', { textContent: r.i.ch || r.i.label, title: r.i.label }), { onclick: () => pick(n) })))
+  const reset = el('button', { className: 'btn', textContent: '重置', title: '这个通道回到直线' }), svg = svgEl('svg', { viewBox: '0 0 100 100', role: 'img' })
+  const box = el('div', { className: 'curve' }, el('div', { className: 'row' }, tabs, reset), svg, el('p', { className: 'dim', textContent: '点空白处加点，拖动；双击或拖出框外去掉。背后是这个通道的直方图。' }))
+  let r, P, t
+  const at = e => { const b = svg.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, 1 - (e.clientY - b.top) / b.height] }, unit = v => Math.min(Math.max(v, 0), 1)
+  const marks = () => { rows.forEach((x, n) => { tabs.children[n].classList.toggle('on', x === r); tabs.children[n].classList.toggle('set', !eq(x.val, x.def)) }); reset.disabled = eq(r.val, r.def) }
+  const push = () => { clearTimeout(t); t = setTimeout(() => { r.val = P.some(p => p[0] !== p[1]) ? P.map(p => [+p[0].toFixed(3), +p[1].toFixed(3)]) : []; r.set(r.val); marks() }, 60) }      // each step is a new render
+  function pick(n) { channel = n; r = rows[n]; P = (r.val && r.val.length ? r.val : [[0, 0], [1, 1]]).map(p => [...p]); svg.setAttribute('aria-label', r.i.label); draw(); marks() }
   function draw() {
-    svg.replaceChildren()
-    for (const k of [25, 50, 75]) for (const a of [`M${k} 0V100`, `M0 ${k}H100`]) { const g = document.createElementNS(NS, 'path'); g.setAttribute('d', a); g.setAttribute('class', 'grid'); svg.append(g) }
-    const line = document.createElementNS(NS, 'polyline'); line.setAttribute('points', P.map(p => `${p[0] * 100},${100 - p[1] * 100}`).join(' ')); svg.append(line)
-    P.forEach((p, n) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', p[0] * 100); c.setAttribute('cy', 100 - p[1] * 100); c.setAttribute('r', 2.6); c.dataset.n = n; svg.append(c) })
+    const f = spline(P); let d = ''; for (let x = 0; x <= 100; x++) d += `${x ? 'L' : 'M'}${x} ${(100 - f(x / 100) * 100).toFixed(2)}`
+    svg.replaceChildren(Object.assign(svgEl('path', { class: 'hist', d: histPath(r.i.hist ?? 3) }), { }), ...[25, 50, 75].flatMap(k => [svgEl('path', { class: 'grid', d: `M${k} 0V100` }), svgEl('path', { class: 'grid', d: `M0 ${k}H100` })]),
+      svgEl('path', { class: 'grid', d: 'M0 100L100 0' }), svgEl('path', { class: 'line', d, stroke: r.i.ink || 'currentColor' }), ...P.map((p, n) => svgEl('circle', { cx: p[0] * 100, cy: 100 - p[1] * 100, r: 2.6, 'data-n': n })))
+    svg.firstChild.dataset.k = r.i.hist ?? 3
   }
   function grab(e, n) {
-    const lo = n === 0 ? 0 : P[n - 1][0] + .02, hi = n === P.length - 1 ? 1 : P[n + 1][0] - .02
-    drag(e, ev => { const [x, y] = at(ev); P[n] = [n === 0 ? 0 : n === P.length - 1 ? 1 : Math.min(Math.max(x, lo), hi), y]; draw(); push() })
+    const end = n === 0 || n === P.length - 1, lo = end ? 0 : P[n - 1][0] + .02, hi = end ? 1 : P[n + 1][0] - .02; let out = false
+    drag(e, ev => { const [x, y] = at(ev); out = !end && (x < -.12 || x > 1.12 || y < -.12 || y > 1.12)
+      P[n] = [n === 0 ? 0 : n === P.length - 1 ? 1 : Math.min(Math.max(x, lo), hi), unit(y)]; draw(); svg.querySelector(`[data-n="${n}"]`).classList.toggle('out', out); if (!out) push() },
+      () => { if (out) { P.splice(n, 1); draw(); push() } })
   }
   svg.onpointerdown = e => {
     if (e.target.dataset.n) return grab(e, +e.target.dataset.n)
     const [x, y] = at(e), n = P.findIndex(p => p[0] > x); if (n < 1 || P.length >= 16 || x - P[n - 1][0] < .03 || P[n][0] - x < .03) return
-    P.splice(n, 0, [x, y]); draw(); push(); grab(e, n)
+    P.splice(n, 0, [x, unit(y)]); draw(); push(); grab(e, n)
   }
-  svg.ondblclick = e => { const n = +e.target.dataset.n; if (n > 0 && n < P.length - 1 && P.length > 2) { P.splice(n, 1); draw(); push() } }
-  lab.ondblclick = () => { set(def); drawAdjust() }
-  draw(); row.append(lab, svg); return row
+  svg.ondblclick = e => { const n = +e.target.dataset.n; if (n > 0 && n < P.length - 1) { P.splice(n, 1); draw(); push() } }
+  reset.onclick = () => { clearTimeout(t); r.val = r.def; r.set(r.def); pick(channel) }
+  pick(Math.min(channel, rows.length - 1)); return box
 }
