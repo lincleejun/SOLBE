@@ -21,11 +21,12 @@ export function drawFilms() {
   box.append(el('div', { style: 'display:flex;gap:6px;margin:10px 0 2px' }, name, save, ref))
   // versions of this photo: directions kept side by side, each a snapshot. Clicking one makes it the edit (one undo step); the edit is what 图库 shows and what is checked and exported
   const vName = el('input', { type: 'text', placeholder: S.L ? '版本名，例如 自然、低调、黑白' : '先做出一个效果', style: 'flex:1;min-width:0', disabled: !S.L, ariaLabel: '版本名' }), keep = el('button', { className: 'btn', textContent: '存为版本', disabled: !S.L, title: '把现在的效果留一份在这张照片上。名字和已有的版本一样，就更新那个版本' })
-  const vdo = async body => { await flush(); await call('/api/version', { id: S.cur, ...body }); carry(); drawFilms() }
+  // after a save the edit is taken as the daemon stored it (its canonical form), so the new version reads as the one in use
+  const vdo = async body => { await flush(); await call('/api/version', { id: S.cur, ...body }); if ('save' in body) S.L = structuredClone(byId(S.cur).edit); else carry(); drawFilms() }
   keep.onclick = () => vdo({ save: vName.value }); vName.onkeydown = e => { if (e.key === 'Enter') keep.click() }
   box.append(el('h2', { textContent: '这张的版本' }), el('div', { style: 'display:flex;gap:6px;margin:0 0 6px' }, vName, keep))
   if (a.versions.length) {
-    const grid = el('div', { className: 'grid2' }), now = v => !!S.L && JSON.stringify(v.look) === JSON.stringify(S.L)
+    const grid = el('div', { className: 'grid2' }), canon = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v), now = v => !!S.L && canon(v.look) === canon(S.L)
     a.versions.forEach((v, n) => {
       const del = el('button', { className: 'x', textContent: '×', title: '删除这个版本', ariaLabel: '删除版本 ' + v.name }); del.onclick = e => { e.stopPropagation(); vdo({ delete: n }) }
       const c = card(v.look, v.name, now(v) ? '现在用的就是它' : stock(v.look), now(v), () => now(v) || edit(() => { S.L = structuredClone(v.look) }, true), del); c.firstChild.style.objectViewBox = viewBox(v.look.crop); grid.append(c)
