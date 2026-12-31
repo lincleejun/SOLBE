@@ -9,6 +9,7 @@ let show = null             // { id, n }: the mask painted red over the picture 
 let mode = null             // { n, what: 'pick' | 'place' }: what the next click or drag on the picture does
 const infos = new Map()     // what filmlab-matte found, by photo and recipe: a promise of /api/matte's answer
 const more = new Set()      // masks whose 更多 is open, by index
+let openN = 0               // the one mask whose sliders are unfolded: the list stays short
 
 const kindOf = m => S.st.masks.kinds.find(k => k.kind === m.kind)
 const fmt = (v, step) => step >= 1 ? String(Math.round(v)) : (v > 0 ? '+' : '') + v.toFixed(2)
@@ -57,7 +58,7 @@ function add(kind) {
   if (S.L && S.L.v !== 2) return toast('旧版效果没有蒙版：先到“调整”里换到新引擎')
   const fresh = { subject: { adjust: { exposure: .25 } }, person: { adjust: { exposure: .25 } }, background: { adjust: { exposure: -.12 } }, sky: { adjust: { exposure: -.12 } },
     linear: { start: [.5, 0], end: [.5, .4], adjust: { exposure: -.3 } }, radial: { center: [.5, .5], rx: .4, ry: .3, feather: 60, adjust: { exposure: -.3 } }, luminance: { lo: .7, hi: 1, feather: 10, adjust: { highlights: -30 } } }[kind]
-  const go = () => { edit(() => { S.L.masks = [...masks(), { kind, invert: false, feather: 0, ...structuredClone(fresh) }] }); const n = masks().length - 1
+  const go = () => { edit(() => { S.L.masks = [...masks(), { kind, invert: false, feather: 0, ...structuredClone(fresh) }] }); const n = openN = masks().length - 1
     mode = kind === 'linear' || kind === 'radial' ? { n, what: 'place' } : null; if (kind === 'sky') show = { id: S.cur, n }; aim(); drawStage(); drawMasks() }
   if (S.L) return go()
   setFilm(null); go()                         // no effect yet: develop without a film, then the mask
@@ -83,18 +84,19 @@ export function drawMasks() {
     box.append(el('p', { className: 'maskhint' }, mode.what === 'pick' ? '在画面上点一下要选的主体。' : masks()[mode.n].kind === 'linear' ? '在画面上拖一下：从要改的一边拖到不受影响的一边。' : '在画面上拖一下：从中心往外拖出椭圆。', stop)) }
   if (!masks().length) return box.append(el('p', { className: 'dim', textContent: '蒙版只改画面的一部分：把主体提亮一点，把背景压暗、降一点饱和，把天空收一收。点上面的按钮加一个；主体、人物、天空是自动识别的，第一次要等不到一秒。' }))
   masks().forEach((m, n) => {
-    const k = kindOf(m), on = m.on !== false, shown = !!showQ() && show.n === n, set = Object.entries(m.adjust)
+    const k = kindOf(m), on = m.on !== false, shown = !!showQ() && show.n === n, set = M.adjust.filter(i => i.key in m.adjust).map(i => [i.key, m.adjust[i.key]])
     const eye = el('input', { type: 'checkbox', checked: on, title: on ? '关掉这个蒙版（数值留着）' : '打开这个蒙版', ariaLabel: '启用' }); eye.onchange = () => change(n, x => { if (eye.checked) delete x.on; else x.on = false })
     eye.onclick = e => e.stopPropagation()
     const head = el('summary', {}, eye, el('b', { textContent: (m.name || k.label) + (m.invert ? '（反相）' : '') }),
       el('span', { className: 'dim', textContent: set.map(([a, v]) => M.adjust.find(i => i.key === a).label.replace(/（.*/, '') + ' ' + fmt(v, M.adjust.find(i => i.key === a).step)).join(' · ') || '还没有调整' }))
-    const d = el('details', { className: 'mask' + (on ? '' : ' off'), open: true }, head), btn = (text, title, fn, cls) => { const b = el('button', { className: 'btn' + (cls ? ' on' : ''), textContent: text, title }); b.onclick = fn; return b }
+    const d = el('details', { className: 'mask' + (on ? '' : ' off'), open: n === openN }, head); d.ontoggle = () => { if (d.open && openN !== n) { openN = n; drawMasks() } else if (!d.open && openN === n) openN = -1 }
+    const btn = (text, title, fn, cls) => { const b = el('button', { className: 'btn' + (cls ? ' on' : ''), textContent: text, title }); b.onclick = fn; return b }
     const tools = el('div', { className: 'masktools' },
       btn('显示蒙版', '把这个蒙版盖住的地方涂成红色，看清它的范围和边缘', () => { show = shown ? null : { id: S.cur, n }; drawStage(); drawMasks() }, shown),
       btn('反相', '作用在蒙版以外的地方', () => change(n, x => { x.invert = !x.invert }), m.invert),
       k.tool && m.kind !== 'sky' ? btn('点选', '在画面上点要选的那一个', () => { mode = mode && mode.n === n ? null : { n, what: 'pick' }; aim(); drawMasks() }, mode && mode.n === n) : null,
       m.kind === 'linear' || m.kind === 'radial' ? btn('重新放置', '在画面上重新拖一次', () => { mode = mode && mode.n === n ? null : { n, what: 'place' }; aim(); drawMasks() }, mode && mode.n === n) : null,
-      btn('删除', '删除这个蒙版', () => { edit(() => { S.L.masks.splice(n, 1); if (!S.L.masks.length) delete S.L.masks }); show = mode = null; aim(); drawStage(); drawMasks() }))
+      btn('删除', '删除这个蒙版', () => { edit(() => { S.L.masks.splice(n, 1); if (!S.L.masks.length) delete S.L.masks }); show = mode = null; openN = Math.min(n, masks().length - 1); aim(); drawStage(); drawMasks() }))
     d.append(tools)
     if (k.tool) {                                 // found by filmlab-matte: say that it is being made, then what was found
       const note = el('div', { className: 'masknote' }), p = info(m); d.append(note)

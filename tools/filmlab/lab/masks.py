@@ -91,7 +91,7 @@ SAY = [  # filmlab-matte's warnings in plain words; one it does not know is show
     (r'no subject found', '没有识别到主体'), (r'no person found', '没有识别到人物'),
     (r'(\d+) instances found', lambda m: f'识别到 {m.group(1)} 个主体，用的是最显眼的一个；要换就在画面上点选，或选“全部”'),
     (r'covers only ([\d.]+)% of the frame', lambda m: f'这个“人物”只占画面的 {m.group(1)}%，可能认错了，打开“显示蒙版”看一下'),
-    (r'touches the frame edge', '主体贴着画面边缘，被画面切掉的一边没有轮廓'),
+    (r'(person|subject) \d+ touches the frame edge', lambda m: ('人物' if m.group(1) == 'person' else '主体') + '贴着画面边缘，被画面切掉的一边没有轮廓'),
     (r'pass 2 found nothing', '只得到粗的轮廓，边缘不准，放大看一下'),
     (r'differs from pass 1', '两遍识别出的轮廓差得多，打开“显示蒙版”看一下'),
     (r'pass 2 kept (\d+)%', lambda m: f'细轮廓只留下粗轮廓的 {m.group(1)}%：可能是去掉了栖木，也可能漏了暗处的尾巴或脚，放大看一下边缘'),
@@ -178,6 +178,7 @@ def subject_box(path, L, trim=0):
     filmlab-matte finds by itself; None when nothing is found or the tool is not built. In the shown, unstraightened frame."""
     try:
         own = next((m for m in (L or {}).get('masks', []) if m['kind'] in ('subject', 'person', 'background')), None)
-        info = of_mask(path, own, trim) if own else matte(path, 'subject', trim=trim)
+        info = of_mask(path, own, trim) if own else None
+        if not info or not info['found']: info = matte(path, 'subject', trim=trim)          # no mask of its own, or one whose pick found nothing
         return info['box'] if info['found'] else None
     except (ValueError, RuntimeError, OSError): return None
