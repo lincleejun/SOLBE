@@ -15,7 +15,13 @@ tools/filmlab/
                   ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
   filmlab         command line client
   selftest.py     the checks behind `filmlab selftest`
-  web/index.html  web client, served by the daemon at /
+  web/            web client, served by the daemon at /: plain ES modules, no build step
+                  index.html  markup          style.css          main.js  start, event stream
+                  core.js     page state S, DOM helpers, preview URLs, the API
+                  library.js  图库 and the header       develop.js  open, edit, save, undo
+                  stage.js    the picture: zoom, pan, compare, histogram      crop.js
+                  tabs.js     tab-films.js (风格)  tab-adjust.js (调整, from the daemon's schema)  tab-ai.js (AI, chat)
+                  dialogs.js  projects, folder browser, export       keys.js  keyboard
 ```
 
 ```sh
