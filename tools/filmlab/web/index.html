@@ -28,7 +28,18 @@ header{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1
 .dim{color:var(--dim)}
 main{min-height:0;display:grid}
 /* library */
-#lib{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+#lib{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:0}
+#libMain{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0}
+#libAI{width:380px;padding:10px 12px 12px;border-left:1px solid var(--line);background:var(--panel)}
+#ai,#libAI{display:flex;flex-direction:column;overflow:hidden}
+#chat{display:flex;flex-direction:column;flex:1;min-height:0}
+#chatLog{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px 2px 10px}
+.msg{max-width:92%;padding:7px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word;line-height:1.5}
+.msg.user{align-self:flex-end;background:#3a1c12;color:#ffd9cc;border-bottom-right-radius:3px}
+.msg.ai{align-self:flex-start;background:var(--raise);border-bottom-left-radius:3px}
+.msg.wait{color:var(--amber)}
+#chatIn{width:100%;min-height:62px;max-height:160px;resize:vertical;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;color:inherit}
+#chatMeta{display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:12px}
 #tools{display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 #grid{overflow-y:auto;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:max-content;gap:12px;align-content:start}
 .cell{position:relative;background:var(--panel);border:2px solid transparent;border-radius:7px;overflow:hidden;user-select:none}
@@ -122,13 +133,14 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
   <select id="project" aria-label="项目"></select>
   <button class="btn" id="importBtn">导入</button>
   <div class="seg"><button id="vLib">图库</button><button id="vDev">修图</button></div>
-  <input type="text" id="cmd" spellcheck="false" aria-label="给 AI 的指令" placeholder="告诉 AI 要做什么，回车执行。例如：把有人的几张用 Portra 400，稍微暖一点">
+  <span style="flex:1"></span>
+  <button class="btn" id="aiToggle" title="和 AI 对话：选片、评星、套风格、调参数、导出">AI 助手</button>
   <button class="btn primary" id="exportBtn">导出</button>
 </header>
-<div id="say" hidden></div>
 
 <main>
   <section id="lib">
+   <div id="libMain">
     <div id="tools">
       <label class="dim">评分 <select id="fRating"><option value="0">全部</option><option value="1">≥ 1 星</option><option value="2">≥ 2 星</option><option value="3">≥ 3 星</option><option value="4">≥ 4 星</option><option value="5">5 星</option></select></label>
       <label class="dim">旗标 <select id="fFlag"><option value="all">全部</option><option value="pick">留用</option><option value="none">未标</option><option value="keep">不含淘汰</option><option value="rej">淘汰</option></select></label>
@@ -150,6 +162,8 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
       <button class="btn" data-act="remove" title="只从项目里移出，文件不动">移出项目</button>
       <button class="btn" data-act="none" style="margin-left:auto">取消选择</button>
     </div>
+   </div>
+   <aside id="libAI" hidden></aside>
   </section>
 
   <section id="dev" hidden>
@@ -300,7 +314,7 @@ function drawHead() {
   const x = st.job.export, n = sel.size
   $('#exportBtn').textContent = x && x.running ? `导出中 ${x.done}/${x.total}` : n ? `导出（${n}）` : '导出'
   $('#exportBtn').disabled = !!(x && x.running) || !st.assets.length
-  $('#cmd').placeholder = n > 1 ? `告诉 AI 对选中的 ${n} 张做什么，回车执行` : '告诉 AI 要做什么，回车执行。例如：把有人的几张用 Portra 400，稍微暖一点'
+  $('#aiToggle').classList.toggle('on', chatVisible()); drawChat()
 }
 $('#selbar').onclick = async e => {
   const act = e.target.dataset.act, ids = targets(); if (!act) return
@@ -321,6 +335,7 @@ $('#fText').oninput = () => view === 'lib' ? drawLib() : drawStrip()
 function setView(v) {
   if (v === 'dev' && cur == null) { const l = shown(); if (!l.length) return toast('没有可修的照片'); cur = l[0].id }
   view = v; $('#lib').hidden = v !== 'lib'; $('#dev').hidden = v !== 'dev'
+  if (v === 'lib' && !$('#libAI').hidden) $('#libAI').append(chatNode)
   if (v === 'lib') { flush(); drawLib(); const c = $(`.cell[data-id="${cur}"]`); if (c) c.scrollIntoView({ block: 'nearest' }) } else open(cur)
 }
 function open(id) {
@@ -565,15 +580,41 @@ function knobRow(i, val, set, def) {
 }
 function drawAI() {
   const a = byId(cur), box = $('#ai'); box.replaceChildren()
-  const go = el('button', { className: 'btn primary', textContent: a.ai ? '重新推荐' : '看这张适合什么胶片' })
+  const go = el('button', { className: 'btn', textContent: a.ai ? '重新推荐胶片' : '这张适合什么胶片？', style: 'width:100%' })
   go.onclick = async () => { const id = cur; go.disabled = true; go.textContent = 'AI 在看 18 张小样，约半分钟…'; flush()
     try { await call('/api/ai/recommend', { id }); carry() } finally { if (id === cur && tab === 'ai') drawAI() } }
-  box.append(el('h2', { textContent: '这张照片' }), go)
   const out = el('div', { id: 'aiout' })
   if (a.ai) out.append(el('ol', {}, ...a.ai.picks.map(p => { const li = el('li', {}, el('b', { textContent: (film(p.film) || {}).name || p.film }), '：' + p.why); li.onclick = () => setFilm(p.film); return li })),
-    el('p', { className: 'dim', textContent: a.ai.avoid ? '不建议 ' + a.ai.avoid : '' }))
-  box.append(out, el('h2', { textContent: '用一句话指挥' }), el('p', { className: 'dim', textContent: '顶部那一栏可以直接下指令，它会看照片再动手：选片、评星、套胶片、调参数、导出。在图库里先选中几张，就只对这几张做。' }),
-    el('p', { className: 'dim', textContent: '例：“把逆光的几张提亮半档，换 Portra 160” · “给最好的 5 张打 5 星并选中” · “风光都用 Ektar，天空别发紫”' }))
+    el('p', { className: 'dim', style: 'margin:4px 0', textContent: a.ai.avoid ? '不建议 ' + a.ai.avoid : '' }))
+  box.append(el('div', { style: 'margin:10px 0 4px' }, go), out, chatNode); drawChat()
+}
+/* the conversation: one thread per project, kept by the daemon; it lives in the AI tab here and in a side panel in the library */
+const chatNode = el('div', { id: 'chat' }, el('div', { id: 'chatLog' }),
+  el('textarea', { id: 'chatIn', spellcheck: false, ariaLabel: '对 AI 说', placeholder: '说说想怎么改，回车发送（Shift+回车换行）' }),
+  el('div', { id: 'chatMeta', className: 'dim' }, el('span', { id: 'chatScope' }), el('button', { className: 'btn', id: 'chatClear', textContent: '清空对话', style: 'padding:2px 8px;font-size:12px' })))
+const chatVisible = () => view === 'dev' ? tab === 'ai' : !$('#libAI').hidden
+const waiting = j => j.kind === 'auto' ? `AI 定片中 ${j.done}/${j.total}…` : j.kind === 'match' ? `追色中 ${j.done}/${j.total}…` : '在看照片、想怎么改…（通常半分钟到两分钟）'
+function drawChat() {
+  if (!chatNode.isConnected) return
+  const log = chatNode.querySelector('#chatLog'), j = st.job.ai, busy = j && j.running, n = sel.size
+  log.replaceChildren(...st.chat.map(m => el('div', { className: 'msg ' + (m.role === 'user' ? 'user' : 'ai'), textContent: m.text })))
+  if (!st.chat.length && !busy) log.append(el('p', { className: 'dim', style: 'margin:4px 2px', textContent: view === 'dev'
+    ? '直接说想要的感觉，它会看这张照片再动手，可以一句一句接着改。例：“太闷了，提亮一点，天空别发紫” → “再暖一点” → “裁成 16:9 试试不行，那就换黑白”。'
+    : '对选中的照片（没选就是整个项目）下指令。例：“把有鸟的标成留用” · “给最好的 5 张打 5 星并选中” · “逆光的几张用 Portra 160，提亮半档” · “把留用的导出”。' }))
+  if (busy) log.append(el('div', { className: 'msg ai wait', textContent: waiting(j) }))
+  log.scrollTop = log.scrollHeight
+  chatNode.querySelector('#chatIn').disabled = !!busy
+  chatNode.querySelector('#chatScope').textContent = '对象：' + (view === 'dev' ? '当前这张' : n ? `选中的 ${n} 张` : '整个项目')
+}
+chatNode.querySelector('#chatIn').onkeydown = async e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault()
+  const text = e.target.value.trim(); if (!text) return; flush()
+  await call('/api/ai/command', { text, ids: view === 'dev' ? [cur] : targets() }); carry(); e.target.value = ''; drawChat(); pollAI()
+}
+chatNode.querySelector('#chatClear').onclick = async () => { await call('/api/ai/clear', {}); carry(); drawChat() }
+$('#aiToggle').onclick = () => {
+  if (view === 'dev') { tab = 'ai'; drawTab() } else { const p = $('#libAI'); p.hidden = !p.hidden; if (!p.hidden) p.append(chatNode) }
+  drawHead(); if (chatVisible()) chatNode.querySelector('#chatIn').focus()
 }
 
 /* buttons, keys */
@@ -663,15 +704,20 @@ $('#xGo').onclick = async () => { const sc = $('#xScope').value, ids = sc === 's
 async function pollExport() { st.job = (await api('/api/state')).job; drawHead(); const x = st.job.export; if (x && x.running) return setTimeout(pollExport, 700)
   if (x) toast(`导出完成：${x.done - x.failed.length} 张在 ${x.out}` + (x.failed.length ? `；失败 ${x.failed.length} 张：${x.failed[0]}` : '')) }
 
-$('#cmd').onkeydown = async e => { if (e.key !== 'Enter' || !e.target.value.trim()) return; flush()
-  await call('/api/ai/command', { text: e.target.value.trim(), ids: view === 'dev' ? [cur] : targets() }); carry(); pollAI() }
 async function pollAI() {
-  const s = await api('/api/state'), j = s.job.ai, box = $('#say'); box.hidden = false; $('#cmd').disabled = j.running
-  box.textContent = j.running ? (j.kind === 'auto' ? `AI 定片中 ${j.done}/${j.total}…` : j.kind === 'match' ? `追色中 ${j.done}/${j.total}…` : 'AI 在看照片、想怎么做…（通常半分钟到两分钟）') : j.say
+  const s = await api('/api/state'), j = s.job.ai
+  st.job = s.job; st.chat = s.chat; drawChat()
   if (j.running) return setTimeout(pollAI, 1200)
-  st = s; if (j.select) { sel = new Set(j.select); cur = j.select[0] } if (!j.failed.length) $('#cmd').value = ''
-  if (view === 'dev') open(cur); else drawLib(); if (j.kind === 'command' && s.job.export && s.job.export.running) pollExport()
-  clearTimeout(box._t); box._t = setTimeout(() => box.hidden = true, 15000); box.onclick = () => box.hidden = true
+  const was = cur; st = s; if (j.select) { sel = new Set(j.select); cur = j.select[0] }
+  if (view !== 'dev') drawLib()
+  else if (cur !== was || !byId(cur)) byId(cur) ? open(cur) : setView('lib')
+  else {                                                            // same photo: take the AI's edit as one undoable step, keep the zoom
+    const e = byId(cur).edit
+    if (JSON.stringify(e) !== JSON.stringify(L)) { undo.push(L ? JSON.stringify(L) : null); L = e ? structuredClone(e) : null }
+    drawStrip(); loadDefs().then(drawDev)
+  }
+  if (!chatVisible()) toast(j.say)                                  // the answer is in the conversation; say it here when that is not on screen
+  if (j.kind === 'command' && s.job.export && s.job.export.running) pollExport()
 }
 
 call('/api/state').then(() => { setView('lib'); if (st.job.export && st.job.export.running) pollExport(); if (st.job.ai && st.job.ai.running) pollAI() })
@@ -684,6 +730,7 @@ async function sync() {
   let s; try { s = await api('/api/state') } catch (e) { return }
   if (saveT != null) return
   st = s; sel = new Set([...sel].filter(id => byId(id)))
+  drawChat()
   if (view === 'lib' || !byId(cur)) { if (!byId(cur)) cur = null; return view === 'lib' ? drawLib() : setView('lib') }
   const e = byId(cur).edit; drawHead(); drawStrip()
   if (JSON.stringify(e) !== JSON.stringify(L)) { L = e ? structuredClone(e) : null; loadDefs().then(drawDev) } else drawFoot()

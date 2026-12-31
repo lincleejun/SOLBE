@@ -144,6 +144,13 @@ def kv(k, v=None):
     db().execute('INSERT OR REPLACE INTO kv VALUES(?,?)', (k, json.dumps(v))); db().commit()
 
 
+def chat(project, role=None, text=None):
+    """the conversation with the AI, per project; kept here so every client shows the same thread"""
+    h = kv(f'chat:{project}') or []
+    if role: h.append(dict(role=role, text=text, at=time.time())); h = h[-60:]; kv(f'chat:{project}', h)
+    return h
+
+
 def asset(i):
     r = db().execute('SELECT * FROM asset WHERE id=?', (int(i),)).fetchone()
     if not r: raise ValueError(f'没有这张照片：{i}')
@@ -169,6 +176,7 @@ def state(project=None):
     presets = [dict(id=r['id'], name=r['name'], look=json.loads(r['look'])) for r in c.execute('SELECT * FROM preset ORDER BY created')]
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
                 schema=[dict(group=g, items=i) for g, i in SCHEMA], job=JOB, export=export_settings(), rev=REV[0],
+                chat=chat(project) if projects else [],
                 builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS])
 
 
@@ -506,6 +514,7 @@ def match(ids, ref):
         job['say'] = (f'最接近参考图的是 {next(f["name"] for f in FILMS if f["id"] == q["film"])}。和参考图的差距从 {before:.1f} 降到 {cur:.1f}'
                       f'（越小越像；只比整体的亮度和色调，不比画面里的具体位置）。已用到 {len(ids)} 张上，可以存成预设。')
     except Exception as e: job['failed'].append(str(e)); job['say'] = f'追色没做成：{e}'
+    chat(asset(ids[0])['project_id'], 'ai', job['say'])
     job['done'] = job['total']; job['running'] = False; bump()
 
 
@@ -522,12 +531,14 @@ def auto(ids):
             job['done'] += 1; bump()
     parallel(one, ids)
     job['say'] = f'给 {len(ids) - len(job["failed"])} 张照片各选了一种胶片' + (f'，{len(job["failed"])} 张没成：{job["failed"][0]}' if job['failed'] else '')
+    chat(asset(ids[0])['project_id'], 'ai', job['say'])
     job['running'] = False; bump()
 
 
 def instruct(text, ids, project):
     """turn one sentence into a list of operations, check them, run them"""
     job = JOB['ai'] = dict(kind='command', total=1, done=0, failed=[], running=True, say='', select=None)
+    earlier = chat(project)[-8:]; chat(project, 'user', text); bump()
     try:
         rows = [row(asset(i)) for i in ids] if ids else state(project)['assets']
         look_at = {a['id'] for a in rows[:48]}
@@ -539,7 +550,9 @@ def instruct(text, ids, project):
                           preview=shots.get(a['id'])), ensure_ascii=False) for a in rows[:400])
         knobs = '\n'.join(f'- {i["path"]}: {i["label"]}' + (f'，{i["min"]} 到 {i["max"]}' if 'min' in i else '，true/false' if i.get('kind') == 'bool'
                           else '，可选 ' + '/'.join(str(o[0]) for o in i['options'])) for i in ITEMS.values() if i['path'] not in LOOK_KEYS)
-        r = claude(f'''你在操作一个胶片修图软件。用户说：「{text}」
+        told = '\n'.join(('用户：' if m['role'] == 'user' else '你：') + m['text'] for m in earlier)
+        r = claude(f'''你在操作一个胶片修图软件，和用户是连续对话。{"之前几轮：" + chr(10) + told + chr(10) if told else ""}用户现在说：「{text}」
+像“再暖一点”“还是太暗”“撤回刚才的”这类话是接着上一步说的，照着表里现在的 film 和 p 往下改，不要从头来。范围只有一张时，先 Read 它的 preview 看清楚再动手。
 范围是{"用户选中的照片" if ids else "当前项目的全部照片"}，每行一张（preview 是它现在的小图，需要看内容时才 Read）：
 {table}
 
@@ -572,6 +585,7 @@ p 里可用的参数路径：
                 threading.Thread(target=export, args=(ids_, export_settings()), daemon=True).start(); done.append(f'导出 {len(ids_)} 张')
         job['say'] = (r.get('say') or '') + ('（' + '，'.join(done) + '）' if done else '（没有改动）')
     except Exception as e: job['failed'].append(str(e)); job['say'] = f'没做成：{e}'
+    chat(project, 'ai', job['say'])
     job['done'] = 1; job['running'] = False; bump()
 
 
@@ -659,6 +673,7 @@ class H(BaseHTTPRequestHandler):
                 if o['format'] not in ('jpg', 'tiff', 'heic', 'png'): raise ValueError('格式只能是 jpg、tiff、heic、png')
                 o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); o['border'] = min(max(float(o.get('border') or 0), 0), 20); kv('export', o)
                 threading.Thread(target=export, args=(ids, o), daemon=True).start(); time.sleep(.05)
+            elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
             elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
                 if JOB['ai'] and JOB['ai']['running']: raise ValueError('AI 还在忙上一件事')
@@ -693,8 +708,9 @@ def describe():
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
-            E('POST', '/api/ai/command', '{text, ids}', 'one sentence to operations; watch job.ai'),
+            E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
+            E('POST', '/api/ai/clear', '{}', 'forget the conversation of the current project (state.chat)'),
             E('POST', '/api/ai/recommend', '{id}', 'three stocks for one photo with reasons'),
         ], schema=[dict(group=g, items=i) for g, i in SCHEMA])
 
