@@ -12,6 +12,7 @@ struct Instance {
     var area: Double           // share of the frame
     var score: Double          // share of the frame's attention saliency that falls on it (its area when saliency fails)
     var touchesEdge: Bool
+    var point = [0.5, 0.5]     // a point that is on the instance, the one nearest the middle of its box: what --pick takes to choose it (the middle itself can be off a flying bird)
 }
 struct Found {
     var matte: CIImage?        // in the full frame, 0 to 1, before edge work; nil when nothing was found
@@ -123,6 +124,13 @@ func instances(person: Bool) -> Found {
     }
     if sal == nil { found.warnings.append("no saliency from Vision: scores are area shares") }
     guard !found.instances.isEmpty else { found.warnings.append(person ? "no person found" : "no subject found"); return found }
+    var best = [Double](repeating: .infinity, count: 256)
+    let at = Dictionary(uniqueKeysWithValues: found.instances.indices.map { (found.instances[$0].index, $0) })
+    for y in 0..<labels.h { for x in 0..<labels.w {
+        let i = Int(labels.v[y * labels.w + x]); guard i != 0, let k = at[i] else { continue }
+        let b = found.instances[k].box, fx = (Double(x) + 0.5) / lw, fy = (Double(y) + 0.5) / lh, d = pow(fx - (b[0] + b[2]) / 2, 2) + pow(fy - (b[1] + b[3]) / 2, 2)
+        if d < best[i] { best[i] = d; found.instances[k].point = [fx, fy] }
+    } }
 
     // ---- which ----
     if let p = pick {

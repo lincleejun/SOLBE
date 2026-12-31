@@ -3,6 +3,7 @@ import { $, api, byId, call, film, img, lookName, orig, S, stars, toast, V, view
 import { carry } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
+import { maskDown, showQ } from './tab-masks.js'
 
 export function layout() {
   const s = $('#stage').getBoundingClientRect(), c = S.cropping ? null : S.L && S.L.crop, ar = V.ar * (c ? c[2] / c[3] : 1), pad = 28
@@ -36,13 +37,13 @@ function load(a, url, full) {
   big.src = url
 }
 export function drawStage() {
-  const a = byId(S.cur), after = $('#after'), url = img(S.cur, S.L, 'lg')
+  const a = byId(S.cur), after = $('#after'), url = img(S.cur, S.L, 'lg') + showQ()
   if (after.dataset.want !== url) {
     if (after.dataset.photo !== String(S.cur)) { after.removeAttribute('src'); after.src = img(S.cur, a.edit); delete after.dataset.full }
     after.dataset.photo = S.cur; after.dataset.want = url; load(after, url)
   }
   const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = b }
-  $('#tagL').textContent = a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = S.L ? film(S.L.film).name : ''
+  $('#tagL').textContent = S.L && S.L.v === 2 ? '默认显影' : a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
   layout(); drawChecks()
 }
 export function drawFoot() {
@@ -64,6 +65,7 @@ export function drag(e, move, done) { e.preventDefault(); const mv = ev => move(
 $('#stage').addEventListener('pointerdown', e => {
   if (e.target.closest('#knob')) { const r = () => $('#frame').getBoundingClientRect(); return drag(e, ev => { V.split = Math.min(Math.max((ev.clientX - r().left) / r().width, .001), .999); layout() }) }
   if (S.cropping) return cropDown(e)
+  if (maskDown(e)) return                 // a mask is being picked or placed on the picture
   const x0 = e.clientX - V.x, y0 = e.clientY - V.y; $('#stage').classList.add('pan')
   drag(e, ev => { V.x = ev.clientX - x0; V.y = ev.clientY - y0; layout() }, () => $('#stage').classList.remove('pan'))
 })

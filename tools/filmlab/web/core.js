@@ -6,7 +6,7 @@ export const S = {
   st: null,                                   // the daemon's state: projects, assets, presets, films, schema, jobs, chat
   view: 'lib', sel: new Set(), cur: null, anchor: null,      // library or develop; selected ids; the current photo; where a shift-click run starts
   clip: null, tab: 'films',                   // the copied look; the open right-hand tab
-  L: null, defs: {}, undo: [],                // develop: the look being edited, that stock's defaults, earlier looks as JSON
+  L: null, defs: {}, undo: [],                // develop: the look being edited (v: 2 = developed by LightCraft, film or not), its defaults, earlier looks as JSON
   saveT: null, drawT: null, fullT: null,      // timers: save, redraw of the 风格 cards, loading the full-size render
   cropping: null,                             // { box } while the crop tool is open
   checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
@@ -18,6 +18,10 @@ export const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 
 export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.assets.find(a => a.id === id)
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
+// what goes from one photo to another: not the crop, and only the masks that find their own place on each photo (the same rule as travels() in lab/masks.py):
+// a pick point, a gradient or an ellipse placed by hand and a matte file stay; a sky must earn its confidence again
+export const portable = l => { const r = strip(l), tool = m => S.st.masks.kinds.find(k => k.kind === m.kind).tool
+  if (r.masks) { r.masks = r.masks.filter(m => tool(m) && !m.pick || m.kind === 'luminance').map(({ confirmed, ...m }) => m); if (!r.masks.length) delete r.masks } return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
 // a thumbnail of a photo without an edit is the camera's own picture (look=emb), not a develop: thousands of them must be there at once
 export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : size === 'sm' ? 'emb' : 'orig'}`
@@ -25,9 +29,16 @@ export const emb = (a, size) => `/img?id=${a.id}&k=${a.key}&size=${size}&look=em
 // a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
 export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0
-export const orig = (id, size, l) => img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')      // turned like the edit, so the two line up
+// the "before" picture, turned like the edit so the two line up: for a version 2 look the default develop without a film, else the plain decode
+export const orig = (id, size, l) => l && l.v === 2 ? img(id, { v: 2, film: null, p: angleOf(l) ? { 'finish.angle': angleOf(l) } : {} }, size) : img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')
+// a look's version: new edits are version 2 unless LightCraft is not there (S.st.lightcraft then says what is missing)
+export const v2 = l => l ? l.v === 2 : !S.st.lightcraft
+export const items = () => S.st.schema.flatMap(g => g.items)
+// schema "when": which looks an item is shown for, and (keeps) which values a look may hold: the same rule as the daemon's look_of
+export const shows = (i, l) => i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || !!l.film && (i.when === 'film' || (i.when === 'scan') === !!l.scan)
+export const tidy = l => { for (const i of items()) if (i.path in l.p && !(i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || !!l.film)) delete l.p[i.path]; return l }
 export const viewBox = c => c ? `inset(${c[1] * 100}% ${(1 - c[0] - c[2]) * 100}% ${(1 - c[1] - c[3]) * 100}% ${c[0] * 100}%)` : 'none'
-export const lookName = l => { if (!l) return '没有效果'; const f = film(l.film); return f.name + (l.scan ? ' · ' + S.st.scanners[l.scanner] : ' → ' + (S.st.papers.find(p => p.id === l.print) || {}).name) }
+export const lookName = l => { if (!l) return '没有效果'; if (!l.film) return '不过胶片'; const f = film(l.film); return f.name + (l.scan ? ' · ' + S.st.scanners[l.scanner] : ' → ' + (S.st.papers.find(p => p.id === l.print) || {}).name) }
 export const toast = m => { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, 6000) }
 export async function api(path, body) {
   const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})

@@ -1,8 +1,9 @@
 // solbe-film: develop one image through the film engine on macOS.
 //   solbe-film in.ARW -o out.tiff [--film kodak_portra_400] [--print kodak_portra_endura | --scan] [--scanner hs1800|sp3000|flextight_x5|drum]
 //              [--ev 0.3] [--no-auto-exposure] [--no-grain] [--film-mm 60] [--long-edge 3000] [--p3] [--quality 0.94]
-//              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film]
+//              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film [--float]]
 //              [--params patch.json] [--trim 18] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
+//   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
 //   solbe-film --list
 // Output format follows the extension of -o: .tiff/.tif (16-bit), .png (16-bit), .jpg, .heic.
@@ -37,7 +38,10 @@ let noSurface = args.flag("--no-adaptation-surface")   // upstream spektrafilm d
 let cpu = args.flag("--cpu")             // CPU reference pipeline instead of Metal (slow)
 let noSpatial = args.flag("--no-spatial") // no blur, scatter or halation, so flat patches can be compared with upstream Python
 let tap = args.value("--tap")           // collect a pipeline tap (e.g. cmy_film) and write raw Float32 to -o, for diagnosis
-let noFilm = args.flag("--no-film")      // write the decoded RAW as the film stage receives it, for diagnosis
+let noFilm = args.flag("--no-film")      // write the decoded picture without a film: the reference image, and with --float the input of another developer
+let float = args.flag("--float")         // with --no-film and a .tiff output: 16-bit float, linear Display P3, highlights above 1 kept
+let finishOnly = args.flag("--finish")   // the input is a finished picture: only crop, resize, add the border and encode it, in the colour space it has
+let metaFrom = args.value("--meta")      // with --finish: the file whose EXIF the result carries (the original; the finished picture has none)
 let quality = args.number("--quality") ?? 0.94
 let paramsFile = args.value("--params")   // JSON {"params": {"film_render": {...}, ...}, "raw": {...}, "wb": {"temp": 300, "tint": 5}} merged onto the defaults
 let trim = args.number("--trim") ?? 0     // pixels of the full-size frame to cut from every edge right after decode (DxO DNGs fade to black there)
@@ -56,6 +60,10 @@ guard let format = formats[output.pathExtension.lowercased()] ?? (tap != nil || 
     die("unknown output extension '.\(output.pathExtension)'; use tiff, png, jpg or heic")
 }
 guard dump || FileManager.default.fileExists(atPath: input.path) else { die("no such file: \(input.path)") }
+if finishOnly {
+    finishFile(input, to: output, type: format.utType, crop: cropArg, outLongEdge: outLongEdge, border: border, quality: quality, metaFrom: metaFrom)
+    exit(0)
+}
 
 do {
     var params = try ParamsBuilder.createParams(filmProfile: film, printProfile: paper)
@@ -121,6 +129,12 @@ do {
         let p3Buffer = decoded.inputColorSpace == "Display P3" ? buffer : ImageBuffer(
             width: buffer.width, height: buffer.height, channels: buffer.channels,
             doubleData: ColorSpace.rgbToRGB(buffer.asDoubleArray(), from: decoded.inputColorSpace, to: "Display P3"))
+        if float {
+            guard format == .tiff16 else { die("--float needs a .tiff output") }
+            try writeFloatTIFF(p3Buffer, to: output)
+            print("\(output.path): decoded only, \(buffer.width)x\(buffer.height) linear Display P3, 16-bit float")
+            exit(0)
+        }
         // the reference image only follows the straighten angle, so it lines up with the developed one
         let turned = toned(p3Buffer, finish.filter { $0.key == "angle" })
         try ImageExporter.exportFile(buffer: finished(turned, crop: cropArg, outLongEdge: outLongEdge, border: border), to: output, options: ExportOptions(

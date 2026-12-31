@@ -4,8 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import cull
+from . import engine
 from .looks import look_of, trim_of
-from .schema import BUILTINS, SCANNERS, SCHEMA
+from .schema import BUILTINS, MASKS, SCANNERS, SCHEMA
 from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, db, export_settings, kv, row
 
 
@@ -98,6 +99,6 @@ def state(project=None):
     for a in assets: a['cull'] = per.get(a['id'])
     presets = [dict(id=r['id'], name=r['name'], look=json.loads(r['look'])) for r in c.execute('SELECT * FROM preset ORDER BY created')]
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
-                schema=[dict(group=g, items=i) for g, i in SCHEMA], job=JOB, export=export_settings(), rev=REV[0],
-                chat=chat(project) if projects else [], bursts=bursts, cull_gap=float(kv('cull_gap') or cull.GAP),
+                schema=[dict(group=g, items=i) for g, i in SCHEMA], masks=MASKS, job=JOB, export=export_settings(), rev=REV[0],
+                chat=chat(project) if projects else [], lightcraft=engine.problem(), bursts=bursts, cull_gap=float(kv('cull_gap') or cull.GAP),
                 builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS])

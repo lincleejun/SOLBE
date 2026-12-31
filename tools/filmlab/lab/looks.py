@@ -1,9 +1,12 @@
-"""Looks: the catalogue of stocks, making a canonical look from anything a client sends, and rendering it
-through solbe-film into the preview cache."""
+"""Looks: the catalogue of stocks, making a canonical look from anything a client sends, and rendering it into the
+preview cache. A version 1 look (no "v") is a film through solbe-film alone, as before LightCraft. A version 2
+look ("v": 2) is two stages: solbe-film decodes, through a film or not (stage1), and LightCraft develops (engine.py)."""
 import hashlib, json, subprocess, sys, threading
 from pathlib import Path
 
-from .schema import CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
+from . import engine, masks
+from .masks import mask_of
+from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
 from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, PAPERS, RAW, RENDERS, SIZES, asset, busy, db, gpu, lock
 
 
@@ -25,6 +28,9 @@ def catalog():
 
 
 def clamp(item, v):
+    if item.get('kind') == 'curve':                # [[x, y], ...] in 0...1 by rising x; the straight line is no curve
+        pts = sorted({round(min(max(float(x), 0), 1), 4): round(min(max(float(y), 0), 1), 4) for x, y in (v or [])}.items())[:16]
+        return [list(p) for p in pts] if len(pts) >= 2 and any(x != y for x, y in pts) else []
     if item.get('kind') == 'bool': return v in ('1', 'true', 'True') if isinstance(v, str) else bool(v)
     if item.get('kind') == 'choice':
         m = next((o[0] for o in item['options'] if str(o[0]) == str(v)), None)
@@ -34,18 +40,29 @@ def clamp(item, v):
 
 
 def look_of(q):
-    """a canonical look from anything the page or an AI sends; unknown keys are dropped, values clamped"""
-    if not q or q.get('film') in (None, '', 'orig'): return None
-    film = next((f for f in FILMS if f['id'] == q['film']), None)
-    if not film: raise ValueError(f'没有这种胶片：{q["film"]}')
-    scan_ = film['positive'] or bool(q.get('scan'))
-    L = dict(film=film['id'], scan=scan_, ev=clamp(ITEMS['ev'], q.get('ev', 0)), mm=clamp(ITEMS['mm'], q.get('mm', 35)))
-    if scan_: L['scanner'] = q.get('scanner') if q.get('scanner') in SCANNERS else 'drum'
-    else: L['print'] = q.get('print') if any(p['id'] == q.get('print') for p in PAPERS) else film['paper']
-    p = {SURFACE: False, **(q.get('p') or {})}        # filmlab's default; the SOLBE app has the surface on
+    """a canonical look from anything the page or an AI sends; unknown keys are dropped, values clamped.
+    Version 2 may have no film; version 1 keeps exactly the form it always had."""
+    if not q: return None
+    v2 = q.get('v') == 2
+    if q.get('film') in (None, '', 'orig', 'none'):
+        if not v2: return None
+        L = dict(v=2, film=None); p = dict(q.get('p') or {})
+    else:
+        film = next((f for f in FILMS if f['id'] == q['film']), None)
+        if not film: raise ValueError(f'没有这种胶片：{q["film"]}')
+        scan_ = film['positive'] or bool(q.get('scan'))
+        L = dict(film=film['id'], scan=scan_, ev=clamp(ITEMS['ev'], q.get('ev', 0)), mm=clamp(ITEMS['mm'], q.get('mm', 35)))
+        if v2: L = dict(v=2, **L)
+        if scan_: L['scanner'] = q.get('scanner') if q.get('scanner') in SCANNERS else 'drum'
+        else: L['print'] = q.get('print') if any(p['id'] == q.get('print') for p in PAPERS) else film['paper']
+        p = {SURFACE: False, **(q.get('p') or {})}        # filmlab's default; the SOLBE app has the surface on
     old = p.pop('raw.noiseReduction', None)           # the single slider of earlier versions drove both
     if old is not None: p = {**dict.fromkeys(NR, old), **p}
-    L['p'] = {k: clamp(ITEMS[k], v) for k, v in sorted(p.items()) if k in ITEMS and k not in LOOK_KEYS and v is not None}
+    def own(i):                                           # the tools of this version, and a film's only when there is one
+        w = i.get('when')
+        return w != 'v1' and (w in (None, 'v2') or bool(L['film'])) if v2 else w != 'v2'
+    L['p'] = {k: clamp(ITEMS[k], v) for k, v in sorted(p.items()) if k in ITEMS and k not in LOOK_KEYS and v is not None and own(ITEMS[k])}
+    if v2 and q.get('masks'): L['masks'] = [mask_of(m) for m in q['masks'][:12]]
     c = q.get('crop')
     if c and len(c) == 4:
         x, y = min(max(float(c[0]), 0), .98), min(max(float(c[1]), 0), .98)
@@ -59,6 +76,7 @@ def render_key(L): return json.dumps({k: v for k, v in L.items() if k != 'crop'}
 
 def label(L):
     if not L: return '原片'
+    if not L['film']: return '不过胶片'
     f = next(f for f in FILMS if f['id'] == L['film'])
     return f['name'] + (' · ' + SCANNERS[L['scanner']] if L['scan'] else ' → ' + next(p['name'] for p in PAPERS if p['id'] == L['print']))
 
@@ -131,6 +149,8 @@ def run(c):
 def defaults(L, a=None):
     """what each schema path is when the look does not set it; depends on film, paper or scanner, and for
     noise reduction on the photo (None without one, and for a file that is not RAW)"""
+    mine = {'raw.' + p: v for p, v in auto(a).get('raw', {}).items()}
+    if not L or not L['film']: return {**{p: i.get('default') for p, i in ITEMS.items()}, **mine}
     k = ' '.join(base_args(L))
     if k not in DEFAULTS:
         d = json.loads(subprocess.run([BIN, '--dump-params', *base_args(L)], capture_output=True, text=True, check=True).stdout)['params']
@@ -140,19 +160,67 @@ def defaults(L, a=None):
             return o
         DEFAULTS[k] = {p: (i['default'] if 'default' in i else get(p)) for p, i in ITEMS.items()}
         DEFAULTS[k][SURFACE] = False
-    return {**DEFAULTS[k], **{'raw.' + p: v for p, v in auto(a).get('raw', {}).items()}}
+    return {**DEFAULTS[k], **mine}
 
 
-def preview(a, L, size, angle=0):
-    """angle only matters without a look: the reference image turned to line up with a straightened edit"""
-    src = Path(a['path']); st = src.stat(); au = auto(a)
+def stage1(a, L, size, p3=False):
+    """what LightCraft develops for a version 2 look, cached: the film's result when the look has a film, else Apple's
+    decode (a RAW as scene light in a float TIFF, raised by engine.BASE_EV; any other file as the picture it is)"""
+    src = Path(a['path']); st = src.stat(); raw = src.suffix.lower() in RAW; au = auto(a)
+    if L['film']: F = {**{k: v for k, v in L.items() if k not in ('v', 'masks', 'crop')}, 'p': {k: v for k, v in L['p'].items() if k.split('.')[0] not in engine.SECTIONS and k != ANGLE}}
+    else: F = {k: v for k, v in L['p'].items() if k.split('.')[0] in ('wb', 'raw')}
+    name = hashlib.sha1(f'1|{src}|{st.st_mtime_ns}|{st.st_size}|{json.dumps([F, au], sort_keys=True)}|{raw and engine.BASE_EV}|{p3}|{size}'.encode()).hexdigest()[:20] + '.tiff'
+    out = CACHE / 'stage1' / size / name
+    with lock: one = busy.setdefault(out, threading.Lock())
+    with one:
+        if out.exists(): out.touch()
+        else:
+            out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.tiff'); edge = ['--long-edge', str(SIZES[size])] if SIZES[size] else []
+            if L['film']: run(command(src, tmp, F, SIZES[size], crop=False, extra=['--p3'] if p3 else [], auto=au))
+            else: run([str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--trim', str(au['trim'])] if au.get('trim') else [])
+                      + (['--float', '--ev', str(engine.BASE_EV), '--params', str(patch_file(dict(p=F), au.get('raw')))] if raw else []))
+            tmp.replace(out); RENDERS[1] += 1
+            if size == 'full' or RENDERS[1] % 50 == 0: prune1()
+    with lock: busy.pop(out, None)
+    return out
+
+
+def prune1():
+    """the hand-offs are big (200 MB at full size): keep the newest of each size"""
+    for kind, keep in (('sm', 3000), ('lg', 300), ('full', 4)):
+        files = []
+        for f in (CACHE / 'stage1' / kind).glob('*.tiff'):
+            try: files.append((f.stat().st_mtime, f))
+            except OSError: pass                                    # another request's temporary file, gone by now
+        for _, f in sorted(files, reverse=True)[keep:]:
+            if '.tmp.' not in f.name: f.unlink(missing_ok=True)
+
+
+def resolved(a, L, show=None):
+    """a version 2 look with its found masks (subject, person, background, sky) as the mattes of this photo: what the engine renders"""
+    return masks.resolved(a['path'], L, trim_of(a['path'], json.loads(a['meta'] or '{}')), show)
+
+
+def develop(a, L, out, size='full', p3=False, **export):
+    """render a version 2 look: stage 1, then LightCraft; uncropped, straightened"""
+    engine.ENGINE.render(stage1(a, L, size, p3), resolved(a, L), out, longEdge=SIZES[size] or 0, **export)
+
+
+def preview(a, L, size, angle=0, show=None):
+    """angle only matters without a look: the reference image turned to line up with a straightened edit.
+    show = the index of one mask to paint red over the picture ("显示蒙版")"""
+    src = Path(a['path']); st = src.stat(); au = auto(a); v2 = bool(L) and L.get('v') == 2
+    if v2: L = resolved(a, L, show)             # the mattes' names carry what made them, so the look now names this picture
+    if v2: au = dict(au, mattes=[Path(m['matte']).stat().st_mtime_ns for m in L.get('masks', []) if m['kind'] == 'object' and Path(m['matte']).is_file()])     # a matte made again is another picture
     name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name
     with lock: one = busy.setdefault(out, threading.Lock())
     with one:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.jpg')
-            run(command(src, tmp, L, SIZES[size], crop=False, angle=angle, auto=au)); tmp.replace(out)
+            if v2: develop(a, L, tmp, size, quality=92)
+            else: run(command(src, tmp, L, SIZES[size], crop=False, angle=angle, auto=au))
+            tmp.replace(out)
             RENDERS[0] += 1
             if RENDERS[0] % 300 == 0: threading.Thread(target=prune, daemon=True).start()
     with lock: busy.pop(out, None)
@@ -176,6 +244,10 @@ def set_edit(ids, look=None, patch=None):
         if patch is not None:
             cur = json.loads(asset(i)['edit'] or 'null') or {}
             q = {**cur, **{k: v for k, v in patch.items() if k != 'p'}, 'p': {**(cur.get('p') or {}), **(patch.get('p') or {})}}
+            # a new edit is version 2; one that uses the finishing controls from before LightCraft stays version 1 and renders as it always did
+            if 'v' not in q and not cur and not any(ITEMS.get(k, {}).get('when') == 'v1' for k in q['p']): q['v'] = 2
+            if 'film' in patch and patch['film'] in (None, '', 'none'): q['v'] = 2             # only version 2 can do without a film
+            if q.get('v') != 2: q.pop('v', None)                                               # "v": 1 in a patch: a whole version 1 look (a preset, a pasted effect) laid over the edit
             if 'film' in patch and patch['film'] != cur.get('film'):            # another stock: its own paper and scanner unless given
                 for k in ('print', 'scanner', 'scan'):
                     if k not in patch: q.pop(k, None)

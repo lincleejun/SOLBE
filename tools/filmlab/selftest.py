@@ -56,6 +56,19 @@ class Pic:
     def row(self, y): return self.crop(0, y, self.w, 1)
 
 
+def write_grey_png(path, w, h, px):
+    """8-bit greyscale, the rows filtered in turn with each of PNG's five filters, as an encoder like ImageIO's does"""
+    def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    rows, prev = b'', bytes(w)
+    for y in range(h):
+        line = px[y * w:(y + 1) * w]; f = y % 5; out = bytearray(w)
+        for x in range(w):
+            a, b, c = line[x - 1] if x else 0, prev[x], prev[x - 1] if x else 0; q = a + b - c
+            out[x] = (line[x] - (0, a, b, (a + b) >> 1, a if abs(q - a) <= abs(q - b) and abs(q - a) <= abs(q - c) else b if abs(q - b) <= abs(q - c) else c)[f]) & 255
+        rows += bytes([f]) + out; prev = line
+    Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 0, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
 def read_png(path):
     """8 or 16 bit, grey or RGB, with or without alpha, not interlaced"""
     b = Path(path).read_bytes(); ok(b[:8] == b'\x89PNG\r\n\x1a\n', f'{path} is not a PNG'); i, idat = 8, b''
@@ -303,6 +316,16 @@ def presets():
     s = call('/api/preset', dict(name='selftest', look=dict(film=FILM, crop=[.2, .2, .5, .5], p={'finish.contrast': 1.1})))
     p = s['presets'][-1]; ok(len(s['presets']) == n + 1 and p['name'] == 'selftest' and 'crop' not in p['look'] and p['look']['p']['finish.contrast'] == 1.1, f'saved preset: {p}')
     ok(len(call('/api/preset', dict(id=p['id'], delete=True))['presets']) == n, 'the preset was not deleted')
+    here = [dict(kind='object', matte='/x.png', adjust=dict(exposure=1)), dict(kind='linear', start=[.5, 0], end=[.5, .5], adjust=dict(exposure=-1)), dict(kind='radial', center=[.5, .5], rx=.3, ry=.3, adjust={}),
+            dict(kind='subject', pick=[.4, .6], adjust=dict(exposure=.3))]                              # a matte file, shapes placed by hand, a picked subject: they belong to one photo
+    s = call('/api/preset', dict(name='selftest 2', look=dict(v=2, film=None, crop=[.2, .2, .5, .5], masks=here + [dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='background', adjust=dict(saturation=-18)),
+                                                                                                                dict(kind='sky', confirmed=True, adjust=dict(exposure=-.2)), dict(kind='luminance', lo=.7, hi=1, adjust=dict(highlights=-30))])))
+    p = s['presets'][-1]; m = p['look']['masks']
+    ok([x['kind'] for x in m] == ['subject', 'background', 'sky', 'luminance'] and 'pick' not in m[0] and 'crop' not in p['look'], f'a preset should carry only the masks that find their own place on a photo, and not the crop: {p}')
+    ok('confirmed' not in m[2], f'a sky that was confirmed on one photo must earn its confidence again on the next: {m[2]}')
+    call('/api/preset', dict(id=p['id'], delete=True))
+    s = call('/api/preset', dict(name='selftest 3', look=dict(v=2, film=None, masks=here))); p = s['presets'][-1]; ok('masks' not in p['look'], f'a preset whose masks all stay behind has none: {p}')
+    call('/api/preset', dict(id=p['id'], delete=True))
 
 
 @check
@@ -528,6 +551,7 @@ def dxo_linear_dng_keeps_shadows_and_loses_its_rim():
 def colour_matching_gets_closer():
     try: import numpy, PIL  # noqa: F401
     except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft()                                                # the candidates are version 2 looks: no film, or a film, and the develop tools
     a = T.ids['chart2.png']
     call('/api/edit', dict(ids=[a], look=None))
     ref = T.dir / 'ref.jpg'            # the same picture on another stock, warmer and brighter: a target that can be reached
@@ -555,7 +579,7 @@ def check_rules_on_made_up_frames():
     pic = lambda a: Image.fromarray(a.clip(0, 255).astype('uint8')); O = pic(base)
     def levels(a, box=None): m = measure(O, pic(a), box); r = judge(m); return {**{k['id']: k['level'] for k in r}, 'worst': worst(r)}, r, m
     v, r, _ = levels(base * 1.04 + 2)
-    ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('需要主体框' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
+    ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('没有识别到主体' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
     v, _, m = levels((base - 135) * 1.6); ok(v['black'] == 'warn' and m['black'] > 40 and v['white'] == 'ok', f'a crushed frame: {v}, black {m["black"]}')
     v, _, m = levels(np.where(base < 150, 13 + (base - 96) * .03, base)); ok(v['black'] == 'warn' and m['black'] < 1 and m['lost'] > 30, f'shadows blocked at paper black, above luma 2: {v}, black {m["black"]}, lost {m["lost"]}')
     v, _, m = levels(base * 2.2); ok(v['white'] == 'warn' and m['white'] > 40 and v['black'] == 'ok', f'a blown frame: {v}, white {m["white"]}')
@@ -600,7 +624,7 @@ def check_api_and_cli():
     g = next(x['id'] for x in call('/api/import', dict(paths=[str(gone)]))['assets'] if x['name'] == 'gone.png'); call('/api/edit', dict(ids=[g], look=look())); gone.unlink()
     r = cli('check', 'gone.png'); ok(r.returncode == 2 and r.stdout.startswith('没查成'), f'filmlab check on a photo that cannot be checked: exit {r.returncode}\n{r.stdout}{r.stderr}')
     call('/api/remove', dict(ids=[g]))
-# ---- 6. mattes (filmlab-matte), on their own: the daemon does not call it yet -------------------
+# ---- 7. mattes (filmlab-matte), on their own: the daemon does not call it yet -------------------
 
 def matte(*args):
     """exit code, the JSON on stdout, the one line on stderr"""
@@ -664,6 +688,435 @@ def matte_agrees_with_the_stored_eagle_box():
     return f'overlap {overlap(j["box"], EAGLE_BOX):.2f}, {j["seconds"]} s'
 
 
+# ---- 8. the develop engine: LightCraft after solbe-film ------------------------------------------
+
+def lightcraft():
+    """the engine report; a check that needs LightCraft is skipped with one clear line when it is not built"""
+    e = call('/api/engine')['develop']
+    if not e['available']: raise Skip(f'LightCraft cannot be used ({e["path"]} is not built, or is not filmlab\'s fork; `filmlab engine` says which and how to build it)')
+    return e
+
+
+def legacy_render(src, dst, L):
+    """how a version 1 look was rendered before LightCraft came in, written out here so that a change in lab/ cannot move it"""
+    patch = dict(params={}, raw={}, wb={}, finish={})
+    for k, v in L['p'].items():
+        head, _, rest = k.partition('.')
+        if head in ('raw', 'wb', 'finish'): patch[head][rest] = v
+        else:
+            d = patch['params']; *parents, leaf = k.split('.')
+            for part in parents: d = d.setdefault(part, {})
+            d[leaf] = v
+    f = T.dir / 'legacy.json'; f.write_text(json.dumps({k: v for k, v in patch.items() if v}))
+    film(src, '-o', dst, '--film', L['film'], *(['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']]), '--ev', L['ev'], '--film-mm', L['mm'],
+         '--params', f, *(['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
+
+
+def dev(p=None, **kw): return dict(v=2, film=None, p=p or {}, **kw)
+
+
+def swatch(p, k): return p.crop(k * 50 + 10, 125, 30, 50)            # the k-th colour patch of the chart: red, green, blue, yellow, skin, light blue
+
+
+def chroma(p): return mean(max(p.v[k:k + 3]) - min(p.v[k:k + 3]) for k in range(0, len(p.v), 3))
+
+
+def apart(a, b): return mean(abs(x - y) for x, y in zip(a.v, b.v))
+
+
+@check
+def engines_are_reported():
+    e = call('/api/engine'); s = call('/api/state')
+    ok(e['film']['available'] and e['film']['path'] == str(BIN) and e['film']['built'], f'solbe-film is reported wrongly: {e["film"]}')
+    d = e['develop']; ok(d['path'] and d['config'].startswith(str(T.dir / 'home')), f'LightCraft must keep its settings inside FILMLAB_HOME, got {d["config"]}')
+    ok((d['missing'] is None) == d['available'] and (s['lightcraft'] is None) == d['available'], 'the engine report and the state disagree on whether LightCraft is there')
+    ok(d['available'] or 'cargo build' in d['missing'], f'the message for a missing LightCraft does not say how to build it: {d["missing"]}')
+    sys.path.insert(0, str(HERE)); from lab.engine import FLAG, problem             # a LightCraft without the fork's change must be refused: it would develop a RAW as a finished picture
+    fake = T.dir / 'upstream-lightcraft-cli'; fake.write_bytes(b'#!/bin/sh\necho lightcraft-cli 0.11.0\n'); why = problem(fake) or ''
+    ok(FLAG in why and 'cargo build' in why, f'a LightCraft build without {FLAG} should be refused with the reason, got: {why!r}')
+    fake.write_bytes(b'... ' + FLAG.encode() + b' ...'); ok(problem(fake) is None, 'a build that has the flag was refused')
+    return f'LightCraft {d["version"]}' if d['available'] else 'LightCraft is not built'
+
+
+@check
+def version_1_looks_render_as_before():
+    a = T.ids['chart.png']; n = 0
+    for q in (dict(film=FILM, ev=.3, p={'finish.shadows': .3, 'finish.contrast': 1.1, 'finish.vignette': .5}),
+              dict(film='kodak_gold_200', mm=60, crop=[.1, .1, .5, .5], p={'finish.angle': 2, 'finish.bw': True}),
+              dict(film='fujifilm_velvia_100', p={'finish.highlights': .4, 'scanner.unsharp_mask_enabled': True, 'wb.temp': 300})):
+        call('/api/edit', dict(ids=[a], look=q)); e = asset(a)['edit']
+        ok('v' not in e and e['film'] == q['film'] and all(e['p'][k] == v for k, v in q['p'].items()), f'a version 1 look is stored differently now: {e}')
+        f, = export([a]); old = T.dir / f'legacy{n}.png'; legacy_render(T.fix / 'chart.png', old, e); n += 1
+        ok(read_png(f).v == read_png(old).v, f'{q["film"]}: a version 1 look no longer renders pixel for pixel as solbe-film alone does')
+    call('/api/edit', dict(ids=[a], look=None))
+    return f'{n} looks, pixel-identical'
+
+
+@check
+def version_2_looks_are_canonical():
+    a, b = T.ids['chart.png'], T.ids['chart2.png']
+    call('/api/edit', dict(ids=[a], look=dev({'light.exposure': 99, 'mixer.blue.sat': -400, 'treatment': 'bw', 'finish.contrast': 1.3, 'finish.angle': 3, 'film_render.grain.active': False,
+                                              'curve.master': [[1, .9], [0, 0], [.5, .6], [.5, .7], [2, 2]], 'wb.temp': 200}, crop=[.1, .1, .5, .5],
+                                             masks=[dict(kind='radial', center=[.5, .5], rx=.3, ry=9, invert=1, adjust=dict(exposure=-9, bogus=1, clarity=0)), dict(kind='linear', start=[.5, 0], end=[.5, .4], adjust={})])))
+    e = asset(a)['edit']; p = e['p']
+    ok(e['v'] == 2 and e['film'] is None and 'ev' not in e and 'print' not in e and e['crop'] == [.1, .1, .5, .5], f'a look without a film: {e}')
+    ok(p['light.exposure'] == 5 and p['mixer.blue.sat'] == -100 and p['treatment'] == 'bw' and p['finish.angle'] == 3 and p['wb.temp'] == 200, f'values not clamped or lost: {p}')
+    ok('finish.contrast' not in p and 'film_render.grain.active' not in p, f'a version 1 control or a film parameter stayed in a look without a film: {p}')
+    ok(p['curve.master'] == [[0, 0], [.5, .7], [1, 1]], f'the curve should be sorted, one point per x, inside 0...1: {p["curve.master"]}')
+    m = e['masks']; ok(len(m) == 2 and m[0] == dict(kind='radial', invert=True, feather=50, center=[.5, .5], rx=.3, ry=3, angle=0, adjust=dict(exposure=-4)), f'mask recipe not canonical: {m}')
+    ok('蒙版' in refused('/api/edit', dict(ids=[a], look=dev(masks=[dict(kind='circle')]))) and '蒙版' in refused('/api/edit', dict(ids=[a], look=dev(masks=[dict(kind='radial')]))), 'a bad mask was accepted')
+    ok('处理方式' in refused('/api/edit', dict(ids=[a], look=dev({'treatment': 'sepia'}))), 'a treatment that is not offered was accepted')
+    call('/api/edit', dict(ids=[a], look=dev({'curve.master': [[0, 0], [.5, .5], [1, 1]]}))); ok(asset(a)['edit']['p']['curve.master'] == [], 'a straight curve should be stored as no curve')
+    call('/api/edit', dict(ids=[a], look=dict(v=2, film=FILM, p={'light.shadows': 20, 'finish.shadows': .3})))
+    e = asset(a)['edit']; ok(e['v'] == 2 and e['print'] == 'kodak_portra_endura' and e['ev'] == 0 and e['p'] == {'light.shadows': 20, 'settings.apply_hanatos2025_adaptation_surface': False}, f'a version 2 look with a film: {e}')
+    # a patch: a new edit is version 2, the old finishing controls keep version 1, and "no film" moves an old edit to version 2
+    call('/api/edit', dict(ids=[a, b], look=None)); call('/api/edit', dict(ids=[a], patch=dict(p={'light.contrast': 10}))); call('/api/edit', dict(ids=[b], patch=dict(film=FILM, p={'finish.shadows': .2})))
+    ea, eb = asset(a)['edit'], asset(b)['edit']
+    ok(ea == dict(v=2, film=None, p={'light.contrast': 10}), f'a first patch without a film should make a version 2 look: {ea}'); ok('v' not in eb and eb['p']['finish.shadows'] == .2, f'a first patch with an old finishing control should stay version 1: {eb}')
+    call('/api/edit', dict(ids=[b], patch=dict(film=None))); eb = asset(b)['edit']; ok(eb == dict(v=2, film=None, p={}), f'"no film" on a version 1 edit: {eb}')
+    call('/api/edit', dict(ids=[a], patch=dict(film='kodak_gold_200'))); ea = asset(a)['edit']; ok(ea['v'] == 2 and ea['film'] == 'kodak_gold_200' and ea['p']['light.contrast'] == 10, f'a film patched onto a version 2 edit: {ea}')
+    # a whole version 1 look (a preset or a pasted effect says "v": 1) laid over a version 2 edit gives that look, and the other way round
+    call('/api/edit', dict(ids=[a], patch=dict(v=1, film=FILM, scan=False, ev=0, mm=35, p={'finish.bw': True}))); ea = asset(a)['edit']
+    ok('v' not in ea and ea['p']['finish.bw'] is True and 'light.contrast' not in ea['p'], f'a version 1 look laid over a version 2 edit should give a version 1 edit: {ea}')
+    call('/api/edit', dict(ids=[a], patch=dict(v=2, film=None, p={'treatment': 'bw'}))); ea = asset(a)['edit']
+    ok(ea == dict(v=2, film=None, p={'treatment': 'bw'}), f'a version 2 look laid over a version 1 edit should give a version 2 edit without the old finishing values: {ea}')
+    d = call('/api/defaults?look=' + urllib.parse.quote(json.dumps(dev())))
+    ok(d['light.exposure'] == 0 and d['curve.master'] == [] and d['treatment'] == 'color' and d['grading.blending'] == 50 and d['film_render.density_curve_gamma'] is None, f'defaults of a look without a film: {d}')
+    s = call('/api/state'); paths = {i['path'] for g in s['schema'] for i in g['items']}; hsl = [i for g in s['schema'] for i in g['items'] if i['path'].startswith('mixer.')]
+    ok(len(hsl) == 24 and all(i.get('row') and i.get('col') and i['when'] == 'v2' for i in hsl), 'the HSL grid should be 8 colours x 3 in the schema')
+    ok({'light.whites', 'light.blacks', 'curve.master', 'grading.shadows.hue', 'grading.balance', 'effects.clarity', 'effects.dehaze', 'bw_mix.red', 'detail.sharpen_amount', 'detail.nr_luminance', 'vignette.amount'} <= paths, 'a develop tool is missing from the schema')
+    ok(s['builtins'][0]['look'] == dict(v=2, film=None, p={}) and all(x['look']['v'] == 2 for x in s['builtins']), 'the built-in starting points should be version 2, the first one without a film')
+    knobs = '\n'.join(call('/api/describe')['ai_knobs'])            # what the AI prompt lists: built from the schema, without the old finishing controls
+    ok(all(k in knobs for k in ('light.exposure', 'mixer.green.sat', 'curve.master', 'grading.highlights.hue', 'wb.temp', 'finish.angle')) and 'finish.contrast' not in knobs, 'the AI\'s parameter list does not follow the schema')
+    call('/api/edit', dict(ids=[a, b], look=None))
+
+
+@check
+def develop_without_a_film():
+    lightcraft(); a = T.ids['chart.png']
+    base = shot(a, dev()); src = shot(a, None)
+    ok((base.w, base.h) == (300, 200), f'a preview without a film is {base.w}x{base.h}'); ok(apart(base, src) < .02, f'a finished picture developed with nothing changed should be that picture, mean difference {apart(base, src):.3f}')
+    x, y, z = shot(a, dev({'light.exposure': 1})), shot(a, dev({'light.exposure': -1})), shot(a, dev({'light.exposure': 1.0}))
+    ok(x.v == z.v and x.v != y.v, 'look A, look B, look A: the two renders of A are not identical')
+    evs = [-2, -1.5, -1, -.5, .5, 1.25, 1.5, 2]; got = par(lambda ev: mean(shot(a, dev({'light.exposure': ev, 'light.contrast': 1})).luma()), evs)      # eight looks at once through the one LightCraft process
+    ok(all(q < r for q, r in zip(got, got[1:])), f'looks rendered at the same time got mixed up: brightness by exposure is {[round(g, 3) for g in got]}')
+
+
+@check
+def develop_tools_move_the_picture():
+    lightcraft(); a = T.ids['chart.png']
+    looks = dict(base={}, contrast={'light.contrast': 80}, shadows={'light.shadows': 100}, highlights={'light.highlights': -100}, whites={'light.whites': 100}, blacks={'light.blacks': -100},
+                 saturation={'color.saturation': -100}, vibrance={'color.vibrance': 100}, bw={'treatment': 'bw'}, bwmix={'treatment': 'bw', 'bw_mix.red': 100},
+                 curve={'curve.master': [[0, 0], [.5, .7], [1, 1]]}, blue={'mixer.blue.sat': -100}, redlum={'mixer.red.lum': -100}, greenhue={'mixer.green.hue': 100},
+                 grade={'grading.shadows.hue': 240, 'grading.shadows.sat': 100}, clarity={'effects.clarity': 100}, texture={'effects.texture': 100}, dehaze={'effects.dehaze': 100},
+                 sharpen={'detail.sharpen_amount': 150}, vignette={'vignette.amount': -100}, angle={'finish.angle': 5})
+    P = dict(zip(looks, par(lambda p: shot(a, dev(p)), list(looks.values())))); base = P['base']; bl = base.luma()
+    dark = [k for k, v in enumerate(bl) if v < .2]; bright = [k for k, v in enumerate(bl) if v > .75]; mid = [k for k, v in enumerate(bl) if .35 < v < .6]
+    def part(n, idx): l = P[n].luma(); return mean(l[k] for k in idx)
+    ok(std(P['contrast'].luma()) > std(bl) + .01, 'contrast +80 should spread the tones')
+    ok(part('shadows', dark) > part('base', dark) + .01, f'shadows +100 should lift the dark pixels: {part("base", dark):.3f} -> {part("shadows", dark):.3f}')
+    ok(part('highlights', bright) < part('base', bright) - .01, f'highlights -100 should lower the bright pixels: {part("base", bright):.3f} -> {part("highlights", bright):.3f}')
+    ok(part('whites', bright) > part('base', bright) + .003 and part('blacks', dark) < part('base', dark) - .003, 'whites +100 should raise the top and blacks -100 lower the bottom')
+    ok(part('curve', mid) > part('base', mid) + .05, f'a curve lifted in the middle should brighten the middle: {part("base", mid):.3f} -> {part("curve", mid):.3f}')
+    ok(chroma(base) > .05 and chroma(P['saturation']) < .012 and chroma(P['bw']) < .012, 'saturation -100 and black and white should give equal channels')
+    ok(chroma(swatch(P['vibrance'], 4)) > chroma(swatch(base, 4)) + .01, 'vibrance +100 should add colour to the pale patch')
+    ok(mean(swatch(P['bwmix'], 0).luma()) > mean(swatch(P['bw'], 0).luma()) + .03, 'the red slider of the black and white mix should brighten the red patch')
+    ok(chroma(swatch(P['blue'], 2)) < chroma(swatch(base, 2)) * .6 and abs(chroma(swatch(P['blue'], 0)) - chroma(swatch(base, 0))) < .02, 'blue saturation -100 should take the colour out of the blue patch and leave the red one')
+    ok(mean(swatch(P['redlum'], 0).luma()) < mean(swatch(base, 0).luma()) - .02 and apart(swatch(P['redlum'], 2), swatch(base, 2)) < .01, 'red luminance -100 should darken the red patch and leave the blue one')
+    ok(apart(swatch(P['greenhue'], 1), swatch(base, 1)) > .03, 'green hue +100 should move the green patch')
+    tint = lambda p: mean(p.crop(10, 20, 60, 60).channel(2)) - mean(p.crop(10, 20, 60, 60).channel(0))
+    ok(tint(P['grade']) > tint(base) + .01, f'grading the shadows blue should tint the dark end of the ramp: blue minus red {tint(base):.3f} -> {tint(P["grade"]):.3f}')
+    for n in ('clarity', 'texture', 'dehaze', 'sharpen'): ok(apart(P[n], base) > .002, f'{n} did not change the pixels')
+    drop = lambda x, y: mean(base.crop(x, y, 24, 24).luma()) - mean(P['vignette'].crop(x, y, 24, 24).luma())
+    ok(mean([drop(276, 0), drop(0, 176), drop(276, 176)]) > drop(138, 88) + .05, 'vignette -100 should darken the corners more than the centre')
+    old = shot(a, look({'finish.angle': 5})); new, other = shot(a, dict(v=2, film=FILM, p={**QUIET, 'finish.angle': 5})), shot(a, dict(v=2, film=FILM, p={**QUIET, 'finish.angle': -5}))
+    ok(apart(P['angle'], base) > .01, 'angle 5 did not change the pixels')
+    fit = lambda p: Pic(60, 40, [p.px(min(p.w - 1, x * p.w // 60), min(p.h - 1, y * p.h // 40))[c] for y in range(40) for x in range(60) for c in range(3)])       # the straightened frame is a little smaller
+    ok(apart(fit(new), fit(old)) < apart(fit(other), fit(old)) * .6, f'straighten should turn the way it did in version 1: same angle differs by {apart(fit(new), fit(old)):.3f}, the opposite by {apart(fit(other), fit(old)):.3f}')
+    return f'{len(looks) - 1} tools'
+
+
+@check
+def masks_change_their_part():
+    lightcraft(); a = T.ids['chart.png']; base = shot(a, dev())
+    top, bottom, left, right = (lambda p: p.crop(100, 10, 100, 30)), (lambda p: p.crop(100, 160, 100, 30)), (lambda p: p.crop(20, 110, 60, 80)), (lambda p: p.crop(220, 110, 60, 80))
+    L = lambda p: mean(p.luma())
+    lin = shot(a, dev(masks=[dict(kind='linear', start=[.5, .15], end=[.5, .35], adjust=dict(exposure=-2))]))        # full at start and beyond, gone at end
+    ok(L(top(lin)) < L(top(base)) - .05 and abs(L(bottom(lin)) - L(bottom(base))) < .01, f'a linear mask over the top should darken the top only: top {L(top(base)):.3f} -> {L(top(lin)):.3f}, bottom {L(bottom(base)):.3f} -> {L(bottom(lin)):.3f}')
+    rad = dict(kind='radial', center=[.15, .75], rx=.12, ry=.2, feather=20, adjust=dict(exposure=-2))
+    r, ri = shot(a, dev(masks=[rad])), shot(a, dev(masks=[dict(rad, invert=True)]))
+    ok(L(left(r)) < L(left(base)) - .05 and abs(L(right(r)) - L(right(base))) < .01, 'a radial mask on the left patch should darken that patch only')
+    ok(L(right(ri)) < L(right(base)) - .05 and L(left(ri)) > L(left(r)) + .05, 'an inverted radial mask should darken everything but its inside')
+    lum = shot(a, dev(masks=[dict(kind='luminance', lo=.7, hi=1, feather=5, adjust=dict(exposure=-2))])); ramp = lambda p, x: L(p.crop(x, 20, 20, 60))
+    ok(ramp(lum, 270) < ramp(base, 270) - .05 and abs(ramp(lum, 40) - ramp(base, 40)) < .01, 'a luminance mask on the bright range should darken the bright end of the ramp only')
+    matte = T.dir / 'matte.pgm'; matte.write_bytes(b'P5\n40 20\n255\n' + b''.join(bytes([255] * 20 + [0] * 20) for _ in range(20)))          # the left half, drawn elsewhere
+    obj = shot(a, dev(masks=[dict(kind='object', matte=str(matte), adjust=dict(exposure=-2))]))
+    ok(L(left(obj)) < L(left(base)) - .05 and abs(L(right(obj)) - L(right(base))) < .01, 'an object mask from a matte file of the left half should darken the left half only')
+    soft = lambda x: 255 if x < 18 else 0 if x > 22 else 255 - (x - 18) * 51                    # the left half with a soft edge, so the PNG's filters have something to undo
+    png = T.dir / 'matte.png'; write_grey_png(png, 40, 25, bytes(soft(x) for _ in range(25) for x in range(40))); look_png = dev(masks=[dict(kind='object', matte=str(png), adjust=dict(exposure=-2))])
+    one = shot(a, look_png); ok(L(left(one)) < L(left(base)) - .05 and abs(L(right(one)) - L(right(base))) < .01, 'an object mask from a greyscale PNG (as filmlab-matte writes it) should darken the left half only')
+    time.sleep(.01); write_grey_png(png, 40, 25, bytes(255 - soft(x) for _ in range(25) for x in range(40))); two = shot(a, look_png)       # the same file made again, now the right half
+    ok(L(right(two)) < L(right(base)) - .05 and abs(L(left(two)) - L(left(base))) < .01, 'a matte written again at the same path should give a new render, not the cached one')
+    rgb = T.dir / 'matte-rgb.png'; write_png(rgb, 40, 20, bytes(40 * 20 * 3))
+    q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(rgb), adjust=dict(exposure=1))]))))
+    ok('灰度' in refused('/img?' + q), 'a colour PNG as a matte should be refused with the reason')
+    q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(T.dir / 'none.pgm'), adjust=dict(exposure=1))]))))
+    ok('找不到蒙版文件' in refused('/img?' + q), 'a missing matte file was not reported')
+    return 'linear, radial, luminance, object'
+
+
+@check
+def film_then_develop():
+    lightcraft(); a = T.ids['chart.png']; grain = dict(film='kodak_gold_200')                         # grain on: the film stage must be the same picture, grain and all
+    old, new = shot(a, grain), shot(a, dict(v=2, **grain))
+    ok(apart(old, new) < .005, f'a film with nothing developed after it should be solbe-film\'s picture (two JPEGs of it here): mean difference {apart(old, new):.4f}')
+    up, none = shot(a, dict(v=2, film='kodak_gold_200', p={'light.exposure': 1})), shot(a, dev())
+    ok(mean(up.luma()) > mean(new.luma()) + .03, 'exposure +1 after the film should brighten the picture'); ok(apart(none, new) > .02, 'with and without a film gave the same picture')
+    warm, more = shot(a, dict(v=2, film='kodak_gold_200', ev=1)), shot(a, dict(film='kodak_gold_200', ev=1))
+    ok(apart(warm, more) < .005 and mean(warm.luma()) > mean(new.luma()) + .03, 'the film\'s own exposure should work as it does in version 1')
+
+
+@check
+def export_of_a_developed_look():
+    lightcraft(); a = T.ids['chart.png']
+    q = dev({'vignette.amount': -60, 'finish.angle': 3, 'light.contrast': 20}, masks=[dict(kind='radial', center=[.4, .4], rx=.3, ry=.3, invert=True, adjust=dict(exposure=-.5))])
+    call('/api/edit', dict(ids=[a], look=q)); whole, = export([a]); W = read_png(whole)
+    ok(whole.name == 'chart__develop.png' and 250 < W.w < 300 and abs(W.w / W.h - 1.5) < .02, f'a straightened export without a film: {whole.name} {W.w}x{W.h}')
+    call('/api/edit', dict(ids=[a], patch=dict(crop=[.25, .25, .5, .5]))); f, = export([a]); C = read_png(f)
+    x, y, w, h = (int(k * n + .5) for k, n in ((.25, W.w), (.25, W.h), (.5, W.w), (.5, W.h)))          # halves round up, as solbe-film's crop does
+    ok((C.w, C.h) == (w, h) and C.v == W.crop(x, y, w, h).v, f'the cropped export ({C.w}x{C.h}) is not pixel-identical to that part of the whole ({w}x{h})')
+    pre = shot(a, q); ok(abs(pre.w - W.w) <= 1 and apart(Pic(W.w, W.h, W.v).crop(0, 0, min(pre.w, W.w), min(pre.h, W.h)), pre.crop(0, 0, min(pre.w, W.w), min(pre.h, W.h))) < .02, 'the export is not the picture the preview shows')
+    f, = export([a], long_edge=100, border=10); p = read_png(f); ok((p.w, p.h) == (120, round(100 * h / w) + 20) and min(p.row(0).v + p.row(p.h - 1).v) > .995, f'long edge 100 with a 10% border gave {p.w}x{p.h}')
+    f, = export([a], format='jpg'); ok(f.suffix == '.jpg' and f.stat().st_size > 2000, 'the JPEG export of a developed look is missing or empty')
+    call('/api/edit', dict(ids=[a], look=dict(v=2, film=FILM))); f, = export([a]); ok(f.name.startswith('chart__kodak-portra-400-kodak-portra-endura'), f'a version 2 look with a film should be named after the film: {f.name}')
+    call('/api/edit', dict(ids=[a], look=None))
+
+
+@check
+def lightcraft_is_restarted():
+    pid = lightcraft()['pid'] or ok(False, 'LightCraft should be running after the checks above'); a = T.ids['chart.png']
+    os.kill(pid, signal.SIGKILL); time.sleep(.2)
+    p = shot(a, dev({'light.exposure': .33})); now = call('/api/engine')['develop']['pid']
+    ok((p.w, p.h) == (300, 200) and now and now != pid, f'after LightCraft was killed the next render should start a new one: pid {pid} -> {now}')
+
+
+@check
+def raw_develops_without_a_film():
+    lightcraft(); files = raws(); A = call('/api/import', dict(paths=files[:1], new=True))['assets']
+    try:
+        a = A[0]; i = a['id']; p = shot(i, dev()); m = mean(p.luma())
+        ok(max(p.w, p.h) == 440 and .08 < m < .8, f'{a["name"]}: the default develop is {p.w}x{p.h} with mean brightness {m:.2f}'); first_row_is_clean(p, f'{a["name"]} developed at 440 px')
+        cool = shot(i, dev({'wb.temp': -3000})); rb = lambda x: mean(x.channel(0)) / max(mean(x.channel(2)), 1e-6)
+        ok(rb(cool) < rb(p) * .97, f'{a["name"]}: wb.temp -3000 should be cooler without a film too, red/blue went {rb(p):.3f} -> {rb(cool):.3f}')
+        down = shot(i, dev({'light.exposure': -2})); ok(mean(down.luma()) < m - .05, 'exposure -2 should darken the default develop')
+        url = lambda q: '/img?' + urllib.parse.urlencode(dict(id=i, size='lg', look=json.dumps(q)))
+        t = time.time(); call(url(dev()), raw=True); cold = time.time() - t; times = []
+        for k in range(1, 6): t = time.time(); call(url(dev({'light.shadows': 10 * k, 'mixer.blue.sat': -5 * k, 'curve.master': [[0, 0], [.5, .5 + .02 * k], [1, 1]]})), raw=True); times.append(time.time() - t)
+        ok(max(times) < .5, f'a tool change at 1800 px took {max(times):.2f} s; it should be well under half a second')
+        t = time.time(); call(url(dict(v=2, film=FILM, p={'light.shadows': 10})), raw=True); film_s = time.time() - t
+    finally: call('/api/project', dict(id=T.project))
+    return f'1800 px: first {cold:.2f} s, tool change {sorted(times)[2] * 1000:.0f} ms, film change {film_s:.2f} s'
+
+
+@check
+def daemon_runs_without_lightcraft():
+    """a second daemon that cannot find LightCraft: it starts, says what is missing, and version 1 edits still render"""
+    home = T.dir / 'nolc'; env = {**os.environ, 'FILMLAB_HOME': str(home / 'home'), 'FILMLAB_CACHE': str(home / 'cache'), 'SOLBE_FILM': str(BIN), 'LIGHTCRAFT_CLI': str(home / 'no-lightcraft-cli')}
+    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8840', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'nolc.log', 'w'), stderr=subprocess.STDOUT); mine = T.url, T.port
+    try:
+        for _ in range(100):
+            time.sleep(.1)
+            try: d = json.loads((home / 'home' / 'daemon.json').read_text()); urllib.request.urlopen(d['url'] + 'api/describe', timeout=2); break
+            except (OSError, ValueError, KeyError): pass
+        else: raise AssertionError('a daemon without LightCraft did not start: ' + (T.dir / 'nolc.log').read_text()[-300:])
+        T.url, T.port = d['url'].rstrip('/'), d['port']
+        e = call('/api/engine')['develop']; ok(not e['available'] and 'cargo build' in e['missing'] and 'cargo build' in call('/api/state')['lightcraft'], f'the daemon does not say what is missing: {e}')
+        ok('cargo build' in (T.dir / 'nolc.log').read_text(), 'the daemon\'s log does not say that LightCraft is missing')
+        i = call('/api/import', dict(paths=[str(T.fix / 'chart.png')], new=True))['assets'][0]['id']
+        p = shot(i, look({'finish.contrast': 1.2})); ok((p.w, p.h) == (300, 200), 'a version 1 look did not render without LightCraft')
+        q = urllib.parse.urlencode(dict(id=i, size='sm', look=json.dumps(dev())))
+        ok('没有找到 LightCraft' in refused('/img?' + q), 'a version 2 look without LightCraft should fail with the reason')
+    finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
+
+
+# ---- 9. masks: recipes, mattes made by the daemon, the page's table, the command line --------------
+
+def daemon_code():
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))       # lab/ is imported here: keep it off the owner's folders
+    from lab import masks; return masks
+
+
+def cli(*args):
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}
+    return subprocess.run([sys.executable, str(HERE / 'filmlab'), *map(str, args)], env=env, capture_output=True, text=True)
+
+
+def disc_photo():
+    """the bright disc on a dark ground that matte_finds_a_disc drew, in the project: the one thing filmlab-matte is sure to find"""
+    f = T.fix / 'disc.png'
+    if not MATTE.exists() or not f.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    if 'disc.png' not in T.ids: T.ids['disc.png'] = next(a['id'] for a in call('/api/import', dict(paths=[str(f)]))['assets'] if a['name'] == 'disc.png')
+    return T.ids['disc.png']
+
+
+def dusk_photo():
+    """a dark smooth top over bright speckled ground: filmlab-matte finds a "sky" there and says it is not sure"""
+    if 'dusk.png' not in T.ids:
+        w, h = 600, 400; f = T.dir / 'dusk.png'; px = lambda x, y: (30 + y // 10, 34 + y // 10, 40 + y // 10) if y < 200 else (150 + (x * 37 + y * 91) % 60,) * 2 + (120 + (x * 37 + y * 91) % 60,)
+        write_png(f, w, h, bytes(c for y in range(h) for x in range(w) for c in px(x, y)))
+        T.ids['dusk.png'] = next(a['id'] for a in call('/api/import', dict(paths=[str(f)]))['assets'] if a['name'] == 'dusk.png')
+    return T.ids['dusk.png']
+
+
+def changed(a, b, by=.06):
+    """the box [x0, y0, x1, y1] (fractions) round the pixels of Pic a that differ from b, or None"""
+    la, lb = a.luma(), b.luma(); hit = [(i % a.w, i // a.w) for i in range(len(la)) if abs(la[i] - lb[i]) > by]
+    return [min(x for x, _ in hit) / a.w, min(y for _, y in hit) / a.h, (max(x for x, _ in hit) + 1) / a.w, (max(y for _, y in hit) + 1) / a.h] if hit else None
+
+
+@check
+def mask_recipes_are_canonical():
+    a = T.ids['chart.png']; s = call('/api/state'); M = s['masks']; kinds = {k['kind']: k for k in M['kinds']}
+    ok(M == call('/api/describe')['masks'] and {'subject', 'person', 'background', 'sky', 'linear', 'radial', 'luminance'} <= set(kinds), f'the mask table is missing from the state or describe: {list(kinds)}')
+    ok([i['key'] for i in M['adjust']][:4] == ['exposure', 'contrast', 'highlights', 'shadows'] and all({'key', 'label', 'min', 'max', 'step'} <= set(i) for i in M['adjust']), 'the mask adjustments are not a slider table')
+    call('/api/edit', dict(ids=[a], look=dev(masks=[
+        dict(kind='subject', pick=[.41, 1.7], choke=.5, bogus=1, adjust=dict(exposure=9, shadows=20, nothing=3)), dict(kind='background', adjust=dict(saturation=-18)), dict(kind='person', all=True, on=False, adjust={}),
+        dict(kind='sky', confirmed=1, pick=[.5, .5], adjust=dict(exposure=-.25)), dict(kind='luminance', lo=.9, hi=.2, on=True, adjust=dict(highlights=-30))])))
+    m = asset(a)['edit']['masks']
+    ok(m[0] == dict(kind='subject', invert=False, feather=0, choke=.02, algo=kinds['subject']['algo'], pick=[.41, 1], adjust=dict(exposure=4, shadows=20)), f'a subject recipe: {m[0]}')
+    ok(m[1] == dict(kind='background', invert=False, feather=0, choke=.0013, algo=kinds['subject']['algo'], all=True, adjust=dict(saturation=-18)), f'a background is everything no subject covers: {m[1]}')
+    ok(m[2]['on'] is False and m[2]['all'] is True and m[2]['choke'] == .0006 and m[3] == dict(kind='sky', invert=False, feather=0, choke=0, algo='sky-topfill/1', confirmed=True, adjust=dict(exposure=-.25)), f'person and sky recipes: {m[2:4]}')
+    ok(m[4] == dict(kind='luminance', invert=False, feather=10, lo=.2, hi=.9, adjust=dict(highlights=-30)), f'a mask that is on carries no "on": {m[4]}')
+    for kind in ('subject', 'person', 'sky'):                         # the recipe's algorithm is the one filmlab-matte reports
+        if MATTE.exists(): ok(matte(kind, T.fix / 'grey.png')[1]['algorithm'] == kinds[kind]['algo'], f'the schema says {kinds[kind]["algo"]} for {kind}, filmlab-matte says otherwise')
+    # what the AI is told and what it may send: its operation is this patch, the whole list at once
+    call('/api/edit', dict(ids=[a], patch=dict(v=2, masks=[dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='background', adjust=dict(exposure=-.3, bogus=2))])))
+    m = asset(a)['edit']['masks']; ok([x['kind'] for x in m] == ['subject', 'background'] and m[1]['adjust'] == dict(exposure=-.3), f'a patch replaces the whole mask list: {m}')
+    call('/api/edit', dict(ids=[a], patch=dict(masks=[]))); ok('masks' not in asset(a)['edit'], 'an empty list should take the masks away')
+    call('/api/edit', dict(ids=[a], look=None))
+    lab = daemon_code(); ai = __import__('lab.ai', fromlist=['x']); told = '\n'.join(ai.mask_knobs())
+    plan = [dict(kind='subject', pick=[.4, .6], adjust=dict(exposure=.3)), dict(kind='sky', confirmed=True, adjust=dict(exposure=-.2))]; bare = [dict(kind='subject', adjust=dict(exposure=.3)), dict(kind='sky', adjust=dict(exposure=-.2))]
+    ok(ai.plan_masks(plan, None) == bare and ai.plan_masks(plan, [dict(kind='subject', pick=[.1, .1]), dict(kind='sky')]) == bare, 'an AI plan must not bring a pick point or a sky\'s confirmation to a photo that does not have them')
+    ok(ai.plan_masks(plan, [dict(kind='subject', pick=[.4, .6]), dict(kind='sky', confirmed=True)]) == plan, 'an AI plan should keep the pick point and the confirmation the photo already has')
+    ok(all(k in told for k in ('subject', 'background', 'sky', 'linear', 'exposure', 'saturation', 'clarity', '贴上去')), 'the AI is not told how to write a mask')
+    # the two frames: a DxO DNG is shown without its 48 px rim, filmlab-matte sees it with the rim
+    w, h, t = 4608, 3069, 48
+    ok(abs(lab.decoded(lab.shown(.3657, w, t), w, t) - .3657) < 1e-9 and abs(lab.shown(t / w, w, t)) < 1e-9 and abs(lab.shown(1 - t / h, h, t) - 1) < 1e-9, 'shown() and decoded() are not each other\'s inverse, or the rim is not at 0 and 1')
+    ok(lab.shown_box([0, 0, 1, 1], w, h, t) == [-.01064, -.01615, 1.01064, 1.01615], f'the whole decoded frame reaches past the shown one: {lab.shown_box([0, 0, 1, 1], w, h, t)}')
+    ok(lab.turned([.2, .3, .4, .5], 0, 1.5) == [.2, .3, .4, .5] and lab.turned([.45, .45, .55, .55], 5, 1.5)[0] < .45 - .005, 'turned(): nothing at 0 degrees, and a straightened picture is the photo zoomed in')
+
+
+@check
+def mask_adjustments_move_their_part():
+    lightcraft(); w, h = 300, 200; f = T.dir / 'weave.png'                    # dark at the top to bright at the bottom with texture everywhere: something for every tool to hold
+    def px(x, y): v = 12 + y + 30 * ((x // 3 + y // 3) % 2) + (x * 7 + y * 13) % 11; return (min(v + 25, 255), v, max(v - 12, 0))
+    write_png(f, w, h, bytes(c for y in range(h) for x in range(w) for c in px(x, y)))
+    a = next(x['id'] for x in call('/api/import', dict(paths=[str(f)]))['assets'] if x['name'] == 'weave.png'); T.ids['weave.png'] = a
+    base = shot(a, dev()); left, right = (lambda p: p.crop(10, 20, 100, 160)), (lambda p: p.crop(190, 20, 100, 160)); moved = []
+    for i in call('/api/state')['masks']['adjust']:
+        v = i['max'] if i['key'] != 'exposure' else 1.5
+        p = shot(a, dev(masks=[dict(kind='linear', start=[.4, .5], end=[.6, .5], adjust={i['key']: v})]))           # the left side, gone by 60% of the width
+        ok(apart(left(p), left(base)) > .0005, f'{i["key"]} = {v} through a mask did not move the masked side ({apart(left(p), left(base)):.4f})')
+        ok(apart(right(p), right(base)) < .0002, f'{i["key"]} through a mask moved the other side too ({apart(right(p), right(base)):.4f})'); moved.append(f'{i["key"]} {apart(left(p), left(base)):.3f}')
+    off = shot(a, dev(masks=[dict(kind='linear', start=[.4, .5], end=[.6, .5], on=False, adjust=dict(exposure=1.5))]))
+    ok(apart(off, base) < .002, 'a mask that is switched off still changed the picture')
+    return f'{len(moved)} adjustments: {" ".join(moved)}'
+
+
+@check
+def found_masks_follow_the_photo():
+    lightcraft(); w, h, cx, cy, r = 600, 400, 330, 180, 90; a = disc_photo(); box = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
+    centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); near = lambda p, q, by=.02: abs(p[0] - q[0]) < by and abs(p[1] - q[1]) < by
+    L = lambda p: mean(p.luma()); disc, corner = (lambda p: p.crop(p.w * cx // w - 12, p.h * cy // h - 12, 24, 24)), (lambda p: p.crop(8, p.h - 40, 60, 30))
+    base = shot(a, dev()); t = time.time(); sub = shot(a, dev(masks=[dict(kind='subject', adjust=dict(exposure=-2))])); first = time.time() - t           # the matte is made here
+    i = call(f'/api/matte?id={a}&kind=subject'); ok(i['found'] and i['sure'] and all(abs(x - y) < .03 for x, y in zip(i['box'], box)) and len(i['instances']) == 1, f'/api/matte on the disc: {i}')
+    ok(L(disc(sub)) < L(disc(base)) - .15 and abs(L(corner(sub)) - L(corner(base))) < .01, f'a subject mask should darken the disc only: disc {L(disc(base)):.2f} -> {L(disc(sub)):.2f}, corner {L(corner(base)):.3f} -> {L(corner(sub)):.3f}')
+    got = changed(sub, base); ok(got and all(abs(x - y) < .03 for x, y in zip(got, box)), f'the darkened part {got and [round(v, 3) for v in got]} is not the disc {[round(v, 3) for v in box]}')
+    t = time.time(); shot(a, dev(masks=[dict(kind='subject', adjust=dict(exposure=-1.9))])); again = time.time() - t
+    bg = shot(a, dev({'light.exposure': 2}, masks=[dict(kind='background', adjust=dict(exposure=-3))])); lit = shot(a, dev({'light.exposure': 2}))
+    ok(L(corner(bg)) < L(corner(lit)) - .05 and abs(L(disc(bg)) - L(disc(lit))) < .02, 'a background mask should darken everything but the disc')
+    # straightened: the mask turns with the photo, and the checks' box is where turned() says
+    lab = daemon_code(); ang = 10; s0, s1 = shot(a, dev({'finish.angle': ang})), shot(a, dev({'finish.angle': ang}, masks=[dict(kind='subject', adjust=dict(exposure=-2))])); got = changed(s1, s0)
+    ok(got and near(centre(got), centre(lab.turned(box, ang, w / h)), .008) and not near(centre(got), centre(box), .008), f'straightened by {ang} degrees the darkened part is at {got and [round(v, 3) for v in centre(got)]}, turned() says {[round(v, 3) for v in centre(lab.turned(box, ang, w / h))]}')
+    # "显示蒙版": the mask painted red instead of applied, whatever its state
+    q = urllib.parse.urlencode(dict(id=a, size='sm', show=0, look=json.dumps(dev(masks=[dict(kind='subject', on=False, adjust=dict(exposure=-2))])))); f = T.dir / 'shots' / 'show.jpg'; f.write_bytes(call('/img?' + q, raw=True)); red = disc(read_jpg(f))
+    ok(mean(red.channel(0)) > mean(red.channel(2)) + .25 and mean(disc(base).channel(0)) < mean(disc(base).channel(2)) + .15, f'show=0 should paint the disc red: red {mean(red.channel(0)):.2f}, blue {mean(red.channel(2)):.2f}')
+    # a point on the ground picks nothing: the mask does nothing and says why, in plain words
+    i = call(f'/api/matte?id={a}&kind=subject&pick=.05,.9'); ok(not i['found'] and '换个位置' in ' '.join(i['warnings']), f'a pick on the background: {i}')
+    none = shot(a, dev(masks=[dict(kind='subject', pick=[.05, .9], adjust=dict(exposure=-2))])); ok(apart(none, base) < .002, 'a mask that found nothing changed the picture')
+    i = call(f'/api/matte?id={a}&kind=subject&pick={cx / w},{cy / h}'); ok(i['found'] and i['chosen'] == [1], f'a pick on the disc: {i}')
+    p = i['instances'][0]['point']; ok(abs(p[0] - cx / w) < .02 and abs(p[1] - cy / h) < .02 and call(f'/api/matte?id={a}&kind=subject&pick={p[0]},{p[1]}')['chosen'] == [1], f'an instance\'s point should pick it: {p}')
+    # a sky the tool is not sure of is not applied until the photographer confirms it on this photo
+    dk = dusk_photo(); i = call(f'/api/matte?id={dk}&kind=sky'); ok(i['found'] and not i['sure'] and i['confidence'] < .8 and '暗背景' in ' '.join(i['warnings']), f'a dark smooth top over bright ground is no sure sky: {i}')
+    d0, held, used = shot(dk, dev()), shot(dk, dev(masks=[dict(kind='sky', adjust=dict(exposure=2))])), shot(dk, dev(masks=[dict(kind='sky', confirmed=True, adjust=dict(exposure=2))])); top = lambda p: p.crop(20, 10, 100, 60)
+    ok(apart(held, d0) < .002 and L(top(used)) > L(top(d0)) + .05, f'an unsure sky: unconfirmed {apart(held, d0):.4f} from the base (should be 0), confirmed top {L(top(d0)):.3f} -> {L(top(used)):.3f}')
+    hz = next(x['id'] for x in call('/api/import', dict(paths=[str(T.fix / 'horizon.png')]))['assets'] if x['name'] == 'horizon.png')
+    i = call(f'/api/matte?id={hz}&kind=sky'); sky0, sky1 = shot(hz, dev()), shot(hz, dev(masks=[dict(kind='sky', adjust=dict(exposure=-2))])); got = changed(sky1, sky0)
+    ok(i['sure'] and got and abs(got[3] - .55) < .03 and got[1] < .02, f'a clear sky over a horizon is applied unseen, down to the horizon: {i["confidence"]}, changed {got}')
+    call('/api/remove', dict(ids=[hz]))
+    ok(first < 3 and again < .6, f'the first matte and render took {first:.2f} s, a change of the mask\'s slider {again:.2f} s')
+    return f'subject, background, straightened, shown, sky; first matte + render {first:.2f} s, a slider change {again * 1000:.0f} ms'
+
+
+@check
+def matte_patch_is_the_part_round_the_subject():
+    w, h, cx, cy, r = 600, 400, 330, 180, 90; disc_photo(); out = T.dir / 'shots' / 'patch.pgm'
+    code, j, err = matte('subject', T.fix / 'disc.png', '-o', out, '--patch', 64); ok(code == 0, f'--patch: exit {code} {err}')
+    rect = j['output']['rect']; b = out.read_bytes()
+    ok(b.startswith(b'P5\n64 64\n255\n') and len(b) == 13 + 64 * 64 and b[13 + 32 * 64 + 32] > 250 and b[13] < 5, 'a .pgm matte should be a binary PGM of the patch, white in the middle of the disc')
+    ok(rect[0] < (cx - r) / w < (cx + r) / w < rect[2] and rect[1] < (cy - r) / h < (cy + r) / h < rect[3] and rect[2] - rect[0] < .6, f'the patch {rect} should hold the disc with a margin, not the whole frame')
+    ok(all(abs(x - y) < .03 for x, y in zip(j['box'], [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h])) and abs(j['coverage'] - 3.1416 * r * r / (w * h)) < .006, f'box and coverage are still of the whole frame: {j["box"]} {j["coverage"]}')
+    code, j, err = matte('subject', T.fix / 'disc.png', '-o', out, '--patch', 64, '--invert'); ok(code == 1 and '--patch' in err, f'--patch with --invert should be refused: exit {code} {err}')
+
+
+@check
+def dxo_matte_lines_up_with_the_trimmed_frame():
+    path = os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT); lightcraft()
+    if not Path(path).is_file() or not MATTE.exists(): raise Skip(f'no DxO DNG at {path} (set FILMLAB_SELFTEST_DXO), or filmlab-matte is not built')
+    a = next(x for x in call('/api/import', dict(paths=[path]))['assets'] if x['path'] == path)['id']
+    try:
+        i = call(f'/api/matte?id={a}&kind=subject'); tool = matte('subject', path)[1]['box']; ok(i['found'], f'no subject in {path}: {i["warnings"]}')
+        f0, f1 = T.dir / 'shots' / 'dxo0.jpg', T.dir / 'shots' / 'dxo1.jpg'; lift = {'light.exposure': 1.5}
+        for f, L in ((f0, dev(lift)), (f1, dev(lift, masks=[dict(kind='subject', adjust=dict(exposure=-3))]))): f.write_bytes(call('/img?' + urllib.parse.urlencode(dict(id=a, size='lg', look=json.dumps(L))), raw=True))
+        try: import numpy as np; from PIL import Image
+        except ImportError: raise Skip('numpy or Pillow is not installed')
+        d = np.abs(np.asarray(Image.open(f0).convert('L'), float) - np.asarray(Image.open(f1).convert('L'), float)) > 12; ys, xs = np.where(d); H, W = d.shape
+        got = [xs.min() / W, ys.min() / H, (xs.max() + 1) / W, (ys.max() + 1) / H]; off = max(abs(x - y) for x, y in zip(got, i['box'])); raw = max(abs(x - y) for x, y in zip(got, tool))
+        ok(off < .004, f'the darkened subject {[round(v, 4) for v in got]} is not where /api/matte says {i["box"]} (off by {off:.4f} of the frame)')
+        ok(raw > off + .003, f'on this file the box in the decoded frame {tool} should be visibly off ({raw:.4f}); is the rim still trimmed?')
+    finally: call('/api/remove', dict(ids=[a]))
+    return f'mapped box within {100 * off:.2f}% of the frame; unmapped it is {100 * raw:.2f}% off'
+
+
+@check
+def checks_and_command_line_use_the_masks():
+    try: checks_and_command_line()
+    finally: call('/api/remove', dict(ids=[T.ids.pop(n) for n in ('disc.png', 'weave.png', 'dusk.png') if n in T.ids]))          # the photos the mask checks added
+
+
+def checks_and_command_line():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft(); a = disc_photo(); w, h, cx, cy, r = 600, 400, 330, 180, 90; q = lambda L: urllib.parse.quote(json.dumps(L))
+    c = call(f'/api/check?id={a}&look={q(dev())}')['checks'][0]; rules = {k['id']: k for k in c['rules']}
+    ok(rules['subject']['level'] != 'na' and rules['cutout']['level'] != 'na' and all(abs(x - y) < .03 for x, y in zip(c['box'], [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h])), f'the checks should find the subject themselves: box {c.get("box")}, {rules["subject"]}')
+    c = call(f'/api/check?id={a}&look={q(dev(masks=[dict(kind="subject", adjust=dict(exposure=-4))]))}')['checks'][0]; rules = {k['id']: k for k in c['rules']}
+    ok(rules['subject']['level'] == 'warn' and '暗' in rules['subject']['text'], f'a subject pushed four stops down should be reported: {rules["subject"]}')
+    c = call(f'/api/check?id={T.ids["grey.png"]}&look={q(dev())}')['checks'][0]; ok({k['id']: k for k in c['rules']}['cutout']['level'] == 'na', 'flat grey has no subject: the subject rules should say so, not guess')
+    call('/api/edit', dict(ids=[a], look=None))
+    r = cli('mask', 'disc.png', 'add', 'subject', '--set', 'exposure=0.3', '--set', 'shadows=20'); e = asset(a)['edit']
+    ok(r.returncode == 0 and e['v'] == 2 and e['masks'][0]['adjust'] == dict(exposure=.3, shadows=20) and '主体' in r.stdout and '占画面' in r.stdout, f'filmlab mask add subject: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    dk = dusk_photo(); r = cli('mask', 'dusk.png', 'add', 'sky', '--set', 'exposure=-0.2'); ok(r.returncode == 0 and '没有启用' in r.stdout and '暗背景' in r.stdout, f'an unsure sky should say that it is not used, and why:\n{r.stdout}{r.stderr}')
+    r = cli('mask', 'dusk.png', 'set', 1, '--force', '--set', 'highlights=-15'); m = asset(dk)['edit']['masks'][0]; ok(m.get('confirmed') and m['adjust'] == dict(exposure=-.2, highlights=-15) and '没有启用' not in r.stdout, f'mask set N --force: {m}\n{r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'add', 'luminance', '--lo', '0.7', '--hi', '1', '--set', 'highlights=-30')
+    r = cli('mask', 'disc.png', 'add', 'radial', '--center', '0.5,0.5', '--rx', '0.4', '--ry', '0.3', '--invert', '--set', 'exposure=-0.3'); r = cli('mask', 'disc.png', 'list')
+    ok([l.split()[0] for l in r.stdout.splitlines()[1:] if l[:3].strip().isdigit()] == ['1', '2', '3'] and '径向（反相）' in r.stdout, f'filmlab mask list:\n{r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'remove', 2); ok([m['kind'] for m in asset(a)['edit']['masks']] == ['subject', 'radial'], f'mask remove 2: {r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'add', 'subject', '--set', 'glow=1'); ok(r.returncode != 0 and '没有这一项' in r.stderr, f'an unknown adjustment should be refused: {r.stdout}{r.stderr}')
+    r = cli('mask', 'disc.png', 'clear'); ok('masks' not in asset(a)['edit'] and '没有蒙版' in r.stdout, f'mask clear: {r.stdout}{r.stderr}')
+    r = cli('matte', 'disc.png'); ok(r.returncode == 0 and '占画面' in r.stdout and '* 1' in r.stdout, f'filmlab matte:\n{r.stdout}{r.stderr}')
+    r = cli('matte', 'grey.png', 'sky'); ok(r.returncode == 0 and '没有找到' in r.stdout, f'filmlab matte on flat grey:\n{r.stdout}{r.stderr}')
+    call('/api/edit', dict(ids=[a], look=None))
 # ---- 7. culling: camera previews, bursts, focus scores, proposals ---------------------------------
 
 def frame(path, blur=0, bg=(40, 60, 90), at=(450, 300), when=None, turn=None):

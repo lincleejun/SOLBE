@@ -4,14 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import cull
-from .ai import auto, instruct, recommend
+from . import cull, engine, masks
+from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
 from .library import choose, import_, ls, state
-from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit
+from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit, trim_of
 from .match import match
-from .schema import SCHEMA
+from .schema import MASK_ADJUST, MASKS, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
 
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8'}
@@ -59,6 +59,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if u.path == '/api/events': return self.events()
             if u.path == '/api/describe': return self.send(200, describe())
+            if u.path == '/api/engine': return self.send(200, engine.info())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
             if u.path == '/api/job': return self.send(200, JOB)
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
@@ -73,12 +74,16 @@ class H(BaseHTTPRequestHandler):
                 B = cull.bursts(int(q['project']) if q.get('project') else None, q.get('gap'))
                 return self.send(200, dict(bursts=B, counts=cull.counts(B=B), job=JOB['cull']))
             if u.path == '/api/cull': return self.send(200, dict(proposals=cull.proposals(int(q['project']) if q.get('project') else None, int(q.get('keep') or 1)), applied=False))
+            if u.path == '/api/matte':             # what filmlab-matte finds in a photo: kind=subject|person|background|sky, pick=x,y or all=1, choke=
+                a = asset(q['id']); pick = [float(v) for v in q['pick'].split(',')] if q.get('pick') else None
+                return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
+                                                  float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 if look == 'emb': return self.send(200, cull.picture(a, q.get('size') if q.get('size') in SIZES else 'sm'), 'image/jpeg')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
                 angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1)
-                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle).read_bytes(), 'image/jpeg')
+                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle, int(q['show']) if q.get('show') else None).read_bytes(), 'image/jpeg')
             self.static(u.path)
         except Exception as e: self.send(400, dict(error=str(e)))
 
@@ -114,6 +119,8 @@ class H(BaseHTTPRequestHandler):
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
                 else:
                     L = look_of(b['look']); L.pop('crop', None)
+                    if L.get('masks'): L['masks'] = masks.portable(L['masks'])          # a pick point, a hand-placed gradient, a matte file belong to their photo
+                    if not L.get('masks'): L.pop('masks', None)
                     c.execute('INSERT INTO preset(name, look, created) VALUES(?,?,?)', ((b.get('name') or '').strip() or label(L), json.dumps(L), time.time()))
                 c.commit()
             elif p == '/api/export':
@@ -142,16 +149,29 @@ class H(BaseHTTPRequestHandler):
 def describe():
     """the API in a form a program or an AI can read"""
     E = lambda m, path, body, does: dict(method=m, path=path, body=body, does=does)
-    return dict(name='filmlab', api=1, note='POST needs Content-Type: application/json and returns the new state. Edits are "looks"; previews are never cropped.',
-        look=dict(film='kodak_gold_200', scan=False, print='kodak_portra_endura', scanner='drum', ev=0.3, mm=35,
-                  p={'wb.temp': 300, 'finish.shadows': 0.2}, crop=[0.1, 0.1, 0.8, 0.8]),
+    return dict(name='filmlab', api=2, note='POST needs Content-Type: application/json and returns the new state. Edits are "looks"; previews are never cropped. '
+                'A look with "v": 2 is developed by LightCraft, with or without a film ("film": null); p holds the schema paths, where the develop tools are '
+                'LightCraft\'s own settings keys and units. A look without "v" is from before LightCraft: a film through solbe-film alone, and it renders as it always did.',
+        look=dict(v=2, film='kodak_gold_200', scan=False, print='kodak_portra_endura', ev=0.3, mm=35,
+                  p={'wb.temp': 300, 'light.shadows': 20, 'mixer.green.sat': -20, 'curve.master': [[0, 0], [.25, .2], [.5, .5], [.75, .8], [1, 1]], 'finish.angle': -1.2},
+                  masks=[dict(kind='subject', pick=[.41, .62], choke=.0013, algo='vision-fg-2pass/1', adjust=dict(exposure=.25, shadows=14, texture=15)),
+                         dict(kind='background', adjust=dict(exposure=-.12, saturation=-18, clarity=-12)),
+                         dict(kind='sky', adjust=dict(exposure=-.25, highlights=-15)),
+                         dict(kind='radial', center=[.5, .5], rx=.4, ry=.3, angle=0, feather=60, invert=True, on=False, adjust=dict(exposure=-.3)),
+                         dict(kind='linear', start=[.5, 0], end=[.5, .4], adjust=dict(exposure=-.5)),
+                         dict(kind='luminance', lo=.7, hi=1, feather=10, adjust=dict(highlights=-40)),
+                         dict(kind='object', matte='/path/to/matte.pgm', feather=0, choke=0, adjust=dict(exposure=.4, shadows=20))],
+                  crop=[0.1, 0.1, 0.8, 0.8]),
+        masks=MASKS, mask_adjust={k: list(v) for k, v in MASK_ADJUST.items()}, ai_knobs=knobs(),
         endpoints=[
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
             E('GET', '/api/job', None, 'the background jobs alone: {export, ai, cull: {running, stage, done, total, took}}'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
-            E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
-            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions, without it the subject rules are na'),
+            E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=&show=', None, 'JPEG preview, rendered on first request; show=N paints mask N (from 0) red over the picture instead of applying it'),
+            E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=', None, 'what filmlab-matte finds, cached: {found, box, instances: [{index, box, point, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
+            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions; without it the look\'s subject mask, or what filmlab-matte finds, gives the box'),
             E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
+            E('GET', '/api/engine', None, 'the two engines: solbe-film and LightCraft, their paths, whether they are there, how to build what is missing'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
             E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
             E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),
@@ -184,6 +204,8 @@ def main(doc=None):
     a.add_argument('--with-parent', type=int, metavar='PID', help='exit when this process is no longer the daemon\'s parent; the selftest passes its own pid')
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
+    if engine.problem(): print(engine.problem(), flush=True)          # the daemon still runs: version 1 film edits need only solbe-film
+    atexit.register(engine.ENGINE.stop)
     for port in range(a.port, a.port + 20):
         try: srv = ThreadingHTTPServer(('127.0.0.1', port), H); break
         except OSError: continue

@@ -1,7 +1,8 @@
 """What can be set: the slider table, the built-in presets, scanners and stock notes. No code here reads files.
 
 SCHEMA is the single source for the sliders in every client, the server-side clamp (looks.clamp) and what an
-AI plan may set (ai.instruct). A new control is one line here plus its handling in solbe-film."""
+AI plan may set (ai.instruct). A new control is one line here plus its handling in solbe-film; a new develop
+tool is one line in DEVELOP and nothing else, because its path is LightCraft's own (lab/engine.py)."""
 
 SCANNERS = {'hs1800': 'Noritsu HS-1800', 'sp3000': 'Fujifilm SP-3000', 'flextight_x5': 'Flextight X5', 'drum': '滚筒扫描'}
 CINE_PAPER, STILL_PAPER = 'kodak_2383', 'kodak_portra_endura'
@@ -78,20 +79,43 @@ SCHEMA.append(('成片微调', [      # after the film, on the finished picture 
     dict(path='finish.vignette', label='暗角', min=0, max=1, step=0.02, default=0),
     dict(path='finish.angle', label='拉直（度）', min=-15, max=15, step=0.1, default=0),
 ]))
-ITEMS = {i['path']: i for _, g in SCHEMA for i in g}
-# starting points shipped with the tool; my own recipes, to be judged by eye
-BUILTINS = [
-    ('清透人像', dict(film='kodak_portra_160', ev=0.3, p={'finish.shadows': 0.25, 'finish.contrast': 0.95})),
-    ('暖调日常', dict(film='kodak_gold_200', p={'wb.temp': 300})),
-    ('浓郁风光', dict(film='kodak_ektar_100', p={'finish.highlights': 0.2, 'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.6})),
-    ('电影日光', dict(film='kodak_vision3_250d', p={'film_render.halation.halation_amount': 1.5})),
-    ('夜色光晕', dict(film='kodak_vision3_500t', p={'film_render.halation.halation_amount': 2.2, 'film_render.halation.boost_ev': 1})),
-    ('中性反转', dict(film='fujifilm_provia_100f')),
-    ('细腻中画幅', dict(film='kodak_portra_400', mm=70, p={'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.5})),
-    ('柔焦', dict(film='fujifilm_pro_400h', p={'camera.diffusion_filter.active': True, 'camera.diffusion_filter.strength': 0.8})),
-    ('经典黑白', dict(film='kodak_portra_400', p={'finish.bw': True, 'finish.contrast': 1.15})),
-    ('高调黑白', dict(film='kodak_portra_160', ev=0.5, p={'finish.bw': True, 'finish.shadows': 0.3})),
+# ---- version 2: the develop tools, done by LightCraft after stage 1 (Apple's decode, and the film when there is one).
+# path is the key in LightCraft's own settings document and the value is in its units, so nothing is translated.
+# kind 'curve' is a list of [x, y] points in 0...1 ([] = straight); items with row and col are drawn as a grid.
+def _s(path, label, lo=-100, hi=100, default=0, step=1, **kw): return dict(path=path, label=label, min=lo, max=hi, step=step, default=default, **kw)
+COLOURS = [('red', '红'), ('orange', '橙'), ('yellow', '黄'), ('green', '绿'), ('aqua', '青'), ('blue', '蓝'), ('purple', '紫'), ('magenta', '洋红')]
+DEVELOP = [
+    ('光影', [
+        _s('light.exposure', '曝光', -5, 5, step=0.05), _s('light.contrast', '对比度'), _s('light.highlights', '高光'), _s('light.shadows', '阴影'),
+        _s('light.whites', '白色'), _s('light.blacks', '黑色'),
+    ]),
+    ('曲线', [dict(path='curve.master', label='点曲线', kind='curve', default=[])]),
+    ('颜色', [
+        _s('color.vibrance', '自然饱和度'), _s('color.saturation', '饱和度'),
+        dict(path='treatment', label='处理方式', kind='choice', default='color', options=[['color', '彩色'], ['bw', '黑白']]),
+    ]),
+    ('混色 HSL', [_s(f'mixer.{c}.{k}', f'{zh} {col}', row=zh, col=col) for c, zh in COLOURS for k, col in (('hue', '色相'), ('sat', '饱和度'), ('lum', '明度'))]),
+    ('黑白混合', [_s(f'bw_mix.{c}', f'{zh}（黑白里这种颜色的明暗）') for c, zh in COLOURS]),
+    ('颜色分级', [_s(f'grading.{z}.{k}', f'{zh} {col}', *r, row=zh, col=col) for z, zh in (('shadows', '阴影'), ('midtones', '中间调'), ('highlights', '高光'))
+              for k, col, r in (('hue', '色相', (0, 360)), ('sat', '饱和度', (0, 100)), ('lum', '明度', (-100, 100)))]
+     + [_s('grading.balance', '平衡（+ 偏向高光）'), _s('grading.blending', '混合', 0, 100, 50)]),
+    ('质感', [_s('effects.texture', '纹理'), _s('effects.clarity', '清晰度'), _s('effects.dehaze', '去朦胧')]),
+    ('细节', [
+        _s('detail.sharpen_amount', '锐化', 0, 150), _s('detail.sharpen_radius', '锐化半径', 0.5, 3, 1, 0.1), _s('detail.sharpen_masking', '锐化蒙版（只锐化边缘）', 0, 100),
+        _s('detail.nr_luminance', '降噪（亮度）', 0, 100), _s('detail.nr_color', '降噪（彩色）', 0, 100),
+    ]),
+    ('暗角', [_s('vignette.amount', '暗角（− 压暗四周）'), _s('vignette.midpoint', '范围', 0, 100, 50), _s('vignette.feather', '羽化', 0, 100, 50)]),
 ]
+for _, g in DEVELOP:
+    for i in g: i['when'] = 'v2'
+SCHEMA[-1:-1] = DEVELOP                       # before 成片微调, whose 拉直 both versions use
+ITEMS = {i['path']: i for _, g in SCHEMA for i in g}
+# when: print / scan = that route of a film; film = any film; v1 = only edits made before LightCraft; v2 = only the new ones.
+for i in ITEMS.values():
+    head = i['path'].split('.')[0]
+    if 'when' not in i and (head in ('ev', 'mm', 'camera', 'film_render', 'settings', 'enlarger', 'print_render', 'scanner') or i['path'] in ('raw.saturation', 'raw.vibrance')): i['when'] = 'film'
+    if head == 'finish' and i['path'] != 'finish.angle': i['when'] = 'v1'
+ITEMS['ev']['label'] = '胶片曝光（进胶片之前）'          # light.exposure is 曝光; this one is the film's own
 LOOK_KEYS = ('ev', 'mm')
 NR = ('raw.colorNoiseReduction', 'raw.luminanceNoiseReduction')
 # DxO PureRAW corrects lens distortion and leaves a black wedge at every edge of its DNG. Measured on 11 files: 9 to 20 px
@@ -99,3 +123,43 @@ NR = ('raw.colorNoiseReduction', 'raw.luminanceNoiseReduction')
 # ponytail: one constant that covers those 11; measure the wedge per file at import if another lens needs more or 1% is too much
 DXO_TRIM = 48
 SURFACE = 'settings.apply_hanatos2025_adaptation_surface'
+ANGLE = 'finish.angle'
+# ---- masks: local adjustments (lab/masks.py). One table for the page's sliders, the clamp and what the AI may set.
+# adjust: what a mask may change, LightCraft's own local adjustments in its units; each one is seen to move its part of a picture in the selftest.
+# kinds: tool = which matte filmlab-matte makes for it, choke = how far its soft edge is pulled inside the outline (fraction of the long edge,
+# the matte tool's defaults), algo = the method and its version, kept in the recipe.
+def _a(key, label, lo=-100, hi=100, step=1): return dict(key=key, label=label, min=lo, max=hi, step=step)
+MASKS = dict(
+    adjust=[_a('exposure', '曝光', -4, 4, .05), _a('contrast', '对比度'), _a('highlights', '高光'), _a('shadows', '阴影'), _a('whites', '白色'), _a('blacks', '黑色'),
+            _a('saturation', '饱和度'), _a('temp', '色温（+ 暖）'), _a('tint', '色调（+ 洋红）'), _a('texture', '纹理'), _a('clarity', '清晰度'), _a('dehaze', '去朦胧'),
+            _a('sharpness', '锐化'), _a('noise', '降噪')],
+    kinds=[dict(kind='subject', label='主体', tool='subject', choke=.0013, algo='vision-fg-2pass/1'),
+           dict(kind='person', label='人物', tool='person', choke=.0006, algo='vision-person-2pass/1'),
+           dict(kind='background', label='背景', tool='subject', choke=.0013, algo='vision-fg-2pass/1'),
+           dict(kind='sky', label='天空', tool='sky', choke=0, algo='sky-topfill/1'),
+           dict(kind='linear', label='线性渐变'), dict(kind='radial', label='径向'), dict(kind='luminance', label='亮度范围'),
+           dict(kind='object', label='外部蒙版')],                # a matte file made elsewhere: the API only
+    # the owner's rule (fineart-retouch, preference.md 三): the subject must not look pasted in
+    exposure_note='接受过的成片里主体多在 +0.25 档，逆光、背景简单时到 +0.75。', cutout_stops=1)
+MASK_ADJUST = {i['key']: (i['min'], i['max']) for i in MASKS['adjust']}
+MASK_KINDS = MASKS['kinds']
+
+
+# starting points shipped with the tool; my own recipes, to be judged by eye. The first three use no film.
+S_CURVE = [[0, 0], [.2, .165], [.5, .5], [.8, .83], [1, .99]]
+BUILTINS = [
+    ('自然', dict(v=2, film=None)),
+    ('成片基调', dict(v=2, film=None, p={'light.contrast': 6, 'light.shadows': 14, 'light.whites': 10, 'light.blacks': -10, 'color.vibrance': 4, 'curve.master': S_CURVE,
+                                    'grading.shadows.hue': 215, 'grading.shadows.sat': 8, 'grading.highlights.hue': 42, 'grading.highlights.sat': 6})),
+    ('黑白', dict(v=2, film=None, p={'treatment': 'bw', 'light.contrast': 22, 'light.whites': 24, 'light.blacks': -22, 'light.shadows': 15})),
+    ('清透人像', dict(v=2, film='kodak_portra_160', ev=0.3, p={'light.shadows': 25, 'light.contrast': -5})),
+    ('暖调日常', dict(v=2, film='kodak_gold_200', p={'wb.temp': 300})),
+    ('浓郁风光', dict(v=2, film='kodak_ektar_100', p={'light.highlights': -20, 'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.6})),
+    ('电影日光', dict(v=2, film='kodak_vision3_250d', p={'film_render.halation.halation_amount': 1.5})),
+    ('夜色光晕', dict(v=2, film='kodak_vision3_500t', p={'film_render.halation.halation_amount': 2.2, 'film_render.halation.boost_ev': 1})),
+    ('中性反转', dict(v=2, film='fujifilm_provia_100f')),
+    ('细腻中画幅', dict(v=2, film='kodak_portra_400', mm=70, p={'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.5})),
+    ('柔焦', dict(v=2, film='fujifilm_pro_400h', p={'camera.diffusion_filter.active': True, 'camera.diffusion_filter.strength': 0.8})),
+    ('经典黑白', dict(v=2, film='kodak_portra_400', p={'treatment': 'bw', 'light.contrast': 15})),
+    ('高调黑白', dict(v=2, film='kodak_portra_160', ev=0.5, p={'treatment': 'bw', 'light.shadows': 30})),
+]

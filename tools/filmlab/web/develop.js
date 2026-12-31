@@ -1,5 +1,5 @@
 // 修图: opening a photo, the film strip, and how an edit is made, saved and undone.
-import { $, api, byId, el, film, img, lookName, pending, S, strip, toast, V, viewBox } from './core.js'
+import { $, api, byId, el, film, img, lookName, pending, portable, S, strip, tidy, toast, V, v2, viewBox } from './core.js'
 import { drawHead, drawLib, shown } from './library.js'
 import { drawFoot, drawStage } from './stage.js'
 import { endCrop } from './crop.js'
@@ -40,13 +40,18 @@ export function flush() {
   api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
 }
 export function edit(fn, structural) { S.undo.push(S.L ? JSON.stringify(S.L) : null); if (S.undo.length > 60) S.undo.shift(); fn(); changed(structural) }
-export function setFilm(id) { edit(() => { const f = film(id), p = S.L ? S.L.p : {}; S.L = { film: id, scan: f.positive || (S.L ? S.L.scan && !film(S.L.film).positive : false), ev: S.L ? S.L.ev : 0, mm: S.L ? S.L.mm : 35, p, ...(S.L && S.L.crop ? { crop: S.L.crop } : {}) }
+// another stock, or none (id null: only version 2 can do without); the adjustments, masks and crop stay
+export function setFilm(id) { edit(() => { const L = S.L || { p: {} }, f = id && film(id), was = L.film && film(L.film), rest = { p: L.p, ...(L.masks ? { masks: L.masks } : {}), ...(L.crop ? { crop: L.crop } : {}) }
+  if (!f) { S.L = tidy({ v: 2, film: null, ...rest }); return }
+  S.L = { ...(v2(S.L) ? { v: 2 } : {}), film: id, scan: f.positive || !!(L.scan && was && !was.positive), ev: L.ev || 0, mm: L.mm || 35, ...rest }
   if (S.L.scan) S.L.scanner = 'drum'; else S.L.print = f.paper }, true) }
+// an edit from before LightCraft, moved to it: the film and its parameters stay, the old finishing controls go
+export function upgrade() { edit(() => { S.L = tidy({ v: 2, ...S.L }) }, true) }
 // a state reload must not drop the edit that is still waiting to be saved
 export function carry() { const a = byId(S.cur); if (a) a.edit = S.L ? structuredClone(S.L) : null }
 
 $('#undo').onclick = () => { if (!S.undo.length) return; const s = S.undo.pop(); S.L = s ? JSON.parse(s) : null; changed(true) }
-$('#copy').onclick = () => { if (S.L) { S.clip = strip(S.L); toast('已复制效果：' + lookName(S.L)); drawFoot() } }
+$('#copy').onclick = () => { if (S.L) { S.clip = portable(S.L); toast('已复制效果：' + lookName(S.L)); drawFoot() } }
 $('#paste').onclick = () => S.clip && edit(() => { S.L = { ...structuredClone(S.clip), ...(S.L && S.L.crop ? { crop: S.L.crop } : {}) } }, true)
 $('#reset').onclick = () => edit(() => { S.L = null }, true)
 $('#vLib').onclick = () => setView('lib'); $('#vDev').onclick = () => setView('dev')

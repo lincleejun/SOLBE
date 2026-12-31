@@ -54,6 +54,7 @@
           <img id="after" alt=""><img id="before" alt="">
           <div id="bar" hidden><button id="knob" aria-label="拖动对比">⇔</button></div>
           <span class="tag" id="tagL" style="left:10px"></span><span class="tag" id="tagR" style="right:10px"></span>
+          <div id="maskGuide" hidden></div>
           <div id="cropbox" hidden><b data-h="nw" style="left:0;top:0;cursor:nwse-resize"></b><b data-h="n" style="left:50%;top:0;cursor:ns-resize"></b><b data-h="ne" style="left:100%;top:0;cursor:nesw-resize"></b><b data-h="e" style="left:100%;top:50%;cursor:ew-resize"></b><b data-h="se" style="left:100%;top:100%;cursor:nwse-resize"></b><b data-h="s" style="left:50%;top:100%;cursor:ns-resize"></b><b data-h="sw" style="left:0;top:100%;cursor:nesw-resize"></b><b data-h="w" style="left:0;top:50%;cursor:ew-resize"></b></div>
         </div>
         <div id="busy" hidden>显影中…</div>
@@ -64,7 +65,7 @@
         <span id="normal" style="display:contents">
           <button class="btn" id="zFit" title="适合窗口（双击画面切换）">适合</button>
           <button class="btn" id="z100">100%</button>
-          <button class="btn" id="split" title="对比：拖中间的圆钮；按住空格只看没过胶片的">对比</button>
+          <button class="btn" id="split" title="对比：拖中间的圆钮；按住空格只看调整之前的（默认显影，不过胶片）">对比</button>
           <button class="btn" id="cropBtn" title="裁切（C）">裁切</button>
           <button class="btn" id="undo" title="撤销（⌘Z）">撤销</button>
           <button class="btn" id="copy" title="复制效果（⌘C），不含裁切">复制</button>
@@ -84,9 +85,10 @@
       <canvas id="hist" width="712" height="260" style="width:100%;height:130px;display:block;border-bottom:1px solid var(--line);background:#0a0908" title="直方图：灰色是亮度，彩线是红绿蓝"></canvas>
       <div id="clip" class="dim" style="font-size:12.5px;padding:5px 12px;border-bottom:1px solid var(--line)"></div>
       <div id="checks"></div>
-      <div id="tabs"><button data-t="films">风格</button><button data-t="adjust">调整</button><button data-t="ai">AI</button></div>
+      <div id="tabs"><button data-t="films">风格</button><button data-t="adjust">调整</button><button data-t="masks">蒙版</button><button data-t="ai">AI</button></div>
       <div class="pane" id="films"></div>
       <div class="pane" id="adjust" hidden></div>
+      <div class="pane" id="masks" hidden></div>
       <div class="pane" id="ai" hidden></div>
     </aside>
   </section>
@@ -131,7 +133,7 @@
     <span class="dim">白边</span><div class="row"><input type="number" id="xBorder" min="0" max="20" step="0.5" style="width:110px"><span class="dim">长边的百分之几，0 = 不加</span></div>
     <span class="dim">存到</span><div class="row"><input type="text" id="xOut" spellcheck="false"><button class="btn" id="xChoose">选择…</button></div>
   </div>
-  <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”。已有同名文件时自动加序号，不覆盖。没有效果的照片按原样导出。</p>
+  <p class="dim" style="margin:14px 0 0">文件名是“原名__胶片-相纸”，不过胶片的是“原名__develop”。已有同名文件时自动加序号，不覆盖。没有效果的照片按原样导出。</p>
   <p id="xCheck" hidden style="margin:10px 0 0;color:var(--bad)"></p>
   <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="xGo">导出</button></div>
 </dialog>
