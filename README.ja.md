@@ -103,7 +103,7 @@ swift build -c release
 .build/release/solbe-film photo.ARW -o out.tiff --film kodak_portra_400 --print kodak_portra_endura
 ```
 
-オプション：`--scan`（プリントを省略）、`--scanner hs1800|sp3000|flextight_x5|drum`、`--ev`、`--no-auto-exposure`、`--no-grain`、`--film-mm`（フィルム長辺、既定 35。大きいほど粒子が細かい）、`--long-edge`、`--p3`、`--quality`、`--upsampling hanatos2025|mallett2019`、`--no-adaptation-surface`（上流 spektrafilm の既定。アプリでは有効）。診断用：`--no-film` はフィルム処理に渡す直前の RAW 現像結果を書き出し、`--cpu` は CPU 参照パイプラインを使い、`--tap <名前>` は `cmy_film` などの中間結果を Float32 のまま書き出します。M4 Max と Sony A7 IV のファイルでのみ確認しています。
+オプション：`--scan`（プリントを省略）、`--scanner hs1800|sp3000|flextight_x5|drum`、`--ev`、`--no-auto-exposure`、`--no-grain`、`--film-mm`（フィルム長辺、既定 35。大きいほど粒子が細かい）、`--long-edge`、`--p3`、`--quality`、`--upsampling hanatos2025|mallett2019`、`--no-adaptation-surface`（上流 spektrafilm の既定。アプリでは有効）。診断用：`--no-film` はフィルム処理に渡す直前の RAW 現像結果を書き出し、`--cpu` は CPU 参照パイプラインを使い、`--no-spatial` はぼかし・散乱・ハレーションを無効にし、`--tap <名前>` は `cmy_film` などの中間結果を Float32 のまま書き出します。M4 Max と Sony A7 IV のファイルでのみ確認しています。
 
 ## 課題
 

@@ -103,7 +103,7 @@ swift build -c release
 .build/release/solbe-film photo.ARW -o out.tiff --film kodak_portra_400 --print kodak_portra_endura
 ```
 
-Options: `--scan` (skip the print), `--scanner hs1800|sp3000|flextight_x5|drum`, `--ev`, `--no-auto-exposure`, `--no-grain`, `--film-mm` (film frame long side, default 35; larger gives finer grain), `--long-edge`, `--p3`, `--quality`, `--upsampling hanatos2025|mallett2019`, `--no-adaptation-surface` (the upstream spektrafilm default; the app turns the surface on). For diagnosis: `--no-film` writes the decoded RAW as the film stage receives it, `--cpu` uses the CPU reference pipeline, and `--tap <name>` writes a pipeline tap such as `cmy_film` as raw Float32. Tested on an M4 Max with Sony A7 IV files only.
+Options: `--scan` (skip the print), `--scanner hs1800|sp3000|flextight_x5|drum`, `--ev`, `--no-auto-exposure`, `--no-grain`, `--film-mm` (film frame long side, default 35; larger gives finer grain), `--long-edge`, `--p3`, `--quality`, `--upsampling hanatos2025|mallett2019`, `--no-adaptation-surface` (the upstream spektrafilm default; the app turns the surface on). For diagnosis: `--no-film` writes the decoded RAW as the film stage receives it, `--cpu` uses the CPU reference pipeline, `--no-spatial` turns off blur, scatter and halation, and `--tap <name>` writes a pipeline tap such as `cmy_film` as raw Float32. Tested on an M4 Max with Sony A7 IV files only.
 
 ## Known issues
 

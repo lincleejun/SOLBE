@@ -1,7 +1,7 @@
 // solbe-film: develop one image through the film engine on macOS.
 //   solbe-film in.ARW -o out.tiff [--film kodak_portra_400] [--print kodak_portra_endura | --scan] [--scanner hs1800|sp3000|flextight_x5|drum]
 //              [--ev 0.3] [--no-auto-exposure] [--no-grain] [--film-mm 60] [--long-edge 3000] [--p3] [--quality 0.94]
-//              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--tap cmy_film] [--no-film]
+//              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film]
 //   solbe-film --list
 // Output format follows the extension of -o: .tiff/.tif (16-bit), .png (16-bit), .jpg, .heic.
 import Foundation
@@ -53,6 +53,7 @@ let p3 = flag("--p3")
 let upsampling = value("--upsampling")
 let noSurface = flag("--no-adaptation-surface")   // upstream spektrafilm default
 let cpu = flag("--cpu")             // CPU reference pipeline instead of Metal (slow)
+let noSpatial = flag("--no-spatial") // no blur, scatter or halation, so flat patches can be compared with upstream Python
 let tap = value("--tap")           // collect a pipeline tap (e.g. cmy_film) and write raw Float32 to -o, for diagnosis
 let noFilm = flag("--no-film")      // write the decoded RAW as the film stage receives it, for diagnosis
 let quality = number("--quality") ?? 0.94
@@ -82,6 +83,7 @@ do {
     params.settings.useEnlargerLUT = true                 // the Metal backend always samples the 3D LUTs
     params.settings.useScannerLUT = true
     if let tap { params.taps.collect = tap }
+    if noSpatial { params.debug.deactivateSpatialEffects = true }
     if noSurface { params.settings.applyHanatos2025AdaptationSurface = false }
     if let upsampling { params.settings.rgbToRawMethod = upsampling }
     if let filmMM { params.camera.filmFormatMM = filmMM }
