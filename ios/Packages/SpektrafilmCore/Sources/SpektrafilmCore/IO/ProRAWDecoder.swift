@@ -744,10 +744,15 @@ public enum ProRAWDecoder {
             filter.neutralTint = Float(tint)
         }
         if purpose != .depth && filter.isLuminanceNoiseReductionSupported {
-            filter.luminanceNoiseReductionAmount = Float(params.noiseReduction)
+            filter.luminanceNoiseReductionAmount = Float(params.luminanceNoiseReduction ?? params.noiseReduction)
         }
         if purpose != .depth && filter.isColorNoiseReductionSupported {
-            filter.colorNoiseReductionAmount = Float(params.noiseReduction)
+            filter.colorNoiseReductionAmount = Float(params.colorNoiseReduction ?? params.noiseReduction)
+        }
+        // The decoder subtracts its shadow bias before exposure, so what falls below it is negative at any EV
+        // and ends as exact black. A linear DNG with zero black (DxO PureRAW) has real shadow detail there.
+        if let bias = params.shadowBias ?? (metadata.isLinearRAWWithZeroBlack ? 0 : nil), bias.isFinite {
+            filter.shadowBias = Float(bias)
         }
 
         let (resolvedNativeW, resolvedNativeH) = rawNativeDimensions(filter: filter, metadata: metadata)

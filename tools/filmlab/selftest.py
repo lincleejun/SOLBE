@@ -10,8 +10,11 @@ import http.client, itertools, json, os, re, shutil, signal, struct, subprocess,
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from lab.schema import DXO_TRIM                   # the table only; the daemon's code is imported in one check, after its folders are set
 PACKAGE = HERE.parents[1] / 'ios/Packages/SpektrafilmCore'
 BIN = Path(os.environ.get('SOLBE_FILM', PACKAGE / '.build/release/solbe-film'))
+DXO_DEFAULT = '/Volumes/Media/fineart-jobs/fast-24c/dxo/fast-24c_DSC00176.dng'       # a DxO PureRAW linear DNG; FILMLAB_SELFTEST_DXO overrides
 RAW_DEFAULTS = ['/Volumes/Media/fineart-jobs/_input/verify-24/DSC00176.ARW', '/Volumes/Media/landscape/2026-1-11 del valle/_DSC5416.ARW']
 FILM = 'kodak_portra_400'
 QUIET = {'film_render.grain.active': False}       # the direction checks compare means; grain would only add noise
@@ -189,6 +192,27 @@ def renderer_dumps_params():
     json.loads(film('--dump-params', '--film', 'fujifilm_velvia_100', '--scan', '--scanner', 'drum'))
 
 
+@check
+def renderer_takes_split_noise_reduction():
+    f = T.dir / 'nr.json'
+    def raw(**kw): f.write_text(json.dumps(dict(raw=kw))); return json.loads(film('--dump-params', '--film', FILM, '--params', f))['params']['raw']
+    r = raw(colorNoiseReduction=.5, luminanceNoiseReduction=.3)
+    ok(r.get('colorNoiseReduction') == .5 and r.get('luminanceNoiseReduction') == .3 and r.get('noiseReduction') == 0, f'split noise reduction did not reach the decode parameters: {r}')
+    r = raw(noiseReduction=.4, shadowBias=0)
+    ok(r.get('noiseReduction') == .4 and 'colorNoiseReduction' not in r and r.get('shadowBias') == 0, f'the old single key or shadowBias was lost: {r}')
+
+
+@check
+def renderer_trims_the_decoded_frame():
+    src = T.fix / 'chart.png'; whole, cut, small, dev = (T.dir / 'shots' / n for n in ('trim0.png', 'trim10.png', 'trim-small.png', 'trim-film.png'))
+    plain = ['--no-film', '--no-auto-exposure']
+    film(src, '-o', whole, *plain); film(src, '-o', cut, *plain, '--trim', 10); film(src, '-o', small, *plain, '--trim', 10, '--long-edge', 150)
+    film(src, '-o', dev, '--film', FILM, '--trim', 10)
+    a, b, c, d = read_png(whole), read_png(cut), read_png(small), read_png(dev)
+    ok((b.w, b.h) == (280, 180), f'--trim 10 of 300x200 gave {b.w}x{b.h}'); ok(b.v == a.crop(10, 10, 280, 180).v, '--trim 10 is not the inner part of the untrimmed decode')
+    ok((c.w, c.h) == (140, 90), f'--trim 10 at half size should cut 5 px, gave {c.w}x{c.h}'); ok((d.w, d.h) == (280, 180), f'--trim 10 before the film gave {d.w}x{d.h}')
+
+
 # ---- 2. the API on a generated folder -----------------------------------------------------------
 
 @check
@@ -286,6 +310,43 @@ def defaults_for_a_look():
     ok(set(d) == paths, f'defaults miss {paths - set(d)} or add {set(d) - paths}')
     ok(d['finish.contrast'] == 1 and d['ev'] == 0 and d['mm'] == 35 and d['settings.apply_hanatos2025_adaptation_surface'] is False, f'fixed defaults are off: {d}')
     ok(isinstance(d['film_render.density_curve_gamma'], (int, float)) and isinstance(d['film_render.grain.active'], bool), 'renderer defaults did not come through')
+
+
+@check
+def noise_reduction_is_two_sliders():
+    s = call('/api/state'); items = {i['path']: i for g in s['schema'] for i in g['items']}; i = T.ids['chart.png']; before = asset(i)['edit']
+    ok('raw.noiseReduction' not in items and items['raw.colorNoiseReduction']['max'] == 1 and items['raw.luminanceNoiseReduction']['max'] == .6, 'the schema should have 彩色降噪 0-1 and 亮度降噪 0-0.6 in place of RAW 降噪')
+    call('/api/edit', dict(ids=[i], look=look({'raw.colorNoiseReduction': .7, 'raw.luminanceNoiseReduction': 1}))); e = asset(i)['edit']['p']
+    ok(e['raw.colorNoiseReduction'] == .7 and e['raw.luminanceNoiseReduction'] == .6, f'luminance noise reduction is not capped at 0.6: {e}')
+    call('/api/edit', dict(ids=[i], look=look({'raw.noiseReduction': .4}))); e = asset(i)['edit']['p']
+    ok(e.get('raw.colorNoiseReduction') == .4 and e.get('raw.luminanceNoiseReduction') == .4 and 'raw.noiseReduction' not in e, f'the old raw.noiseReduction should set both: {e}')
+    call('/api/edit', dict(ids=[i], look=look({'raw.noiseReduction': .4, 'raw.luminanceNoiseReduction': .1}))); e = asset(i)['edit']['p']
+    ok(e['raw.colorNoiseReduction'] == .4 and e['raw.luminanceNoiseReduction'] == .1, f'a new key should win over the old one: {e}')
+    call('/api/edit', dict(ids=[i], look=before))
+    d = call(f'/api/defaults?id={i}&look=' + urllib.parse.quote(json.dumps(dict(film=FILM))))
+    ok(d['raw.colorNoiseReduction'] is None and d['raw.luminanceNoiseReduction'] is None, f'a PNG should have no noise reduction default: {d}')
+    ok(shot(i, look()).v == shot(i, look({'raw.colorNoiseReduction': .9, 'raw.luminanceNoiseReduction': .5})).v, 'noise reduction changed a file that is not RAW')
+
+
+@check
+def auto_settings_follow_the_file():
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))       # lab/ is imported here: keep it off the owner's folders
+    from lab.library import retrimmed; from lab.looks import auto, command, patch_file
+    A = lambda path, **m: auto(dict(path=path, meta=json.dumps(m)))
+    ok(A('a.ARW', iso=3200) == dict(raw=dict(colorNoiseReduction=.5, luminanceNoiseReduction=.3)), f'ISO 3200 RAW: {A("a.ARW", iso=3200)}')
+    ok(A('a.arw', iso=800)['raw']['luminanceNoiseReduction'] == .3 and A('a.arw', iso=640)['raw']['luminanceNoiseReduction'] == 0 and A('a.arw')['raw']['luminanceNoiseReduction'] == 0, 'luminance noise reduction should start at ISO 800')
+    ok(A('a.jpg', iso=3200) == {} and auto(None) == {}, 'a file that is not RAW should get nothing')
+    ok(A('a.dng', iso=100, software='DxO PureRAW 6').get('trim') == DXO_TRIM and 'trim' not in A('a.dng', software='Adobe DNG Converter 18.0'), 'only a DxO file should be trimmed')
+    au = A('a.dng', iso=3200, software='DxO PureRAW 6'); raw = lambda p: json.loads(patch_file(dict(p=p), au['raw']).read_text())['raw']
+    ok(raw({}) == au['raw'], f'a look without noise reduction should get the file\'s own: {raw({})}')
+    ok(raw({'raw.luminanceNoiseReduction': 0}) == dict(colorNoiseReduction=.5, luminanceNoiseReduction=0), 'an explicit 0 should stay 0')
+    ok(raw({'raw.noiseReduction': .2}) == dict(colorNoiseReduction=.2, luminanceNoiseReduction=.2), 'an edit saved with the old single slider should keep its value')
+    c = command('a.dng', 'o.jpg', None, 440, auto=au); ok(c[c.index('--trim') + 1] == str(DXO_TRIM) and json.loads(Path(c[c.index('--params') + 1]).read_text()) == dict(raw=au['raw']), f'the reference render should get the same trim and noise reduction: {c}')
+    ok('--trim' not in command('a.jpg', 'o.jpg', None, 440) and '--params' not in command('a.jpg', 'o.jpg', None, 440), 'a render without a photo of the library should be plain')
+    # a crop is a fraction of the trimmed frame; when the trim appears, the crop must still frame the same pixels of the file
+    W, H, t = 4608, 3069, 18; x, y, w, h = json.loads(retrimmed(json.dumps(dict(film=FILM, crop=[.25, .2, .5, .6])), dict(w=W, h=H), 0, t))['crop']
+    got = [t + x * (W - 2 * t), t + y * (H - 2 * t), w * (W - 2 * t), h * (H - 2 * t)]; want = [.25 * W, .2 * H, .5 * W, .6 * H]
+    ok(max(abs(a - b) for a, b in zip(got, want)) < .1, f'the crop moved: {got} instead of {want}')
 
 
 @check
@@ -409,8 +470,37 @@ def raw_preview(item):
     first_row_is_clean(p, f'{name} at 440 px')
     f = T.dir / 'shots' / f'raw700-{n}.png'; film(path, '-o', f, '--film', FILM, '--long-edge', 700, '--no-grain'); q = read_png(f)
     ok(max(q.w, q.h) == 700, f'{name}: --long-edge 700 gave {q.w}x{q.h}'); first_row_is_clean(q, f'{name} at 700 px')
+    lum = .3 if (a['meta'].get('iso') or 0) >= 800 else 0; nr = {'raw.colorNoiseReduction': .5, 'raw.luminanceNoiseReduction': lum}
+    d = call(f'/api/defaults?id={a["id"]}&look=' + urllib.parse.quote(json.dumps(look())))
+    ok({k: d[k] for k in nr} == nr, f'{name} (ISO {a["meta"].get("iso")}): default noise reduction should be {nr}, got {d["raw.colorNoiseReduction"]}, {d["raw.luminanceNoiseReduction"]}')
+    off = shot(a['id'], look({k: 0 for k in nr}))
+    ok(shot(a['id'], look(nr)).v == p.v, f'{name}: the default preview is not the one with noise reduction {nr}'); ok(off.v != p.v, f'{name}: the default preview has no noise reduction')
+    ok(shot(a['id'], look({'raw.noiseReduction': 0})).v == off.v, f'{name}: the old raw.noiseReduction key no longer works')
+    patch = T.dir / f'ref-nr-{n}.json'; patch.write_text(json.dumps(dict(raw={k[4:]: v for k, v in nr.items()}))); plain = ['-o', T.dir / 'shots' / f'ref-{n}.jpg', '--long-edge', 440, '--no-film', '--no-auto-exposure']
+    ref = shot(a['id'], None); film(path, *plain, '--params', patch); same = read_jpg(plain[1]); film(path, *plain); bare = read_jpg(plain[1])
+    ok(ref.v == same.v and ref.v != bare.v, f'{name}: the image before film should be decoded with the same noise reduction')
     warm = shot(a['id'], look({'wb.temp': 1500})); rb = lambda x: mean(x.channel(0)) / max(mean(x.channel(2)), 1e-6)
     ok(rb(warm) > rb(p) * 1.03, f'{name}: wb.temp +1500 should be warmer, red/blue went {rb(p):.3f} -> {rb(warm):.3f}')
+
+
+@check
+def dxo_linear_dng_keeps_shadows_and_loses_its_rim():
+    path = os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT)
+    if not Path(path).is_file(): raise Skip(f'no DxO DNG at {path}: set FILMLAB_SELFTEST_DXO')
+    plain = ['--no-film', '--no-auto-exposure', '--ev', 3, '--long-edge', 900]; whole, cut = T.dir / 'shots' / 'dxo.png', T.dir / 'shots' / 'dxo-trim.png'
+    par(lambda x: film(path, '-o', x[0], *plain, *x[1]), [(whole, []), (cut, ['--trim', DXO_TRIM])]); u, t = read_png(whole), read_png(cut)
+    # Apple's decoder subtracts a shadow bias before exposure; on a linear DNG with zero black that left the darkest 3% at exact 0 at any EV
+    black = mean(1 if r + g + b == 0 else 0 for r, g, b in zip(t.channel(0), t.channel(1), t.channel(2)))
+    ok(black < .002, f'{100 * black:.1f}% of the frame decodes to exact black at +3 EV: shadows are cut off')
+    edge = lambda p: min(mean(a.luma()) / max(mean(b.luma()), 1e-6) for a, b in ((p.crop(0, 0, 1, p.h), p.crop(12, 0, 1, p.h)), (p.crop(p.w - 1, 0, 1, p.h), p.crop(p.w - 13, 0, 1, p.h)), (p.row(0), p.row(12)), (p.row(p.h - 1), p.row(p.h - 13))))
+    ok(edge(u) < .7, f'this file has no dark rim (outer row or column is {edge(u):.2f} of the 12th): not a DxO DNG?'); ok(edge(t) > .75, f'--trim {DXO_TRIM} left a dark rim: outer row or column is {edge(t):.2f} of the 12th')
+    try:
+        a = next(x for x in call('/api/import', dict(paths=[path], new=True))['assets'] if x['path'] == path)
+        ok('DxO' in a['meta'].get('software', ''), f'import did not keep EXIF Software: {a["meta"]}')
+        p = shot(a['id'], None); q = shot(a['id'], look())
+        ok(425 <= max(p.w, p.h) < 440 and (p.w, p.h) == (q.w, q.h), f'the daemon should trim a DxO file in both renders: {p.w}x{p.h} before film, {q.w}x{q.h} after'); ok(edge(p) > .75, f'the preview before film still has the rim: {edge(p):.2f}')
+    finally: call('/api/project', dict(id=T.project))
+    return f'exact black {100 * black:.2f}%, rim {edge(u):.2f} -> {edge(t):.2f}'
 
 
 # ---- 5. colour matching -------------------------------------------------------------------------

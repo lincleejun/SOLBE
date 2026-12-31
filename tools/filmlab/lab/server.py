@@ -59,7 +59,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == '/api/describe': return self.send(200, describe())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
-            if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look']))))
+            if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look'])), asset(q['id']) if q.get('id') else None))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
@@ -130,7 +130,7 @@ def describe():
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
-            E('GET', '/api/defaults?look=<JSON>', None, 'default of every schema path for that film and paper or scanner'),
+            E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
             E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
             E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),

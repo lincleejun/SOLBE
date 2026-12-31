@@ -109,6 +109,16 @@ public struct ImageMetadata: @unchecked Sendable {
         return false
     }
 
+    /// A demosaiced LinearRaw DNG whose samples already start at zero: no `BlackLevel` tag, or all zeros.
+    /// DxO PureRAW writes these. Apple ProRAW carries a black level and is not one of them.
+    public var isLinearRAWWithZeroBlack: Bool {
+        guard isStackedLinearRAW, tiffPhotometricInterpretation == 34892 else { return false }
+        let dng = rawProperties[kCGImagePropertyDNGDictionary as String] as? [String: Any]
+        guard let black = dng?[kCGImagePropertyDNGBlackLevel as String] else { return true }
+        let levels = (black as? [NSNumber]) ?? [black as? NSNumber].compactMap { $0 }
+        return !levels.isEmpty && levels.allSatisfy { $0.doubleValue == 0 }
+    }
+
     public var isLikelyAppleProRAW: Bool {
         isStackedLinearRAW
     }
