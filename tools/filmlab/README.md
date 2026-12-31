@@ -72,7 +72,27 @@ tools/filmlab/filmlab selftest            # about 15 seconds; exit code 1 when a
 tools/filmlab/filmlab selftest --swift    # also runs the Swift package tests, about six minutes more
 ```
 
-Run it before and after every change to the daemon, the page's API or `solbe-film`. It starts its own daemon on a temporary library and cache (never yours), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time) and colour matching. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
+Run it before and after every change to the daemon, the page's API or `solbe-film`. It starts its own daemon on a temporary library and cache (never yours), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time), colour matching and `filmlab-matte` (a disc is found, `--invert`, `--choke`, `--pick`, exit codes, a sky over a horizon, the eagle's box). RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow, the matte checks when `filmlab-matte` is not built. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
+
+## Mattes: `filmlab-matte`
+
+A standalone command in the same Swift package (the daemon does not call it yet). One photo in (RAW, DNG, HIF, HEIC, JPEG, PNG, TIFF), one greyscale PNG out, white where the mask applies, and a JSON description on stdout. Apple Vision and Core Image only.
+
+```sh
+M=ios/Packages/SpektrafilmCore/.build/release/filmlab-matte
+$M subject in.ARW                                  # no -o: only the JSON, with every instance and its box
+$M subject in.ARW -o m.png --pick 0.41,0.62        # the instance under that point; --all for every instance
+$M subject in.ARW -o bg.png --invert               # background
+$M person  in.ARW -o m.png --long-edge 0 --bits 16 # full resolution, 16 bit
+$M sky     in.ARW -o m.png                         # read "confidence" and "warnings" before using it
+```
+
+- `subject`: Vision's foreground instance mask in two passes, the first on a 2048 px copy to find the instances, the second on a full-resolution crop round each chosen one for the outline. Without `--pick` the most salient instance is chosen (`score` is its share of the frame's attention saliency).
+- `person`: Vision's person matte (accurate), again on a full-resolution crop. It has partial values on loose hair and leaves the background between strands alone; the outermost strands fall outside. It is not combined with the foreground mask, which lights the background between strands.
+- `sky`: no model on this machine knows a sky, so this is a heuristic: the smooth region connected to the top edge, stopped by tone edges, with subjects taken out. It is right on a plain sky over a clear horizon. It runs onto ridges or water where haze hides the horizon, takes any smooth out-of-focus background at the top for sky, and leaves out sky behind branches, clouds on the horizon and sky under a cloud layer. `confidence` is the share of its lower boundary with a clear tone step; below about 0.8, or with a warning, look at the matte.
+- `--choke f` pulls the edge inward by f of the long edge so the soft edge ends at the outline (default 0.0013 for subject, 0.0006 for person, 0 for sky; negative grows), `--feather f` blurs it, `--invert` is applied last. `--long-edge N` (default 2048, 0 for native) only resamples the result: the matte is always computed from a plain decode at fixed sizes, never from the edit.
+- Coordinates and boxes (`[x0, y0, x1, y1]`) are fractions of the upright, uncropped, unstraightened frame, origin top left; the frame has the pixel size `solbe-film` gives.
+- Exit 0 with a matte; 2 when nothing was found (JSON with warnings, no file); 1 on errors, with one line on stderr. A cache key for a matte: file path, size, mtime, kind, pick or all, choke, feather, invert, long edge, and `algorithm` and `macos_build` from the JSON.
 
 ## API
 
