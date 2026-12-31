@@ -171,3 +171,4 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
 .curve svg circle{fill:var(--amber);stroke:#000;stroke-width:.5;cursor:grab}
 .curve svg circle.out{opacity:.25}
 #clipov{pointer-events:none;opacity:.85}
+#stage.pick{cursor:crosshair}

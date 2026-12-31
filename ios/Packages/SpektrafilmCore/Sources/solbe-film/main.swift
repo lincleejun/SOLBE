@@ -5,8 +5,10 @@
 //              [--params patch.json] [--trim 18] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
 //   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
+//   solbe-film in.ARW --neutral-at x,y      the white balance that makes that spot neutral, as JSON; x,y are fractions of the upright frame from the top left
 //   solbe-film --list
 // Output format follows the extension of -o: .tiff/.tif (16-bit), .png (16-bit), .jpg, .heic.
+import CoreImage
 import Foundation
 import SpektrafilmCore
 
@@ -49,6 +51,17 @@ let cropArg = args.value("--crop")        // x,y,w,h as fractions of the output,
 let outLongEdge = args.number("--out-long-edge").map { Int($0) }   // resize the result; unlike --long-edge the film still sees every pixel
 let dump = args.flag("--dump-params")
 let border = args.number("--border") ?? 0   // white border, percent of the long edge, added last
+if let at = args.value("--neutral-at") {   // a white-balance picker: Apple's decoder is asked what makes the spot neutral (five samples round it, averaged); nothing is written
+    let p = at.split(separator: ",").compactMap { Double($0) }
+    guard p.count == 2, let file = args.rest.first, let f = CIRAWFilter(imageURL: URL(fileURLWithPath: file)), let e = f.outputImage?.extent else { die("--neutral-at x,y needs one RAW file") }
+    let (t0, i0) = (Double(f.neutralTemperature), Double(f.neutralTint)); var t = 0.0, i = 0.0; let r = 0.004 * max(e.width, e.height)
+    for (dx, dy) in [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)] {
+        f.neutralLocation = CGPoint(x: e.minX + p[0] * e.width + dx, y: e.minY + (1 - p[1]) * e.height + dy)      // Core Image counts from the bottom left
+        t += Double(f.neutralTemperature) / 5; i += Double(f.neutralTint) / 5
+    }
+    print("{\"temp\": \(t), \"tint\": \(i), \"asShotTemp\": \(t0), \"asShotTint\": \(i0)}")
+    exit(0)
+}
 var finish: [String: Any] = [:]         // from --params {"finish": {...}}: tone work on the finished picture
 guard let outPath = args.value("-o") ?? (dump ? "dump.json" : nil) else { die("missing -o <output file>; see the header of main.swift or --list") }
 guard dump || (args.rest.count == 1 && !args.rest[0].hasPrefix("-")) else { die("expected exactly one input file, got: \(args.rest)") }

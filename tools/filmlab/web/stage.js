@@ -1,6 +1,6 @@
 // The picture in 修图: layout, zoom and pan, the compare line, loading renders, the caption bar, the histogram.
 import { $, $$, api, byId, call, el, film, img, lookName, orig, S, stars, toast, V, viewBox } from './core.js'
-import { carry } from './develop.js'
+import { carry, edit } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
 
@@ -54,6 +54,7 @@ export function drawFoot() {
   $('#undo').disabled = !S.undo.length; $('#paste').disabled = !S.clip; $('#reset').disabled = !S.L; $('#cropBtn').disabled = !S.L; $('#copy').disabled = !S.L
   $('#split').classList.toggle('on', V.split > 0 && V.split < 1)
   $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping
+  $('#wbBtn').disabled = !a.raw || !S.L && !!S.st.lightcraft; $('#wbBtn').classList.toggle('on', S.picking); $('#stage').classList.toggle('pick', S.picking)
 }
 
 /* stage: wheel zooms at the pointer, drag pans, the round knob moves the compare line */
@@ -65,6 +66,7 @@ export function drag(e, move, done) { e.preventDefault(); const mv = ev => move(
 $('#stage').addEventListener('pointerdown', e => {
   if (e.target.closest('#knob')) { const r = () => $('#frame').getBoundingClientRect(); return drag(e, ev => { V.split = Math.min(Math.max((ev.clientX - r().left) / r().width, .001), .999); layout() }) }
   if (S.cropping) return cropDown(e)
+  if (S.picking) return wbPick(e)
   const x0 = e.clientX - V.x, y0 = e.clientY - V.y; $('#stage').classList.add('pan')
   drag(e, ev => { V.x = ev.clientX - x0; V.y = ev.clientY - y0; layout() }, () => $('#stage').classList.remove('pan'))
 })
@@ -113,5 +115,14 @@ function overlay() { const ov = $('#clipov'), im = $('#after'); $('#clipBtn').cl
   for (let i = 0; i < p.length; i += 4) { const y = Math.round(.2126 * p[i] + .7152 * p[i + 1] + .0722 * p[i + 2])
     if (y <= V.ends[0]) { p[i] = 40; p[i + 1] = 110; p[i + 2] = 255 } else if (y >= V.ends[1]) { p[i] = 255; p[i + 1] = 40; p[i + 2] = 40 } else p[i + 3] = 0 }
   g.putImageData(d, 0, 0); ov.src = cv.toDataURL(); ov.hidden = false }
+// W: the next click on the picture names a spot that should be neutral; Apple's decoder says which white balance makes it so (RAW only)
+export function togglePick(on = !S.picking) { S.picking = on && !$('#wbBtn').disabled; drawFoot() }
+async function wbPick(e) { const r = $('#frame').getBoundingClientRect(), c = S.L && S.L.crop || [0, 0, 1, 1], fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height, id = S.cur
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return togglePick(false)
+  $('#busy').hidden = false; $('#busy').textContent = '量白平衡…'
+  try { const w = await api(`/api/wbpick?id=${id}&x=${c[0] + fx * c[2]}&y=${c[1] + fy * c[3]}&angle=${S.L && S.L.p['finish.angle'] || 0}`); if (id !== S.cur) return
+    edit(() => { S.L = S.L || { v: 2, film: null, p: {} }; for (const k in w) if (w[k]) S.L.p[k] = w[k]; else delete S.L.p[k] }, true); toast(`白平衡：色温偏移 ${w['wb.temp']}，色调偏移 ${w['wb.tint']}`) }
+  catch (err) { toast(err.message) } finally { $('#busy').hidden = true; togglePick(false) } }
+$('#wbBtn').onclick = () => togglePick()
 export function toggleClip() { S.clipOn = !S.clipOn; overlay() }
 $('#clipBtn').onclick = toggleClip

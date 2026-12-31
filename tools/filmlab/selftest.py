@@ -941,6 +941,10 @@ def raw_develops_without_a_film():
         ok(max(p.w, p.h) == 440 and .08 < m < .8, f'{a["name"]}: the default develop is {p.w}x{p.h} with mean brightness {m:.2f}'); first_row_is_clean(p, f'{a["name"]} developed at 440 px')
         cool = shot(i, dev({'wb.temp': -3000})); rb = lambda x: mean(x.channel(0)) / max(mean(x.channel(2)), 1e-6)
         ok(rb(cool) < rb(p) * .97, f'{a["name"]}: wb.temp -3000 should be cooler without a film too, red/blue went {rb(p):.3f} -> {rb(cool):.3f}')
+        def grey(pic): q = pic.crop(int(.3 * pic.w) - 6, int(.2 * pic.h) - 6, 12, 12); c = [mean(q.channel(k)) for k in range(3)]; return max(c) - min(c)        # how far the spot at .3, .2 is from neutral
+        for ang in (0, 8):          # the white-balance picker: the spot it is given comes out neutral, in a straightened picture too
+            w = call(f'/api/wbpick?id={i}&x=.3&y=.2&angle={ang}'); turn = {'finish.angle': ang} if ang else {}; was, now = grey(shot(i, dev(turn))), grey(shot(i, dev({**turn, **w})))
+            ok(set(w) == {'wb.temp', 'wb.tint'} and now < .03 and (now < was or was < .03), f'{a["name"]}: the picker at .3, .2 (angle {ang}) gave {w}; the spot went from {was:.3f} to {now:.3f} off neutral')
         down = shot(i, dev({'light.exposure': -2})); ok(mean(down.luma()) < m - .05, 'exposure -2 should darken the default develop')
         flat = shot(i, None); ok(apart(flat, p) > .02, f'{a["name"]}: the default develop of a RAW should not be its plain decode (mean difference {apart(flat, p):.3f})')
         f, = export([i], format='jpg', long_edge=400); x = mean(read_jpg(f).luma()); ok(f.name.endswith('__develop.jpg') and abs(x - m) < .02 < abs(x - mean(flat.luma())), f'an unedited RAW should be exported as its default develop: {f.name}, brightness {x:.3f} against {m:.3f} on the page')

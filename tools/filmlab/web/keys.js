@@ -2,7 +2,7 @@
 import { $, call, S, V } from './core.js'
 import { drawLib, drawSel, shown, targets } from './library.js'
 import { carry, open, setView } from './develop.js'
-import { drawFoot, layout, toggleClip } from './stage.js'
+import { drawFoot, layout, toggleClip, togglePick } from './stage.js'
 import { endCrop, startCrop } from './crop.js'
 
 function step(d) { const l = shown(), i = l.findIndex(a => a.id === S.cur); if (!l.length) return; const n = l[(Math.max(i, 0) + d + l.length) % l.length].id
@@ -23,9 +23,11 @@ addEventListener('keydown', async e => {
   if (/^[0-5]$/.test(k) && ids.length) { await call('/api/rate', { ids, rating: +k }); carry(); return S.view === 'dev' ? drawFoot() : drawLib() }
   if ('pxu'.includes(k.toLowerCase()) && k.length === 1 && ids.length) { await call('/api/rate', { ids, flag: { p: 1, x: -1, u: 0 }[k.toLowerCase()] }); carry(); return S.view === 'dev' ? drawFoot() : drawLib() }
   if (k === 'Enter' && S.view === 'lib' && S.cur != null) return open(S.cur)
+  if (k === 'Escape' && S.picking) return togglePick(false)
   if (k === 'Escape' || k.toLowerCase() === 'g') { if (S.view === 'dev') setView('lib'); else { S.sel.clear(); drawSel() } return }
   if (S.view !== 'dev') return
   if (k.toLowerCase() === 'c') return startCrop()
   if (k.toLowerCase() === 'j') return toggleClip()
+  if (k.toLowerCase() === 'w') return togglePick()
   if (k === ' ' && !e.repeat) { e.preventDefault(); const was = V.split; V.split = 1; layout(); addEventListener('keyup', function up(ev) { if (ev.key === ' ') { V.split = was; layout(); removeEventListener('keyup', up) } }) }
 })

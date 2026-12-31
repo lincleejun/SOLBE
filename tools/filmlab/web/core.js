@@ -10,6 +10,7 @@ export const S = {
   saveT: null, drawT: null, fullT: null,      // timers: save, redraw of the 风格 cards, loading the full-size render
   clipOn: false,                              // J: blocked shadows and blown highlights painted on the picture
   flat: false,                                // compare against the plain decode, not the default develop
+  picking: false,                             // the white-balance picker is waiting for a click on the picture
   cropping: null,                             // { box } while the crop tool is open
   checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
 }

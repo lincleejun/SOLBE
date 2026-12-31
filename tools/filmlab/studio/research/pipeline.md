@@ -72,6 +72,25 @@ LightCraft's memory stayed near 200 MB over 30 photos at 1800 px and reached 2.2
 
 The numbers above were measured before `filmlab` turned Apple's shadow bias off for DxO's linear DNGs (it kept the eagle's body from going to exact black). With it off the eagle's DNG renders flatter and greyer through this pipeline: recipe numbers, 1800 px, ΔE 5.9 and ΔL +5.3 against the accepted final; with Apple's default bias (`raw.shadowBias` 5) ΔE 3.0 and ΔL +1.0, but the body is exact black again and a subject mask has nothing to lift. Lowering the baseline for that file to +0.5 EV with the bias off gives ΔE 4.0, ΔL +1.8. Not settled here: it is a choice between a truer neutral and recoverable shadows for DxO files, and it belongs with the decode. The two ARW files are unchanged (ΔL +0.1 and −2.0 through the daemon). The side-by-side in `evidence/engine2-accepted-vs-filmlab.jpg` is the merged code.
 
+## White balance stays in the decoder (2026-12-31, tools builder)
+
+Asked: can LightCraft's white balance on the scene-light hand-off give what Apple's decoder gives, so that the slider is as fast as the other tools? Tolerance fixed before measuring: mean ΔE76 at most 1.0 and p95 at most 2.0 over the slider's useful range. Method: the decoder's result for a shift, against LightCraft's `wb` (custom temp and tint, searched for the best match per photo and per shift, so a formula can only do worse) on the as-shot hand-off; 1800 px renders compared at 600 px.
+
+| Decoder shift | Daylight bird DSC04434 | Shade portrait _DSC5380 | Sunset _DSC8809 |
+|---|---|---|---|
+| −1500 K | mean 2.74, p95 3.92, max 7.5 | 3.76, 4.08, 7.1 | 1.06, 1.50, 4.0 |
+| −500 K | 0.85, 1.09, 2.2 | 0.97, 1.39, 2.3 | 0.52, 0.90, 1.6 |
+| +500 K | 0.74, 1.01, 1.9 | 0.79, 0.99, 1.9 | 0.47, 0.90, 1.6 |
+| +1500 K | 1.61, 2.16, 7.5 | 1.90, 2.45, 4.2 | 0.71, 1.16, 3.5 |
+| tint −20 | 0.31, 0.77, 2.3 | 0.61, 1.16, 2.4 | 0.59, 1.46, 2.5 |
+| tint +20 | 0.36, 0.77, 2.4 | 0.76, 1.06, 3.0 | 0.61, 1.51, 2.1 |
+| +1000 K, tint +15 | 1.24, 1.58, 3.6 | 1.24, 1.54, 3.6 | 0.75, 1.30, 3.0 |
+
+- **No.** Small shifts pass, ±1500 K fails on two of three photos and +1000 K with tint fails on two. The best-matching LightCraft values also differ per photo (decoder tint −20 is LightCraft −19.5, −21 and −28.5), so no one formula maps the slider.
+- With a film the white balance has to stay before the film anyway, so a move would have covered only looks without one, and the same stored `wb.temp` would have rendered differently with and without a film.
+- Where the half second goes: a `solbe-film` run with a new white balance takes 0.46 s at 440 px, 0.52 s at 1800 px and 0.43 s at 64 px. It is the process start and the open of the RAW, not the pixels. A `solbe-film` that stays alive with the RAW open would make it fast without changing the picture; not built here.
+- The picker (`W`) asks the same decoder: `solbe-film in.ARW --neutral-at x,y` sets `CIRAWFilter.neutralLocation` at five points round the spot and reports the mean temperature and tint beside the as-shot ones. Picked spots come out within 1.5 to 6 levels of neutral in the default develop (four photos, also straightened by ±10°).
+
 ## Not measured, and known gaps
 
 - One camera body. Ricoh DNG, phone HEIC and other cameras were not compared against accepted finals.

@@ -245,6 +245,22 @@ def reference(a, L=None, size='lg', flat=False):
     return preview(a, dict(v=2, film=None, p={ANGLE: angle} if angle else {}), size)
 
 
+def neutral(a, x, y, angle=0):
+    """the white-balance shift (wb.temp, wb.tint) that makes the spot at x, y neutral; x, y are fractions of the picture as the page
+    shows it uncropped: trimmed, and straightened by angle. Apple's decoder works it out from the RAW, whatever the edit is."""
+    import math
+    src = Path(a['path']); m = json.loads(a['meta'] or '{}'); w, h = float(m.get('w') or 3), float(m.get('h') or 2); t = trim_of(src, m)
+    if src.suffix.lower() not in RAW: raise ValueError('白平衡只能在 RAW 上调')
+    if angle:           # undo the straighten: the frame shown is the largest one of the same shape inside the turned photo
+        r = -math.radians(angle); k = math.cos(abs(r)) + math.sin(abs(r)) * max(w / h, h / w); X, Y = (x - .5) * w / k, (y - .5) * h / k
+        x, y = .5 + (X * math.cos(r) + Y * math.sin(r)) / w, .5 + (Y * math.cos(r) - X * math.sin(r)) / h
+    x, y = (min(max((t + v * (n - 2 * t)) / n, 0), 1) for v, n in ((x, w), (y, h)))          # fractions of the untrimmed frame
+    r = subprocess.run([BIN, str(src), '--neutral-at', f'{x:.5f},{y:.5f}'], capture_output=True, text=True)
+    if r.returncode: raise RuntimeError((r.stderr or r.stdout).strip() or 'solbe-film 失败')
+    d = json.loads(r.stdout)
+    return {'wb.temp': clamp(ITEMS['wb.temp'], round(d['temp'] - d['asShotTemp'])), 'wb.tint': clamp(ITEMS['wb.tint'], round(d['tint'] - d['asShotTint']))}
+
+
 def prune(keep=8000):
     """slider drags leave a lot of one-off previews: keep the newest"""
     files = sorted((CACHE / 'previews').rglob('*.jpg'), key=lambda f: f.stat().st_mtime, reverse=True)
