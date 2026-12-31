@@ -690,7 +690,7 @@ def lightcraft():
     return e
 
 
-def legacy_render(src, dst, L):
+def legacy_render(src, dst, L, *more):
     """how a version 1 look was rendered before LightCraft came in, written out here so that a change in lab/ cannot move it"""
     patch = dict(params={}, raw={}, wb={}, finish={})
     for k, v in L['p'].items():
@@ -702,7 +702,7 @@ def legacy_render(src, dst, L):
             d[leaf] = v
     f = T.dir / 'legacy.json'; f.write_text(json.dumps({k: v for k, v in patch.items() if v}))
     film(src, '-o', dst, '--film', L['film'], *(['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']]), '--ev', L['ev'], '--film-mm', L['mm'],
-         '--params', f, *(['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
+         '--params', f, *(['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []), *more)
 
 
 def dev(p=None, **kw): return dict(v=2, film=None, p=p or {}, **kw)
@@ -1027,8 +1027,8 @@ def denoised_dng_becomes_the_source():
         ok(D['crop'] != L['crop'] and D['masks'][0]['center'] != L['masks'][0]['center'] and D['p'] == L['p'], f'the crop and the mask should have moved to the DNG\'s frame: {D}')
         after = shot(i, None); ok(before.w / before.h != after.w / after.h and 425 <= max(after.w, after.h) < 440, f'the picture before the edit should come from the trimmed DNG: {before.w}x{before.h} -> {after.w}x{after.h}')
         second, = export([i], long_edge=600); P1 = read_png(second); ok(second.name.startswith('DSC00176__develop'), f'an export should keep the photo\'s own name: {second.name}')
-        d1 = offset(P0, P1); ok(max(map(abs, d1)) <= 2, f'the same crop from the DNG lies {d1} px away from the one from the RAW (600 px wide)')
-        call('/api/edit', dict(ids=[i], look=L)); loose, = export([i], long_edge=600); d2 = offset(P0, read_png(loose)); ok(max(map(abs, d2)) >= 4, f'this pair cannot show a crop that was not moved: {d2}')
+        d1 = offset(P0, P1); ok(max(map(abs, d1)) <= 1, f'the same crop from the DNG lies {d1} px away from the one from the RAW (600 px wide)')
+        call('/api/edit', dict(ids=[i], look=L)); loose, = export([i], long_edge=600); d2 = offset(P0, read_png(loose)); ok(max(map(abs, d2)) >= 2, f'this pair cannot show a crop that was not moved: {d2}')
         call('/api/edit', dict(ids=[i], look=D)); ok('已经降噪过' in (call('/api/denoise', dict(ids=[i])) and job('denoise')['results'][str(i)]['why']), 'a photo with a DNG should not be denoised twice')
         back = call('/api/denoise', dict(ids=[i], use=False)); c = asset(i); E = c['edit']
         ok(c['dxo'] == dict(on=False) and c['key'] == a['key'] and all(abs(x - y) < 2e-5 for x, y in zip(E['crop'], L['crop'])) and all(abs(x - y) < 3e-4 for x, y in zip(E['masks'][0]['center'], L['masks'][0]['center'])), f'back on the original the edit should be what it was: {E}')
@@ -1036,6 +1036,30 @@ def denoised_dng_becomes_the_source():
         call('/api/denoise', dict(ids=[i], use=True)); ok(asset(i)['dxo'] == dict(on=True) and all(abs(x - y) < 2e-5 for x, y in zip(asset(i)['edit']['crop'], D['crop'])), 'switching to the DNG again should give the same crop again')
     finally: call('/api/project', dict(id=T.project))
     return f'{r["seconds"]} s for the stand-in and the registration; crop from the DNG {d1} px off, unmoved {d2} px'
+
+
+# ---- 10. the tonal baseline of a RAW without a film -------------------------------------------------
+
+@check
+def baseline_is_one_for_a_raw_and_its_dxo_dng_and_keeps_deep_shadows():
+    lightcraft(); dng = os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT)
+    if not Path(dng).is_file() or not Path(EAGLE).is_file(): raise Skip(f'needs {EAGLE} and its DxO DNG at {dng}')
+    try:
+        A = call('/api/import', dict(paths=[EAGLE, dng], new=True))['assets']; a = next(x['id'] for x in A if x['path'] == EAGLE); d = next(x['id'] for x in A if x['path'] == dng)
+        # a version 1 edit of a RAW is still solbe-film alone with the decoder as it was: the new baseline is only the hand-off to LightCraft
+        call('/api/edit', dict(ids=[a], look=look({'raw.colorNoiseReduction': .5, 'raw.luminanceNoiseReduction': .3, 'finish.contrast': 1.1}, ev=.3))); e = asset(a)['edit']
+        old = T.dir / 'shots' / 'v1raw.jpg'; legacy_render(EAGLE, old, e, '--long-edge', 440); ok('v' not in e and read_jpg(old).v == shot(a, e).v, 'a version 1 edit of a RAW no longer renders as solbe-film alone does')
+        call('/api/edit', dict(ids=[a], look=None))
+        def tones(p): c = p.crop(p.w // 4, p.h // 4, p.w // 2, p.h // 2); l = sorted(c.luma()); return mean(l), l[len(l) // 20]          # the middle of the frame: the two frames differ at the edges
+        (ma, sa), (md, sd) = tones(shot(a, dev())), tones(shot(d, dev()))
+        ok(abs(ma - md) < .02 and abs(sa - sd) < .02, f'the default develop of the RAW and of its DxO DNG should open alike: brightness {ma:.3f} and {md:.3f}, darkest 5% at {sa:.3f} and {sd:.3f}')
+        ok(.2 < ma < .45 and sa < .08, f'the default develop of this dark photo: brightness {ma:.3f}, darkest 5% at {sa:.3f}; it should be neither lifted to grey nor far from where it was')
+        l, t, r, b = EAGLE_BOX; res = []
+        for i in (a, d):                # the eagle's body, lifted three stops: the decoder's shadow bias left it exact black, with nothing for a mask to lift
+            p = shot(i, dev({'light.exposure': 3})); body = p.crop(int(l * p.w), int((t + b) / 2 * p.h), int((r - l) * p.w), int((b - t) / 2 * p.h)).luma(); res.append((mean(1 if v < .012 else 0 for v in body), mean(body)))
+        ok(all(k < .05 and m > .05 for k, m in res), f'lifted by 3 EV the darkest part should hold tone: share of black and brightness for the RAW and the DNG: {res}')
+    finally: call('/api/project', dict(id=T.project))
+    return f'RAW {ma:.3f}/{sa:.3f}, DxO {md:.3f}/{sd:.3f}; lifted: black {100 * res[0][0]:.1f}% and {100 * res[1][0]:.1f}%'
 
 
 # ---- last: removal ------------------------------------------------------------------------------

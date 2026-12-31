@@ -28,7 +28,10 @@ def problem(lc=LC):
     return None if CHECKED[key] else f'{lc} 不是 filmlab 的 LightCraft fork（里面没有 {FLAG}），用它显影 RAW 会不对，所以不用。{HOW}'
 
 
-BASE_EV = 0.75          # Apple's linear decode sits this far under where LightCraft's tone map expects it; fitted on three A7 IV files
+# The tonal baseline of a RAW without a film, measured on the owner's 24 photos against his neutral references (studio/research/pipeline.md):
+BASE_EV = 0.85          # Apple's linear decode sits this far under where LightCraft's tone map expects it
+TOE = 0.009             # the black point of the hand-off, as a soft toe (solbe-film --toe): what Apple's shadow bias takes from an ARW, without the cut to exact black
+DXO_EV = -0.1           # a DxO PureRAW DNG decodes 7% brighter than the RAW it was made from (median of 11 pairs, centre of the frame)
 SECTIONS = ('light', 'curve', 'color', 'treatment', 'mixer', 'bw_mix', 'grading', 'effects', 'detail', 'vignette')
 SEG_SIDE = 512          # grid of an object mask's matte, as LightCraft stores a segmentation
 
@@ -173,4 +176,4 @@ def info():
         except (OSError, subprocess.TimeoutExpired): pass
     return dict(film=dict(name='solbe-film', does='Apple 解码、胶片模拟、成片的裁切和编码', path=str(BIN), available=BIN.is_file(), built=built(BIN)),
                 develop=dict(name='LightCraft', does='不过胶片的显影和全部调整工具', path=str(LC), available=available(), version=version, built=built(LC), running=alive,
-                             pid=ENGINE.p.pid if alive else None, config=str(HOME / 'lightcraft'), base_ev=BASE_EV, missing=problem()))
+                             pid=ENGINE.p.pid if alive else None, config=str(HOME / 'lightcraft'), base_ev=BASE_EV, toe=TOE, dxo_ev=DXO_EV, missing=problem()))

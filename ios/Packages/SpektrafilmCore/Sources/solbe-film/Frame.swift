@@ -34,6 +34,21 @@ func finished(_ b: ImageBuffer, crop cropArg: String?, outLongEdge: Int?, border
     return bordered(out, percent: border)
 }
 
+/// --toe t: a black point for the hand-off that cuts nothing off. Brightness Y (the mean of the channels) becomes Y - t + t * exp(-Y / t):
+/// from about 3 t up that is Y - t, which is what the RAW decoder's shadow bias does to the whole picture, and below that the values
+/// are pressed together but stay apart and above zero, so a later lift still finds them (the bias leaves them negative: exact black
+/// at any exposure). The channels are scaled together, so a colour keeps its hue. Meant for a decode with the shadow bias at 0.
+func toed(_ b: ImageBuffer, _ toe: Double) -> ImageBuffer {
+    guard b.channels >= 3 else { return b }
+    var data = b.data
+    for i in stride(from: 0, to: data.count, by: b.channels) {
+        let y = (Double(data[i]) + Double(data[i + 1]) + Double(data[i + 2])) / 3
+        let k = y > 0 ? Float((y - toe + toe * exp(-y / toe)) / y) : 0
+        for c in 0..<3 { data[i + c] *= k }
+    }
+    return ImageBuffer(width: b.width, height: b.height, channels: b.channels, data: data)
+}
+
 /// --float: the linear picture as a 16-bit float TIFF in linear Display P3, values above 1 kept. This is how a decoded
 /// RAW is handed to another developer (LightCraft) as scene light; the integer formats would clip its highlights at 1.
 /// Half floats: 11 bits of mantissa at every brightness, and half the bytes of 32-bit (a 33 MP frame is 200 MB).
