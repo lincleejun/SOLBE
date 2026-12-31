@@ -13,7 +13,7 @@
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
     filmlab auto PHOTOS                       the AI picks a stock for each photo
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
-    filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first, exit code 1 when any has a problem
+    filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
     filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
     filmlab api GET|POST <path> [json]        anything else in the API
@@ -250,13 +250,15 @@ def main():
                 why = [f"{x['name']}：{x['text']}" for lv in ('bad', 'warn') for x in c['rules'] if x['level'] == lv]
                 print(f"{dict(bad='问题', warn='提醒', ok='通过', err='没查成')[c['level']]}  {c.get('name', c['id'])}" + ''.join('\n      ' + w for w in why or [c.get('say')] if w))
             print(r['note'], file=sys.stderr)
-        if any(c['level'] == 'bad' for c in r['checks']): sys.exit(1)
+        lv = {c['level'] for c in r['checks']}
+        if lv & {'bad', 'err'}: sys.exit(1 if 'bad' in lv else 2)                # 2: nothing wrong was found, but some photos could not be checked
     elif cmd == 'export':
         if not rest: die('export PHOTOS ...')
         ids = [a['id'] for a in pick(s, rest[0])]; body = dict(ids=ids)
         if not opt(rest, '--no-check', flag=True):                      # say so, never block: `filmlab check` is the gate for scripts
-            bad = [c for c in checks(ids)['checks'] if c['level'] == 'bad']
+            cs = checks(ids)['checks']; bad = [c for c in cs if c['level'] == 'bad']; err = [c for c in cs if c['level'] == 'err']
             if bad: print(f"{len(ids)} 张里有 {len(bad)} 张检查出问题，照样导出（filmlab check 看原因）：" + '、'.join(c['name'] for c in bad), file=sys.stderr)
+            if err: print(f"{len(err)} 张没查成，照样导出：{err[0]['say']}", file=sys.stderr)
         for k, key, cast in (('--format', 'format', str), ('--long-edge', 'long_edge', int), ('--quality', 'quality', float), ('--border', 'border', float), ('--out', 'out', str)):
             v = opt(rest, k)
             if v is not None: body[key] = cast(v)

@@ -448,6 +448,7 @@ def check_rules_on_made_up_frames():
     v, r, _ = levels(base * 1.04 + 2)
     ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('需要主体框' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
     v, _, m = levels((base - 135) * 1.6); ok(v['black'] == 'warn' and m['black'] > 40 and v['white'] == 'ok', f'a crushed frame: {v}, black {m["black"]}')
+    v, _, m = levels(np.where(base < 150, 13 + (base - 96) * .03, base)); ok(v['black'] == 'warn' and m['black'] < 1 and m['lost'] > 30, f'shadows blocked at paper black, above luma 2: {v}, black {m["black"]}, lost {m["lost"]}')
     v, _, m = levels(base * 2.2); ok(v['white'] == 'warn' and m['white'] > 40 and v['black'] == 'ok', f'a blown frame: {v}, white {m["white"]}')
     v, _, m = levels(base + np.array([0, 0, 60])); ok(v['cast'] == 'bad' and v['worst'] == 'bad', f'a strong blue cast: {v}, cast {m["cast"]}')
     v, _, m = levels(base * 1.3); ok(v['cast'] == 'ok', f'more of the same colour is not a cast: {v}, cast {m["cast"]}')
@@ -486,6 +487,10 @@ def check_api_and_cli():
     r = cli('export', 'chart*.png', '--format', 'png', '--out', str(T.out / 'checked'))           # it says so and exports anyway
     ok(r.returncode == 0 and '2 张里有 1 张检查出问题' in r.stderr and 'chart.png' in r.stderr and len(list((T.out / 'checked').glob('*.png'))) == 2, f'filmlab export with a problem: exit {r.returncode}\n{r.stdout}{r.stderr}')
     call('/api/edit', dict(ids=[a, b], look=None))
+    gone = T.dir / 'gone' / 'gone.png'; gone.parent.mkdir(); shutil.copy(T.fix / 'chart.png', gone)          # a photo whose file went away cannot be checked: that is not a pass
+    g = next(x['id'] for x in call('/api/import', dict(paths=[str(gone)]))['assets'] if x['name'] == 'gone.png'); call('/api/edit', dict(ids=[g], look=look())); gone.unlink()
+    r = cli('check', 'gone.png'); ok(r.returncode == 2 and r.stdout.startswith('没查成'), f'filmlab check on a photo that cannot be checked: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    call('/api/remove', dict(ids=[g]))
 
 
 # ---- last: removal ------------------------------------------------------------------------------

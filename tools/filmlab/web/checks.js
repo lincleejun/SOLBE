@@ -2,8 +2,9 @@
 import { $, api, byId, el, S } from './core.js'
 
 const key = (a, L) => a.key + '|' + JSON.stringify(L)
-const keep = (a, L, c) => S.checks[key(a, L)] = { level: c.level, why: (c.rules || []).filter(r => r.level === 'bad').map(r => r.name + '：' + r.text).join('\n') }
-export const problem = a => a.edit && S.checks[key(a, a.edit)] && S.checks[key(a, a.edit)].level === 'bad' ? S.checks[key(a, a.edit)].why : ''
+const keep = (a, L, c) => S.checks[key(a, L)] = { level: c.level, why: c.say || (c.rules || []).filter(r => r.level === 'bad').map(r => r.name + '：' + r.text).join('\n') }
+const why = lv => a => { const c = a.edit && S.checks[key(a, a.edit)]; return c && c.level === lv ? c.why || lv : '' }
+export const problem = why('bad'), unchecked = why('err')          // the reason, or '' when this photo's saved edit has no problem / was checked
 
 // verdicts for these photos' saved edits, eight at a time, one request after another; hit() is called when a batch finds a problem
 let chain = Promise.resolve()

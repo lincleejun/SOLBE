@@ -1,8 +1,9 @@
 """Checks: numbers on the rendered result against the same photo before film, and a verdict per rule.
 
-The colour, light and subject rules and their limits are the owner's, ported from fineart-retouch (measure.py,
-preference.md 一 to 三); the ones marked "ours" below have no owner feedback behind them and only ever warn.
-studio/calibrate_checks.py replays all of them on the 24 accepted finals of fast-24c: none is flagged.
+The light, colour density and subject rules and their limits are the owner's, ported from fineart-retouch (measure.py,
+preference.md 一 to 三). The cast rule keeps his limits but counts a change of hue only, so it is looser than his.
+The ones marked "ours" below have no owner feedback behind them and only ever warn.
+studio/calibrate_checks.py replays all of them on his fast-24c job: 0 of 24 accepted versions flagged, 8 of 23 dropped ones.
 They catch clear failures and miss taste: a pass does not mean the picture is good.
 Not here: horizon tilt (no line detector we trust; a wrong warning is worse than none) and skin (needs a face box)."""
 import hashlib, json
@@ -10,13 +11,13 @@ import hashlib, json
 from .looks import preview
 from .store import CACHE, asset
 
-VERSION = 3                                    # part of the cache key: raise it when a rule or a limit changes
+VERSION = 6                                    # part of the cache key: raise it when a rule or a limit changes
 NOTE = '机器只能拦明显的问题，判断不了好不好看；全部通过不等于这张好。'
 ORDER = dict(bad=0, err=1, warn=2, ok=3)       # worst first
 # owner's limits (preference.md 一.1, 二.4, 三.8; measure.py LIMITS and judge)
 LIMITS = dict(light_fail=.35, light_warn=.50, cast_fail=7, cast_warn=5, dense_warn=1.9, blue_warn=.20, sep_look=1.5, cut_sep=2.4, cut_light=.45, cut_fail=2.8, sub_hot=66,
-              # ours, warnings only: points of the frame newly crushed or blown, stops against the reference, noise in 8-bit levels, detail kept
-              black_warn=5, white_warn=2, noise_warn=4.5, noise_x=2, soft_warn=.5, sub_dark=-1)
+              # ours, warnings only: points of the frame newly crushed, blown, or blocked near black; noise in 8-bit levels; detail kept; stops the subject lost
+              black_warn=5, white_warn=2, lost_warn=2, noise_warn=4.5, noise_x=2, soft_warn=.5, sub_dark=-1)
 
 
 def lab(a, np):
@@ -30,6 +31,8 @@ def measure(O, R, box=None):
     """O: the photo before film, R: the result, two PIL images of the same part of the frame (the crop already applied);
     box: the subject as [left, top, right, bottom] in fractions of that part, or None.
     black, white = percent of pixels at luma <= 2 and >= 253, as the page's histogram counts them (0 is the reference's)
+    lost  = percent of the frame that is near black in the result (luma under 30) and kept under 40% of the texture the reference has there:
+            film on paper stops well above luma 2, so blocked shadows do not show in black
     stops = result against reference at the median, in stops; light = how bright the brightest 5% outside the subject stays (1 = unchanged)
     cast  = how far the mean colour outside the subject moved off its own hue, in Lab units; more or less of the same hue does not count
             (measure.py also counts more of the same hue; here the reference of a RAW is a flat decode, so every stock would fail)
@@ -52,7 +55,7 @@ def measure(O, R, box=None):
         bo, br = blocks(Lo), blocks(Lr); so = bo.std(1); mid = np.where((bo.mean(1) > 16) & (bo.mean(1) < 240))[0]      # clipped blocks have no noise to read
         if len(mid) >= 20:
             flat = mid[np.argsort(so[mid])[:max(len(mid) // 20, 4)]]; busy = np.argsort(so)[-max(len(so) // 20, 4):]
-            m |= dict(noise0=np.median(so[flat]), noise=np.median(br.std(1)[flat]), sharp=edges(Lr)[busy].mean() / max(edges(Lo)[busy].mean(), .1))
+            m |= dict(noise0=np.median(so[flat]), noise=np.median(br.std(1)[flat]), lost=((br.mean(1) < 30) & (so > 1.5) & (br.std(1) < .4 * so)).mean() * 100, sharp=edges(Lr)[busy].mean() / max(edges(Lo)[busy].mean(), .1))
     # 3. light and colour, on 600 px copies (measure.py)
     s = 600 / max(O.size); z = (max(1, round(O.width * s)), max(1, round(O.height * s)))
     O, R = (np.asarray(i.resize(z, Image.BOX), float) for i in (O, R))
@@ -76,8 +79,9 @@ def judge(m):
     """-> [{id, name, level: ok | warn | bad | na, text}]; text says what is wrong and what to try"""
     L = LIMITS; o = []; lv = lambda bad, warn: 'bad' if bad else 'warn' if warn else 'ok'
     add = lambda id, name, level, text: o.append(dict(id=id, name=name, level=level, text=text))
-    d = m['black'] - m['black0']
-    add('black', '死黑', lv(0, d > L['black_warn']), f"死黑占画面 {m['black']:.1f}%（过胶片前 {m['black0']:.1f}%）" + ('：暗部堵住了。把“阴影”往右提，或把对比、胶片反差降一点' if d > L['black_warn'] else ''))
+    lost = m.get('lost', 0); blocked = m['black'] - m['black0'] > L['black_warn'] or lost > L['lost_warn']
+    add('black', '暗部', lv(0, blocked), f"死黑占画面 {m['black']:.1f}%（过胶片前 {m['black0']:.1f}%）" + (f"，另有 {lost:.1f}% 压到接近全黑、原片在那里的纹理没了" if lost >= .5 else '')
+        + ('：暗部堵住了。把“阴影”往右提，或把对比、胶片反差降一点' if blocked else ''))
     d = m['white'] - m['white0']
     add('white', '高光溢出', lv(0, d > L['white_warn']), f"高光溢出占画面 {m['white']:.1f}%（过胶片前 {m['white0']:.1f}%）" + ('：亮部没层次了。加“压高光”，或把曝光降一点' if d > L['white_warn'] else ''))
     dim = m['med0'] > 8 and m['med'] < .45 * m['med0']; grey = m['sun0'] > 97 and m['sun'] < 91
