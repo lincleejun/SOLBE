@@ -74,7 +74,7 @@ The numbers above were measured before `filmlab` turned Apple's shadow bias off 
 
 ## White balance stays in the decoder (2026-12-31, tools builder)
 
-Asked: can LightCraft's white balance on the scene-light hand-off give what Apple's decoder gives, so that the slider is as fast as the other tools? Tolerance fixed before measuring: mean ΔE76 at most 1.0 and p95 at most 2.0 over the slider's useful range. Method: the decoder's result for a shift, against LightCraft's `wb` (custom temp and tint, searched for the best match per photo and per shift, so a formula can only do worse) on the as-shot hand-off; 1800 px renders compared at 600 px.
+Asked: can LightCraft's white balance on the scene-light hand-off give what Apple's decoder gives, so that the slider is as fast as the other tools? Tolerance: mean ΔE76 at most 1.0 and p95 at most 2.0 over the slider's useful range. Method: the decoder's result for a shift, against LightCraft's `wb` (custom temp and tint, searched for the best match per photo and per shift, so a formula can only do worse) on the as-shot hand-off; 1800 px renders compared at 600 px.
 
 | Decoder shift | Daylight bird DSC04434 | Shade portrait _DSC5380 | Sunset _DSC8809 |
 |---|---|---|---|

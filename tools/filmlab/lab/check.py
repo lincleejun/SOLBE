@@ -15,7 +15,7 @@ from . import engine
 from .looks import preview, reference
 from .store import CACHE, RAW, asset
 
-VERSION = 8                                    # part of the cache key: raise it when a rule or a limit changes
+VERSION = 9                                    # part of the cache key: raise it when a rule or a limit changes
 NOTE = '机器只能拦明显的问题，判断不了好不好看；全部通过不等于这张好。'
 ORDER = dict(bad=0, err=1, warn=2, ok=3)       # worst first
 # owner's limits (preference.md 一.1, 二.4, 三.8; measure.py LIMITS and judge)
@@ -49,6 +49,7 @@ def measure(O, R, box=None, film=False):
     black, white = percent of the picture piled up at its darkest and brightest tone (ends), as the page's histogram counts them (0 is the reference's)
     lost  = percent of the frame that is near black in the result (luma under 30) and kept under 40% of the texture the reference has there:
             what black misses: shadows that are dark but not at the very end
+    film  = 1 when the result went through a film (its white is the paper's, so the tone rule does not ask for a white sun)
     stops = result against reference at the median, in stops; light = how bright the brightest 5% outside the subject stays (1 = unchanged)
     cast  = colour added outside the subject, in Lab units: how far the mean colour moved, less of the same hue not counted (measure.py)
     dense = colour density against the reference; blue = share of the frame that turned blue
@@ -56,7 +57,7 @@ def measure(O, R, box=None, film=False):
     sub_* and sep (stops the subject gained over its surroundings) only with a box"""
     import numpy as np
     from PIL import Image
-    O, R = O.convert('RGB'), R.convert('RGB'); m = {}
+    O, R = O.convert('RGB'), R.convert('RGB'); m = dict(film=float(bool(film)))
     # 1. clipping, on a 240 px wide copy like the page's histogram
     for k, im in (('0', O), ('', R)):
         d = np.asarray(im.resize((240, max(1, round(240 * im.height / im.width))), Image.BILINEAR), float)
@@ -99,7 +100,8 @@ def judge(m, ref='默认显影'):
         + ('：暗部堵住了。把“阴影”往右提，或把对比、胶片反差降一点' if blocked else ''))
     d = m['white'] - m['white0']
     add('white', '高光', lv(0, d > L['white_warn']), f"高光没层次的部分占画面 {m['white']:.1f}%（{ref} {m['white0']:.1f}%）" + ('：亮部没层次了。把“高光”往左拉，或把曝光降一点' if d > L['white_warn'] else ''))
-    dim = m['med0'] > 8 and m['med'] < .45 * m['med0']; grey = m['sun0'] > 97 and m['sun'] < 91
+    # a film's white is the paper's or the scanner's (L 82 to 90 here), under the owner's 91: with a film a greyed sun cannot be told from that, so it is not asked
+    dim = m['med0'] > 8 and m['med'] < .45 * m['med0']; grey = not m.get('film') and m['sun0'] > 97 and m['sun'] < 91
     add('tone', '整体亮度', lv(0, dim or grey), f"比{ref}{'亮' if m['stops'] >= 0 else '暗'}了 {abs(m['stops']):.1f} 档"
         + ('：暗了很多。不是有意做低调，就把曝光加上去' if dim else '') + ('；最亮处变灰了（太阳、反光应该是白的），把“高光”往回收' if grey else ''))
     if m['p95_0'] <= 25: add('light', '周围有光', 'na', f'{ref}本身几乎全黑（夜景、极暗光），这条不适用，请看图判断')

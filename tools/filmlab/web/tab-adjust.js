@@ -40,9 +40,10 @@ export function drawAdjust() {
     const val = i.path === 'ev' || i.path === 'mm' ? S.L[i.path] : (i.path in S.L.p ? S.L.p[i.path] : S.defs[i.path]), def = S.defs[i.path]
     return { i, val, def, changed: !eq(val, def), set: v => edit(() => apply(i, v)), keep: shows(i, S.L) && val != null && (!q || (i.label + ' ' + g.group).toLowerCase().includes(q)) && (!only || !eq(val, def)) }
   }).filter(r => r.keep) })).filter(x => x.rows.length), used = groups.some(x => x.rows.some(r => r.changed))
+  const start = Math.max(0, groups.findIndex(x => x.rows.some(r => r.i.when === 'v2')))          // nothing in use yet: the first group of develop tools
   for (const [n, { g, rows }] of groups.entries()) {
-    // a photo opened: the groups in use are open, the rest closed (the first one when nothing is in use); afterwards as the photographer left them
-    const d = el('details', { open: q || only ? true : fresh ? (used ? rows.some(r => r.changed) : n === 0) : open.has(g.group) }); d.dataset.g = g.group
+    // a photo opened: the groups in use are open, the rest closed (the first develop group when nothing is in use); afterwards as the photographer left them
+    const d = el('details', { open: q || only ? true : fresh ? (used ? rows.some(r => r.changed) : n === start) : open.has(g.group) }); d.dataset.g = g.group
     d.append(el('summary', { textContent: g.group + (rows.some(r => r.changed) ? ' •' : '') }))
     const curves = rows.filter(r => r.i.kind === 'curve'), cells = rows.filter(r => r.i.row), zones = cells.filter(r => r.i.wheel)
     if (curves.length) d.append(curveEditor(curves))
