@@ -1,0 +1,41 @@
+// 一键出图: the button in the selection bar, its progress, and the report panel (the photos that need a look first).
+import { $, byId, call, el, img, S, toast, viewBox } from './core.js'
+import { drawLib } from './library.js'
+import { open } from './develop.js'
+
+// the batch runs in the daemon; every finished photo moves the state's rev, so the event stream in main.js redraws the library and this panel
+export async function oneclick(ids) {
+  if (!ids.length) return
+  try { await call('/api/auto', { ids, ratio: $('#autoRatio').value }) } catch (e) { return }
+  $('#autoPanel').hidden = false; drawLib()
+}
+const rows = () => {            // the running or last batch in the order it reports (failed, to look at, done); else what the daemon kept about earlier ones
+  const j = S.st.job.auto; if (j) return j.items.filter(x => byId(x.id))
+  const order = { failed: 0, look: 1, done: 2 }
+  return Object.entries(S.st.auto).map(([id, r]) => ({ ...r, id: +id })).filter(x => byId(x.id) && byId(x.id).path === x.path).sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name))
+}
+export function drawAuto() {
+  const j = S.st.job.auto, busy = j && j.running, list = rows(), open_ = x => x.state !== 'done' && (busy || x.state === 'failed' || S.st.auto[x.id]), look = list.filter(open_).length, t = $('#autoToggle'), box = $('#autoPanel')
+  t.hidden = !list.length && !busy; t.textContent = busy ? `一键出图 ${j.done}/${j.total}…` : `出图报告${look ? `（${look} 张要看）` : ''}`
+  const b = $('#selbar [data-act="oneclick"]'); b.disabled = !!busy; b.textContent = busy ? `出图中 ${j.done}/${j.total}` : '一键出图'
+  if (box.hidden) return
+  const undoable = list.filter(x => S.st.auto[x.id]).map(x => x.id)
+  const act = (text, fn, title) => { const k = el('button', { className: 'btn', textContent: text, title: title || '' }); k.onclick = fn; return k }
+  box.replaceChildren(el('h3', { textContent: '一键出图' }),
+    el('p', { className: 'say dim', textContent: busy ? `正在出图：${j.done}/${j.total}，做完一张这里多一行` : j ? j.say : `${list.length} 张出过图，${look} 张需要你看一眼` }),
+    el('div', { className: 'acts' },
+      look ? act(`选中要看的 ${look} 张`, () => { S.sel = new Set(list.filter(open_).map(x => x.id)); drawLib() }) : null,
+      undoable.length && !busy ? act('全部撤销', () => undo(undoable), '每张回到一键出图之前的样子') : null,
+      act('关闭', () => { box.hidden = true })),
+    ...list.map(x => {
+      const a = byId(x.id), kept = S.st.auto[x.id], pic = el('img', { src: img(a.id, a.edit), loading: 'lazy', alt: x.name }); pic.style.objectViewBox = viewBox(a.edit && a.edit.crop)
+      const it = el('div', { className: 'it ' + x.state, title: '单击在图库里选中，双击打开修图' }, pic, el('div', {}, el('b', { textContent: x.name }),
+        ...(x.why || []).map(w => el('p', { className: 'why', textContent: w })), el('p', { className: 'dim', textContent: x.line || '' }),
+        busy || x.state === 'failed' ? null : !kept ? el('p', { className: 'dim', textContent: '（已撤销）' }) : JSON.stringify(kept.look) !== JSON.stringify(a.edit) ? el('p', { className: 'dim', textContent: '（之后改过）' }) : null))
+      it.onclick = () => { S.sel = new Set([x.id]); S.cur = S.anchor = x.id; drawLib(); const c = $(`.cell[data-id="${x.id}"]`); if (c) c.scrollIntoView({ block: 'nearest' }) }
+      it.ondblclick = () => open(x.id)
+      return it
+    }))
+}
+async function undo(ids) { const s = await call('/api/auto/undo', { ids }); toast(`还原了 ${s.undone} 张` + (s.changed ? `，${s.changed} 张之后改过，没有动` : '')); drawLib() }
+$('#autoToggle').onclick = () => { $('#autoPanel').hidden = !$('#autoPanel').hidden; drawAuto() }

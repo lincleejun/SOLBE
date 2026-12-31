@@ -14,7 +14,7 @@ SIZES = {'sm': 440, 'lg': 1800, 'full': None}
 lock = threading.RLock()
 gpu = threading.Semaphore(4)            # solbe-film processes at once
 busy = {}                               # cache file -> Lock, so one image is rendered once
-JOB = dict(export=None, ai=None)        # background work the page polls
+JOB = dict(export=None, ai=None, auto=None)      # background work the page follows
 FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0, 0], [0]          # RENDERS: previews made, stage 1 pictures made
 
 

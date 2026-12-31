@@ -4,6 +4,7 @@ import { drawStrip, open } from './develop.js'
 import { chatVisible, drawChat, pollAI } from './tab-ai.js'
 import { browse } from './dialogs.js'
 import { ensure, problem } from './checks.js'
+import { drawAuto, oneclick } from './auto.js'
 
 export function shown() {
   const r = +$('#fRating').value, f = $('#fFlag').value, e = $('#fEdit').value, q = $('#fText').value.trim().toLowerCase(), s = $('#fSort').value
@@ -36,7 +37,7 @@ export function drawLib() {
   }
   const bad = S.st.assets.filter(problem).length
   $('#count').textContent = `${list.length} / ${S.st.assets.length} 张 · 已修 ${S.st.assets.filter(a => a.edit).length}` + (bad ? ` · 有问题 ${bad}` : '')
-  drawSel(); ensure(S.st.assets, () => S.view === 'lib' && drawLib())
+  drawSel(); drawAuto(); ensure(S.st.assets, () => S.view === 'lib' && drawLib())
 }
 export function drawSel() {
   for (const c of $$('.cell')) c.classList.toggle('sel', S.sel.has(+c.dataset.id))
@@ -60,6 +61,7 @@ $('#selbar').onclick = async e => {
   if (act === 'clear') await call('/api/edit', { ids, look: null })
   if (act === 'pick' || act === 'rej') await call('/api/rate', { ids, flag: act === 'pick' ? 1 : -1 })
   if (act === 'remove') { await call('/api/remove', { ids }); S.sel.clear() }
+  if (act === 'oneclick') return oneclick(ids)
   if (act === 'auto') { await call('/api/ai/auto', { ids }); return pollAI() }
   if (act === 'match') return browse('ref')
   drawLib()

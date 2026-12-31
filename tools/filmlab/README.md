@@ -16,6 +16,7 @@ tools/filmlab/
                   export.py   batch export            match.py   追色
                   check.py    检查: the result measured against the photo before film, a verdict per rule
                   ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
+                  auto.py     一键出图: rules from the accepted work, crop, level, check, report
   filmlab         command line client
   selftest.py     the checks behind `filmlab selftest`
   web/            web client, served by the daemon at /: plain ES modules, no build step
@@ -25,6 +26,7 @@ tools/filmlab/
                   stage.js    the picture: zoom, pan, compare, histogram      crop.js
                   tabs.js     tab-films.js (风格)  tab-adjust.js (调整, from the daemon's schema)  tab-masks.js (蒙版)  tab-ai.js (AI, chat)
                   dialogs.js  projects, folder browser, export       keys.js  keyboard       checks.js  检查
+                  auto.js     一键出图: the button, progress, the report panel
 ```
 
 ```sh
@@ -61,7 +63,7 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 
 ## Web page
 
-**图库.** 导入 opens a folder browser: jump to a volume, click down into folders or type a path, then import the folder, or click photos (shift-click for a run) to import only those. Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating. `0`–`5` rate, `P` keep, `X` reject, `U` unflag. With a selection: paste an effect, apply a preset, 追色, AI 定片, clear, export. Double-click or Enter opens a photo in 修图.
+**图库.** 导入 opens a folder browser: jump to a volume, click down into folders or type a path, then import the folder, or click photos (shift-click for a run) to import only those. Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating. `0`–`5` rate, `P` keep, `X` reject, `U` unflag. With a selection: 一键出图, paste an effect, apply a preset, 追色, AI 定片, clear, export. Double-click or Enter opens a photo in 修图.
 
 **修图.**
 - 风格: your presets, the built-in starting points (the first three use no film), a card for no film and all 20 stocks, each rendered on this photo as a card. Name and save the current effect at the top; 追色 fits a stock (or none) and the develop tools to a reference picture.
@@ -72,6 +74,8 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 - 对比 shows a line with a round handle to drag; hold Space to see only the photo before your edit: the default develop without a film.
 - 裁切 (`C`): drag the box and handles, pick a ratio, straighten with the slider, Enter to apply. The crop is applied to the finished image, so it never changes metering, colour balance or grain.
 - ⌘Z undo, ⌘C / ⌘V copy and paste an effect (without the crop). Edits save themselves. A pasted effect and a preset carry the masks that find their own place on each photo (subject, person, background without a pick point, sky, brightness range); a picked subject, a gradient or ellipse placed by hand and a matte file stay with their photo, and a sky has to pass its confidence again on the next one.
+
+**一键出图.** Select the keepers, pick the ratio beside the button (3:2 unless you say otherwise; a vertical photo gets the inverse), click. For each photo, with no questions and no model: the subject is found (`filmlab-matte`), the photo is taken as 鸟兽, 人物 or 风光, a few tools are set from measurements of the default develop the way the owner's accepted batch did it (the shared base, the recipe of its kind, highlights from the histogram, a dim frame raised, a subject mask and quieter surroundings), it is cropped round the subject and levelled only when a straight horizon is found, the checks run, a photo with a warning gets one second try, and what still warns is listed under 需要你看一眼 with the reason. Progress shows on the button and in the panel (出图报告, top right of the grid), which lists the photos to look at first and what was done to each in one line; click a line to select the photo, double-click to open it. Everything it did is an ordinary edit. 全部撤销 in the panel, or ⌘Z right after opening a photo in 修图, brings back what the photo had before; a photo you changed by hand since is left as it is. Film is not part of it; `filmlab auto --style <preset>` lays a preset over the result. The rules, where each number came from, and how close it gets to the accepted finals are in `studio/research/oneclick.md`.
 
 **检查.** Each edited photo is measured against the same photo before film, inside its crop: crushed blacks and blown highlights (counted as the histogram counts them), shadows pressed to near black that lost the texture they had (film on paper never reaches the histogram's black), overall brightness, whether the frame fell to black, colour cast, colour density, noise and grain in the flattest area, and detail kept (a relative number, not a verdict on focus). Subject brightness and 抠图感 take the subject's box from the photo's own subject, person or background mask, or else from what `filmlab-matte` finds by itself; they stay unchecked only when no subject is found. The limits for light, colour density and subject are the owner's (`fineart-retouch`); the cast rule uses his limits on a narrower measure (see limits below); clipping, blocked shadows, noise and detail are ours and only warn. `studio/calibrate_checks.py` replays them on his fast-24c job: none of the 24 accepted versions is flagged, 8 of the 23 dropped ones are. 机器只能拦明显的问题: a pass does not mean the photo is good. In 图库 a photo with a problem carries 有问题 (hover for the reason) and 效果 → 有问题 filters them. The export dialog says how many of the chosen photos have a problem and exports anyway if you say so. Not checked: a tilted horizon, skin.
 
@@ -96,6 +100,8 @@ filmlab mask DSC00176.ARW list            # then: remove N | clear | set N --set
 filmlab matte DSC00176.ARW                # what filmlab-matte finds: instances, boxes, warnings (subject, person or sky)
 filmlab knobs                             # every path --set takes
 filmlab match keep --ref ~/Desktop/reference.jpg
+filmlab auto keep --ratio 16:9 --export ~/Desktop/out      # 一键出图; finished ones in the folder, the ones to look at under 需要看一眼; --undo takes it back
+filmlab auto keep --stock                                  # the AI picks a film stock for each photo (what `filmlab auto` used to do)
 filmlab ai "把有鸟的照片标成留用"
 filmlab check edited && filmlab export edited --long-edge 3000 --border 4 --out ~/Desktop/out    # check exits 1 when a photo has a problem, 2 when one could not be checked
 filmlab daemon status
@@ -171,4 +177,5 @@ A look (the stored edit, one small JSON per photo), version 2:
 - Apple's decoder subtracts a "shadow bias" (0.3% of white on Sony ARW, 0.5% on DNG) before exposure. For a linear DNG with zero black (DxO) it is turned off, or the deepest shadows are exact black at any exposure; other RAW files keep Apple's default. `--params {"raw": {"shadowBias": 0}}` sets it by hand.
 - The vignette is centred on the whole frame, not on the crop.
 - Masks. A mask's exposure is applied by LightCraft before its tone map: on scene light without a film, on the film's finished picture with one. With a film it is a dodge on the print, so grain inside the mask grows with the lift (Portra 400 at 135 on the eagle's head: +7% at +0.25 stops, +15% at +0.5, +30% at +1, the sky beside it unchanged); nothing lifts a masked area before the film yet. Through a mask `blacks` and `shadows` are weak on a finished picture (a JPEG, or after a film). A subject's matte takes twigs in front of the bird with it and can drop a dark tail; the sky is a heuristic. With several subjects chosen (`all`) the one 1024 px patch covers them all, so each outline is coarser. Linear and radial masks are placed by one drag and placed again by another: there are no handles on the picture. A mask's order in the list does not matter; their adjustments add up.
+- 一键出图 does not know which way a subject faces (it centres it), does not see a subject Vision misses (a third bird can be cut by the crop), finds a horizon only when the sky's lower edge is one straight line (one of the five accepted photos that were levelled), does not denoise with DxO yet (LightCraft's noise reduction from ISO 1600), and never makes a photo black and white or high-key. A subject that is a black shape is flagged, not rescued.
 - Not here: portrait retouching, sky replacement, generative fill, spot removal, tethered shooting.

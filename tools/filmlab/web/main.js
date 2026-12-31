@@ -11,6 +11,7 @@ import './tab-films.js'
 import './tab-adjust.js'
 import './tab-masks.js'
 import './keys.js'
+import './auto.js'
 
 call('/api/state').then(() => { setView('lib'); if (S.st.job.export && S.st.job.export.running) pollExport(); if (S.st.job.ai && S.st.job.ai.running) pollAI() })
 addEventListener('beforeunload', flush)
