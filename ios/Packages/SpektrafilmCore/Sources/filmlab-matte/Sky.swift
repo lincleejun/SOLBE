@@ -31,12 +31,15 @@ func sky(_ image: CGImage, _ rgbx: [UInt8]) -> Found {
     // The threshold follows the texture of the top band, so a grainy or cloudy sky still counts as smooth.
     var top = Array(T[0..<(max(h / 20, 4) * w)]); top.sort()
     let quiet = top[top.count * 3 / 4], limit = min(max(4 * quiet, 0.006), 0.02)
-    // ---- smooth, and not next to an edge (closes gaps under 5 px) ----
-    let k = 2
-    var open = [Bool](repeating: false, count: n), wide = [Bool](repeating: false, count: n)
+    // ---- smooth, and not much darker than the sky at the top ----
+    var open = [Bool](repeating: false, count: n)
     for i in 0..<n { open[i] = T[i] < limit }
-    // Slow edges as well: an out-of-focus hill or a ridge in haze has no sharp edge, but its tone still changes
-    // faster than a sky does. Looked for on 8 px blocks; and nothing much darker than the sky at the top is sky.
+    var topY = [Float](); for i in 0..<(max(h / 20, 4) * w) where open[i] { topY.append(S[i]) }
+    topY.sort(); let floorY = topY.isEmpty ? 0 : 0.5 * topY[topY.count / 2] - 0.02
+    for i in 0..<n where S[i] < floorY { open[i] = false }
+    // Slow edges: an out-of-focus hill or a ridge in haze has no sharp edge, but its tone changes faster than a sky
+    // does. Looked for on 8 px blocks. They do not bound the matte (a sun's glow has them too, and a matte edge in
+    // the middle of a plain sky shows as a line); they only measure how much of the matte hangs on such a joint.
     let c = 8, cw = (w + c - 1) / c, ch = (h + c - 1) / c
     var C = [Float](repeating: 0, count: cw * ch), N = [Float](repeating: 0, count: cw * ch)
     for y in 0..<h { for x in 0..<w { C[(y / c) * cw + x / c] += S[y * w + x]; N[(y / c) * cw + x / c] += 1 } }
@@ -48,22 +51,28 @@ func sky(_ image: CGImage, _ rgbx: [UInt8]) -> Found {
     } }
     var topSlow = Array(slow[0..<(max(ch / 20, 1) * cw)]); topSlow.sort()
     let slowLimit = min(max(4 * topSlow[topSlow.count * 3 / 4], 0.0012), 0.004)
-    var topY = [Float](); for i in 0..<(max(h / 20, 4) * w) where open[i] { topY.append(S[i]) }
-    topY.sort(); let floorY = topY.isEmpty ? 0 : 0.5 * topY[topY.count / 2] - 0.02
-    for y in 0..<h { for x in 0..<w where slow[(y / c) * cw + x / c] >= slowLimit || S[y * w + x] < floorY { open[y * w + x] = false } }
-    var rowOK = [Bool](repeating: false, count: n)
-    for y in 0..<h { for x in 0..<w { var ok = true; for d in -k...k where ok { let xx = min(max(x + d, 0), w - 1); ok = open[y * w + xx] }; rowOK[y * w + x] = ok } }
-    for y in 0..<h { for x in 0..<w { var ok = true; for d in -k...k where ok { let yy = min(max(y + d, 0), h - 1); ok = rowOK[yy * w + x] }; wide[y * w + x] = ok } }
-    // ---- flood from the top edge ----
-    var skyMask = [Bool](repeating: false, count: n), stack = [Int]()
-    for x in 0..<w where wide[x] { skyMask[x] = true; stack.append(x) }
-    let seeded = stack.count
-    while let p = stack.popLast() {
-        let x = p % w
-        for q in [p - w, p + w, x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1] where q >= 0 && q < n && wide[q] && !skyMask[q] { skyMask[q] = true; stack.append(q) }
+    var steady = open
+    for y in 0..<h { for x in 0..<w where slow[(y / c) * cw + x / c] >= slowLimit { steady[y * w + x] = false } }
+    // ---- flood from the top edge, through pixels with nothing closed within 2 px (so gaps under 5 px stay shut) ----
+    let k = 2
+    var stack = [Int]()
+    func flood(_ open: [Bool]) -> (mask: [Bool], seeded: Int, area: Int) {
+        var rowOK = [Bool](repeating: false, count: n), wide = rowOK, mask = rowOK
+        for y in 0..<h { for x in 0..<w { var ok = true; for d in -k...k where ok { let xx = min(max(x + d, 0), w - 1); ok = open[y * w + xx] }; rowOK[y * w + x] = ok } }
+        for y in 0..<h { for x in 0..<w { var ok = true; for d in -k...k where ok { let yy = min(max(y + d, 0), h - 1); ok = rowOK[yy * w + x] }; wide[y * w + x] = ok } }
+        for x in 0..<w where wide[x] { mask[x] = true; stack.append(x) }
+        let seeded = stack.count; var area = 0
+        while let p = stack.popLast() {
+            area += 1; let x = p % w
+            for q in [p - w, p + w, x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1] where q >= 0 && q < n && wide[q] && !mask[q] { mask[q] = true; stack.append(q) }
+        }
+        return (mask, seeded, area)
     }
-    // Back out to the true edge. The flood stopped up to 24 px short of it (the 8 px blocks, the 5 px gap rule, the
-    // smoothing); a pixel joins while its own colour still matches the smoothed sky colour it was reached from.
+    let whole = timed("sky") { flood(open) }, core = timed("sky") { flood(steady) }
+    var skyMask = whole.mask
+    let seeded = whole.seeded, steadyShare = Double(core.area) / Double(max(whole.area, 1))
+    // Back out to the true edge: the flood stopped a few px short of it (the gap rule, the smoothing). A pixel joins
+    // while its own colour still matches the smoothed sky colour it was reached from.
     var ref = [Int32](repeating: -1, count: n), rim = [Int]()
     for i in 0..<n where skyMask[i] { ref[i] = Int32(i) }
     func matches(_ q: Int, _ r: Int) -> Bool {
@@ -72,7 +81,7 @@ func sky(_ image: CGImage, _ rgbx: [UInt8]) -> Found {
         return true
     }
     for y in 0..<h { for x in 0..<w { let i = y * w + x; if skyMask[i] && ((x > 0 && !skyMask[i - 1]) || (x < w - 1 && !skyMask[i + 1]) || (y > 0 && !skyMask[i - w]) || (y < h - 1 && !skyMask[i + w])) { rim.append(i) } } }
-    for _ in 0..<24 {
+    for _ in 0..<8 {
         var next = [Int]()
         for p in rim {
             let x = p % w
@@ -80,6 +89,9 @@ func sky(_ image: CGImage, _ rgbx: [UInt8]) -> Found {
         }
         rim = next
     }
+    // One more pixel regardless: the pixel on the edge is half sky, and left out it shows as a bright line.
+    let before = skyMask
+    for y in 0..<h { for x in 0..<w { let i = y * w + x; if !before[i] && ((x > 0 && before[i - 1]) || (x < w - 1 && before[i + 1]) || (y > 0 && before[i - w]) || (y < h - 1 && before[i + w])) { skyMask[i] = true } } }
     // ---- fill what the sky encloses: anything not reachable from the left, right or bottom edge ----
     var outside = [Bool](repeating: false, count: n)
     func seed(_ i: Int) { if !skyMask[i] && !outside[i] { outside[i] = true; stack.append(i) } }
@@ -106,13 +118,14 @@ func sky(_ image: CGImage, _ rgbx: [UInt8]) -> Found {
         if abs(above - below) / 10 < 0.05 { weak += 1 }
     }
     let topShare = Double(seeded) / Double(w), weakShare = columns == 0 ? 1 : Double(weak) / Double(columns), cover = Double(area) / Double(n)
-    var confidence = (1 - weakShare) * min(1, topShare / 0.5)
+    var confidence = (1 - weakShare) * min(1, topShare / 0.5) * min(1, steadyShare / 0.9)
+    if steadyShare < 0.8 { found.warnings.append("low confidence sky: \(Int(((1 - steadyShare) * 100).rounded()))% of it is joined on through a soft change of tone, with no edge between; haze on distant ridges, water under a lost horizon or an out-of-focus background") }
     if weakShare > 0.15 { found.warnings.append("low confidence sky: \(Int((weakShare * 100).rounded()))% of its lower boundary has little contrast; haze, water or a blurred background may be included, or sky under clouds left out") }
     if topShare < 0.5 { found.warnings.append("low confidence sky: it reaches only \(Int((topShare * 100).rounded()))% of the top edge; sky behind branches or under clouds is left out") }
     if cover > 0.85 { confidence *= 0.3; found.warnings.append("low confidence sky: \(Int((cover * 100).rounded()))% of the frame is smooth; this is probably an out-of-focus background, not a sky") }
     found.confidence = confidence
-    found.extra["confidence_means"] = "share of the sky's lower boundary with a clear tone step, scaled down when it misses half the top edge or fills the frame; it cannot tell blurred water, a plain wall or haze from sky"
-    found.extra["sky"] = ["top_edge_share": r4(topShare), "weak_boundary_share": r4(weakShare), "edges_inside_share": r4(Double(edges) / Double(max(area, 1))), "edge_limit": r4(Double(limit)), "slow_edge_limit": r4(Double(slowLimit))]
+    found.extra["confidence_means"] = "share of the sky's lower boundary with a clear tone step, scaled down when part of it hangs on a soft change of tone, when it misses half the top edge or when it fills the frame; a smooth wall or blurred water that reaches the top edge still passes for sky"
+    found.extra["sky"] = ["top_edge_share": r4(topShare), "weak_boundary_share": r4(weakShare), "steady_share": r4(steadyShare), "edges_inside_share": r4(Double(edges) / Double(max(area, 1))), "edge_limit": r4(Double(limit)), "slow_edge_limit": r4(Double(slowLimit))]
 
     let data = Data(v)
     var matte = CIImage(bitmapData: data, bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)
