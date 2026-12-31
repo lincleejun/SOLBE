@@ -120,3 +120,11 @@ dialog h3{margin:0 0 12px;font-size:15px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#2a1712;border:1px solid var(--amber);color:#ffd9cc;padding:9px 14px;border-radius:7px;max-width:76vw;z-index:9}
 kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
 @media (max-width:1100px){#dev{grid-template-columns:90px minmax(0,1fr) 300px}.grid2{grid-template-columns:1fr 1fr}}
+/* checks */
+.cell .prob{left:auto;right:6px}
+#checks{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;padding:5px 12px;border-bottom:1px solid var(--line);font-size:12.5px}
+#checks:empty{display:none}
+.ck summary{display:inline-block;color:inherit;font:inherit;letter-spacing:0;cursor:pointer;list-style:none;padding:0 8px;border:1px solid currentColor;border-radius:10px;white-space:nowrap}
+.ck.bad{color:var(--bad)}.ck.warn{color:var(--amber)}.ck.na{color:var(--dim)}
+.ck[open]{flex-basis:100%}
+.ck p{margin:4px 0 2px;color:var(--text);white-space:pre-line}

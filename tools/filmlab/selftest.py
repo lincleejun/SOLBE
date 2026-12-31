@@ -209,7 +209,7 @@ def page_files_are_served():
 @check
 def describe_and_state():
     d = call('/api/describe'); s = call('/api/state')
-    ok(len(d['endpoints']) >= 15 and d['schema'] == s['schema'], 'describe and state disagree on the schema')
+    ok(len(d['endpoints']) >= 16 and any(e['path'].startswith('/api/check') for e in d['endpoints']) and d['schema'] == s['schema'], 'describe and state disagree on the schema, or an endpoint is missing')
     ok(len(s['films']) == 20 and len(s['papers']) == 8 and len(s['builtins']) >= 10 and not s['projects'], f'fresh state is off: {len(s["films"])} films, {len(s["papers"])} papers, projects {s["projects"]}')
     paths = [i['path'] for g in s['schema'] for i in g['items']]
     ok(len(paths) == len(set(paths)) and {'ev', 'mm', 'wb.temp', 'finish.shadows', 'finish.angle'} <= set(paths), 'schema paths are missing or doubled')
@@ -432,6 +432,60 @@ def colour_matching_gets_closer():
     ok(asset(a)['edit'], 'match did not leave an edit on the photo'); ok(call('/api/state')['chat'][-1]['text'] == j['say'], 'the result is not in the conversation')
     call('/api/match', dict(ids=[a], ref=str(T.dir / 'none.jpg'))); ok('找不到参考图' in ' '.join(job('ai')['failed']), 'a missing reference was not reported')
     return f'distance {before} -> {after}'
+
+
+# ---- 6. checks ----------------------------------------------------------------------------------
+
+@check
+def check_rules_on_made_up_frames():
+    try: import numpy as np; from PIL import Image
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    sys.path.insert(0, str(HERE)); from lab.check import judge, measure, worst
+    y, x = np.mgrid[:240, :360]; rng = np.random.default_rng(1)            # a sky that fades down to a textured, greenish ground
+    base = np.where(y[..., None] < 120, 200 - y[..., None] * .5 + np.array([-10, 0, 14]), np.array([96, 110, 70]) + rng.normal(0, 14, (240, 360, 1))).clip(0, 255)
+    pic = lambda a: Image.fromarray(a.clip(0, 255).astype('uint8')); O = pic(base)
+    def levels(a, box=None): m = measure(O, pic(a), box); r = judge(m); return {**{k['id']: k['level'] for k in r}, 'worst': worst(r)}, r, m
+    v, r, _ = levels(base * 1.04 + 2)
+    ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('需要主体框' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
+    v, _, m = levels((base - 135) * 1.6); ok(v['black'] == 'warn' and m['black'] > 40 and v['white'] == 'ok', f'a crushed frame: {v}, black {m["black"]}')
+    v, _, m = levels(base * 2.2); ok(v['white'] == 'warn' and m['white'] > 40 and v['black'] == 'ok', f'a blown frame: {v}, white {m["white"]}')
+    v, _, m = levels(base + np.array([0, 0, 60])); ok(v['cast'] == 'bad' and v['worst'] == 'bad', f'a strong blue cast: {v}, cast {m["cast"]}')
+    v, _, m = levels(base * 1.3); ok(v['cast'] == 'ok', f'more of the same colour is not a cast: {v}, cast {m["cast"]}')
+    v, _, m = levels(base * .2); ok(v['light'] == 'bad', f'a frame that fell to black: {v}, light {m["light"]}')
+    v, _, m = levels(base + rng.normal(0, 16, base.shape[:2] + (1,))); ok(v['noise'] == 'warn' and v['sharp'] == 'ok', f'a noisy frame: {v}, noise {m["noise"]}')
+    v, _, m = levels(np.asarray(O.resize((90, 60)).resize((360, 240)), float)); ok(v['sharp'] == 'warn', f'a soft frame: {v}, sharp {m["sharp"]}')
+    box = [.4, .55, .6, .9]; lit = base.copy(); lit[132:216, 144:216] *= 8                   # the subject lifted three stops, nothing else
+    v, _, m = levels(lit, box); ok(v['cutout'] == 'bad' and abs(m['sep'] - 3) < .4, f'a subject lifted three stops: {v}, sep {m.get("sep")}')
+    v, _, m = levels(base * 1.04, box); ok(v['cutout'] == v['subject'] == 'ok' and v['worst'] == 'ok', f'a clean frame with a subject box: {v}')
+
+
+@check
+def check_api_and_cli():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    a, b = T.ids['chart.png'], T.ids['chart2.png']; q = lambda L: urllib.parse.quote(json.dumps(L))
+    call('/api/edit', dict(ids=[a, b], look=None))
+    r = call(f'/api/check?id={a}'); c = r['checks'][0]
+    ok('机器只能拦明显的问题' in r['note'] and c['level'] == 'ok' and c['rules'] == [] and c['name'] == 'chart.png', f'a photo without a look: {r}')
+    c = call(f'/api/check?id={a}&look={q(look())}')['checks'][0]; ids = [k['id'] for k in c['rules']]
+    ok(ids == ['black', 'white', 'tone', 'light', 'cast', 'dense', 'noise', 'sharp', 'subject', 'cutout'] and c['level'] != 'bad', f'a plain look on the chart: {c["level"]} {ids}')
+    ok(asset(a)['edit'] is None, 'checking a look saved it')
+    top = call(f'/api/check?id={a}&look={q(look(crop=[0, 0, 1, .5]))}')['checks'][0]['m']          # the grey ramp only: no colour
+    ok(top['dense'] != c['m']['dense'] and abs(top['med0'] - c['m']['med0']) > 2, f'the crop was not measured: {top} against {c["m"]}')
+    boxed = call(f'/api/check?id={a}&look={q(look())}&box=.3,.3,.7,.7')['checks'][0]
+    ok(all(k['level'] != 'na' for k in boxed['rules']) and 'sep' in boxed['m'], f'a subject box did not turn the subject rules on: {boxed["rules"][-2:]}')
+    ok('box' in refused(f'/api/check?id={a}&box=.7,.3,.3,.7'), 'a subject box that is inside out was accepted')
+    call('/api/edit', dict(ids=[b], look=look())); call('/api/edit', dict(ids=[a], look=look(ev=-3)))          # three stops under: the frame falls to black
+    cs = call(f'/api/check?ids={b},{a}')['checks']; dark = cs[0]
+    ok([k['id'] for k in cs] == [a, b] and dark['level'] == 'bad' and cs[1]['level'] != 'bad', f'worst first: {[(k["id"], k["level"]) for k in cs]}')
+    ok(any(k['id'] == 'light' and k['level'] == 'bad' and '曝光' in k['text'] for k in dark['rules']), f'the dark look: {[k for k in dark["rules"] if k["level"] != "ok"]}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    r = cli('check', 'chart*.png'); first = r.stdout.splitlines()[0]
+    ok(r.returncode == 1 and first.startswith('问题') and 'chart.png' in first and '周围有光' in r.stdout and '机器只能拦明显的问题' in r.stderr, f'filmlab check: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    r = cli('check', 'chart2.png'); ok(r.returncode == 0, f'filmlab check on a photo without a problem: exit {r.returncode} {r.stdout}{r.stderr}')
+    r = cli('export', 'chart*.png', '--format', 'png', '--out', str(T.out / 'checked'))           # it says so and exports anyway
+    ok(r.returncode == 0 and '2 张里有 1 张检查出问题' in r.stderr and 'chart.png' in r.stderr and len(list((T.out / 'checked').glob('*.png'))) == 2, f'filmlab export with a problem: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    call('/api/edit', dict(ids=[a, b], look=None))
 
 
 # ---- last: removal ------------------------------------------------------------------------------

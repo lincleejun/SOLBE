@@ -9,6 +9,7 @@ export const S = {
   L: null, defs: {}, undo: [],                // develop: the look being edited, that stock's defaults, earlier looks as JSON
   saveT: null, drawT: null, fullT: null,      // timers: save, redraw of the 风格 cards, loading the full-size render
   cropping: null,                             // { box } while the crop tool is open
+  checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
 }
 export const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 

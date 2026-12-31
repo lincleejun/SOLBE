@@ -13,7 +13,8 @@
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
     filmlab auto PHOTOS                       the AI picks a stock for each photo
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
-    filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR]
+    filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first, exit code 1 when any has a problem
+    filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
     filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
     filmlab api GET|POST <path> [json]        anything else in the API
     filmlab selftest [--swift] [--keep]       regression checks on a private daemon and a temporary library; --swift adds the Swift tests
@@ -102,6 +103,11 @@ def table(state, assets):
         e = a['edit']
         print(f"{a['id']:>5}  {'★' * a['rating']:<5} {'留' if a['flag'] == 1 else '汰' if a['flag'] == -1 else ' '}  {a['name'][:34]:<34}  "
               + (films[e['film']] + (f"  ev {e['ev']:+g}" if e['ev'] else '') + (f"  {len(e['p']) - 1} 项调整" if len(e['p']) > 1 else '') + ('  已裁切' if e.get('crop') else '') if e else '—'))
+
+
+def checks(ids, box=None):
+    """the daemon's verdicts for these photos, worst first"""
+    return api('/api/check?ids=' + ','.join(map(str, ids)) + (f'&box={box}' if box else ''))
 
 
 def wait(kind, quiet=False):
@@ -235,9 +241,22 @@ def main():
         print(j['say'])
         if j['failed']: sys.exit(1)
         if ids: table(s, [a for a in s['assets'] if a['id'] in ids])
+    elif cmd == 'check':
+        if not rest: die('check PHOTOS [--box l,t,r,b]')
+        r = checks([a['id'] for a in pick(s, rest[0])], opt(rest, '--box'))
+        if as_json: out(r)
+        else:
+            for c in r['checks']:
+                why = [f"{x['name']}：{x['text']}" for lv in ('bad', 'warn') for x in c['rules'] if x['level'] == lv]
+                print(f"{dict(bad='问题', warn='提醒', ok='通过', err='没查成')[c['level']]}  {c.get('name', c['id'])}" + ''.join('\n      ' + w for w in why or [c.get('say')] if w))
+            print(r['note'], file=sys.stderr)
+        if any(c['level'] == 'bad' for c in r['checks']): sys.exit(1)
     elif cmd == 'export':
         if not rest: die('export PHOTOS ...')
         ids = [a['id'] for a in pick(s, rest[0])]; body = dict(ids=ids)
+        if not opt(rest, '--no-check', flag=True):                      # say so, never block: `filmlab check` is the gate for scripts
+            bad = [c for c in checks(ids)['checks'] if c['level'] == 'bad']
+            if bad: print(f"{len(ids)} 张里有 {len(bad)} 张检查出问题，照样导出（filmlab check 看原因）：" + '、'.join(c['name'] for c in bad), file=sys.stderr)
         for k, key, cast in (('--format', 'format', str), ('--long-edge', 'long_edge', int), ('--quality', 'quality', float), ('--border', 'border', float), ('--out', 'out', str)):
             v = opt(rest, k)
             if v is not None: body[key] = cast(v)
