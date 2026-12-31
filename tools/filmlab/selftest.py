@@ -1026,6 +1026,8 @@ def denoised_dng_becomes_the_source():
         f = next((T.dir / 'home' / 'dxo' / str(i)).glob('*.dng'), None); ok(f and not list(Path(EAGLE).parent.glob('*DxO*')), 'the DNG should be in filmlab\'s own folder and nowhere near the original')
         ok(D['crop'] != L['crop'] and D['masks'][0]['center'] != L['masks'][0]['center'] and D['p'] == L['p'], f'the crop and the mask should have moved to the DNG\'s frame: {D}')
         after = shot(i, None); ok(before.w / before.h != after.w / after.h and 425 <= max(after.w, after.h) < 440, f'the picture before the edit should come from the trimmed DNG: {before.w}x{before.h} -> {after.w}x{after.h}')
+        img = lambda k: raw_get('/img?' + urllib.parse.urlencode(dict(id=i, k=k, size='sm', look='orig')))[1]['cache-control']
+        ok('max-age' in img(b['key']) and img(a['key']) == 'no-store', 'a preview asked for under the photo\'s earlier source must not be cached by the browser')
         second, = export([i], long_edge=600); P1 = read_png(second); ok(second.name.startswith('DSC00176__develop'), f'an export should keep the photo\'s own name: {second.name}')
         d1 = offset(P0, P1); ok(max(map(abs, d1)) <= 1, f'the same crop from the DNG lies {d1} px away from the one from the RAW (600 px wide)')
         call('/api/edit', dict(ids=[i], look=L)); loose, = export([i], long_edge=600); d2 = offset(P0, read_png(loose)); ok(max(map(abs, d2)) >= 2, f'this pair cannot show a crop that was not moved: {d2}')
@@ -1036,6 +1038,14 @@ def denoised_dng_becomes_the_source():
         call('/api/denoise', dict(ids=[i], use=True)); ok(asset(i)['dxo'] == dict(on=True) and all(abs(x - y) < 2e-5 for x, y in zip(asset(i)['edit']['crop'], D['crop'])), 'switching to the DNG again should give the same crop again')
     finally: call('/api/project', dict(id=T.project))
     return f'{r["seconds"]} s for the stand-in and the registration; crop from the DNG {d1} px off, unmoved {d2} px'
+
+
+@check
+def page_scripts_parse():
+    """a module that does not parse stops the whole page without a word"""
+    if not shutil.which('node'): raise Skip('node is not installed')
+    for f in sorted((HERE / 'web').glob('*.js')):
+        r = subprocess.run(['node', '--check', '--input-type=module'], input=f.read_text(), capture_output=True, text=True); ok(r.returncode == 0, f'{f.name}: {r.stderr.strip()[:300]}')
 
 
 # ---- 10. the tonal baseline of a RAW without a film -------------------------------------------------

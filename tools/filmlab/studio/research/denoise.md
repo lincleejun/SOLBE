@@ -2,6 +2,8 @@
 
 Prototype study, 2026-12-30. Nothing here is built into the tool. Scripts and outputs: `/private/tmp/claude-501/s/374900382055/scratchpad/agents/denoise/` (`probe.swift`, `m.py`, `align.py`, `chroma.py`).
 
+Built on 2026-12-31 as `lab/dxo.py` (recommendation 2 below; see the README, 高质量降噪). Measured then with the real application through the daemon: 16.3 s for the 14 MP eagle, 22.8 and 22.3 s for two 33 MP frames, one start of PureRAW per photo, including the copy, EXIF and laying the two frames over each other. What this note guessed about the frame was too simple: DxO does not only cut the frame, it scales the picture by up to 2% (factor 0.98 to 1.00 on 11 pairs), so the mapping is measured per photo.
+
 ## Recommendation
 
 1. **Default, every RAW: turn on Apple's decoder noise reduction, which filmlab currently forces to 0.** Apple's own default for these files is luminance 0.34–0.50 (rises with ISO), colour 0.5, sharpness 1.0; filmlab sets all of them to 0, so it shows more noise than any other Apple-based viewer.

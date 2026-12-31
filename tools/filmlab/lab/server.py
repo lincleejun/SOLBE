@@ -12,7 +12,7 @@ from .library import choose, import_, ls, state
 from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit
 from .match import match
 from .schema import MASK_ADJUST, SCHEMA
-from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
+from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate, row
 
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8'}
 
@@ -42,10 +42,10 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(.4)
         except (BrokenPipeError, ConnectionResetError, OSError): pass
 
-    def send(self, code, body, ctype='application/json'):
+    def send(self, code, body, ctype='application/json', keep=True):
         if not isinstance(body, bytes): body = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body))); self.cors()
-        self.send_header('Cache-Control', 'max-age=86400' if ctype == 'image/jpeg' else 'no-store')
+        self.send_header('Cache-Control', 'max-age=86400' if ctype == 'image/jpeg' and keep else 'no-store')
         self.end_headers(); self.wfile.write(body)
 
     def static(self, path):
@@ -73,7 +73,9 @@ class H(BaseHTTPRequestHandler):
                 a = asset(q['id']); look = q.get('look', 'edit')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
                 angle = round(min(max(float(q.get('angle') or 0), -15), 15), 1)
-                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle).read_bytes(), 'image/jpeg')
+                # k names the photo and its source: a request that was on its way while the source changed must not be kept by the browser under the old name
+                fresh = 'k' not in q or q['k'] == dxo.seen(row(a), a)['key']
+                return self.send(200, preview(a, L, q.get('size') if q.get('size') in SIZES else 'sm', angle).read_bytes(), 'image/jpeg', fresh)
             self.static(u.path)
         except Exception as e: self.send(400, dict(error=str(e)))
 

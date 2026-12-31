@@ -204,6 +204,8 @@ def pureraw(batch):
 
 def one(i):
     """denoise one photo: {name, state: done | skipped | failed, why, seconds}"""
+    # ponytail: PureRAW is started once per photo (measured 16 s for 14 MP, 22 s for 33 MP, against the owner's 10.5 to 12.5 s inside a batch);
+    # give it the whole queue in one batch file and watch the DNGs appear if those 5 to 10 s per photo matter
     from .library import exif
     from .looks import trim_of
     r = db().execute('SELECT * FROM asset WHERE id=?', (int(i),)).fetchone()

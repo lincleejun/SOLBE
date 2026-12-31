@@ -25,5 +25,5 @@ async function sync() {
   drawChat()
   if (S.view === 'lib' || !byId(S.cur)) { if (!byId(S.cur)) S.cur = null; return S.view === 'lib' ? drawLib() : setView('lib') }
   const e = byId(S.cur).edit; drawHead(); drawStrip()
-  if (JSON.stringify(e) !== JSON.stringify(S.L) || byId(S.cur).key !== k) {              // another edit, or another source (a denoised DNG arrived) S.L = e ? structuredClone(e) : null; loadDefs().then(drawDev) } else drawFoot()
+  if (JSON.stringify(e) !== JSON.stringify(S.L) || byId(S.cur).key !== k) { S.L = e ? structuredClone(e) : null; loadDefs().then(drawDev) } else drawFoot()
 }
