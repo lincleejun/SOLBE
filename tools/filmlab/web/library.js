@@ -29,7 +29,7 @@ export function drawLib() {
 export function cell(a, list) {
   const c = el('div', { className: 'cell' + (S.sel.has(a.id) ? ' sel' : '') + (a.flag === -1 ? ' rej' : ''), title: [a.name, a.meta.camera, a.meta.lens, a.meta.mm && a.meta.mm + 'mm', a.meta.iso && 'ISO ' + a.meta.iso, a.meta.date].filter(Boolean).join('\n') })
   const pic = el('img', { className: 'pic', src: img(a.id, a.edit), loading: 'lazy', alt: a.name, draggable: false }); pic.style.objectViewBox = viewBox(a.edit && a.edit.crop); pending(c, pic)
-  c.append(pic, scoreBar(a), el('div', { className: 'meta' }, el('span', { className: 'name', textContent: a.name }), stars(a, n => rateNow([a.id], { rating: n })),
+  c.append(...[pic, scoreBar(a)].filter(Boolean), el('div', { className: 'meta' }, el('span', { className: 'name', textContent: a.name }), stars(a, n => rateNow([a.id], { rating: n })),
     el('span', { className: 'film', textContent: a.edit ? film(a.edit.film).name : '未修' })))
   if (a.flag) c.append(el('span', { className: 'flag ' + (a.flag > 0 ? 'p' : 'x'), textContent: a.flag > 0 ? '留用' : '淘汰' }))
   if (problem(a)) c.append(el('span', { className: 'flag x prob', textContent: '有问题', title: problem(a) }))

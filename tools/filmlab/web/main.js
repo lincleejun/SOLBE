@@ -21,7 +21,7 @@ addEventListener('beforeunload', flush)
 let syncT
 new EventSource('/api/events').onmessage = e => { const m = JSON.parse(e.data); drawJob(m.job.cull); if (!S.st || m.rev <= S.st.rev) return; clearTimeout(syncT); syncT = setTimeout(sync, 300) }
 async function sync() {
-  if (S.posting) return                                  // culling flags of ours are on their way; their answer brings the rev
+  if (S.posting) return void (syncT = setTimeout(sync, 500))      // culling flags of ours are on their way: reload once they have landed
   if (S.saveT != null || S.cropping || document.querySelector('dialog[open]') || (S.st.job.ai && S.st.job.ai.running)) return
   let s; try { s = await api('/api/state') } catch (e) { return }
   if (S.saveT != null) return

@@ -727,7 +727,7 @@ def cull_bursts_scores_and_proposals():
     ok([len(b['ids']) for b in call('/api/bursts?gap=.5')['bursts']] == [5, 2, 1, 1, 1] and len(call('/api/cull', dict(gap=.05))['bursts']) == 10, 'the gap does not regroup the bursts')
     call('/api/cull', dict(gap=2))
     # proposals: reading changes nothing; applying keeps and never rejects unless told to
-    p = call('/api/cull?keep=2')['proposals']; ok([[name[i] for i in x['keep']] for x in p] == [['a2.jpg'], ['b0.jpg', 'b1.jpg'], ['c0.jpg'], ['tall.jpg']], f'proposals: {[x["keep_names"] for x in p]}')       # a second frame only when it is not flagged soft
+    p = call('/api/cull?keep=2')['proposals']; ok([[name[i] for i in x['keep']] for x in p] == [['a2.jpg', 'a1.jpg'], ['b0.jpg', 'b1.jpg'], ['c0.jpg'], ['tall.jpg']], f'proposals: {[x["keep_names"] for x in p]}')       # a second frame only when it is not flagged: c1 is soft
     ok(all(x['flag'] == 0 for x in call('/api/state')['assets']), 'reading the proposals flagged something')
     call('/api/rate', dict(ids=[ids['a2.jpg']], flag=-1)); p = call('/api/cull?keep=1')['proposals']; ok(p[0]['keep_names'] == ['a1.jpg'], 'a rejected frame was proposed')
     call('/api/rate', dict(ids=[ids['a2.jpg']], flag=0)); call('/api/rate', dict(ids=[ids['c1.jpg']], flag=1))

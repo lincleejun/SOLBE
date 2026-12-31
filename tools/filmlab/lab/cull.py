@@ -23,8 +23,8 @@ except ImportError: np = Image = None                    # without them: thumbna
 MATTE = Path(os.environ.get('FILMLAB_MATTE', BIN.parent / 'filmlab-matte'))
 TAGS = ['-Orientation', '-DateTimeOriginal', '-SubSecTimeOriginal', '-PreviewImageStart', '-PreviewImageLength', '-JpgFromRawStart', '-JpgFromRawLength', '-FocusLocation', '-DefaultCropSize']
 EDGE = dict(sm=440, lg=1616)
-GAP, SCENE, SCENE_PAUSE, PAUSE = 2.0, .25, .15, .4      # a new burst: a gap this long (s), or the picture changed this much, or less after a pause in the shooting
-SOFT = .6                                               # a frame with less than this share of its burst's best score is flagged soft
+GAP, SCENE = 2.0, .25                                   # a new burst: a gap this long (s), or the picture changed this much (a re-framing; a bird hopping stays under it)
+SOFT = .6                                               # a frame with less than this share of the upper quartile of its burst's scores is flagged soft
 NONE, CUT = .5, .7                                      # a frame where no subject was found (it is measured round the AF point), or whose subject is cut by
                                                         # the frame edge, counts with this share of its score: it must be that much sharper to be proposed
 WORKERS = 8
@@ -247,17 +247,18 @@ def bursts(project=None, gap=None):
     out = []
     for prev, f in zip([None] + F, F):
         dt = f['t'] - prev['t'] if prev else 0; ch = differ(prev['sig'], f['sig']) if prev and dt <= gap else 0
-        if not prev or dt > gap or ch > SCENE or (dt > PAUSE and ch > SCENE_PAUSE): out.append([])
+        if not prev or dt > gap or ch > SCENE: out.append([])
         out[-1].append(f)
     res = []
     for n, b in enumerate(out, 1):
         scored = all('score' in f for f in b)
         for f in b: f['eff'] = (f.get('score') or 0) * (NONE if f.get('none') else CUT if f.get('cut') else 1)
-        top = max(f['eff'] for f in b)
+        top = max(f['eff'] for f in b); upper = sorted(f['eff'] for f in b)[min(int(len(b) * .75), len(b) - 1)]      # the upper quartile: one frame with more
+                                                                                                                  # contrasty plumage in view must not make the rest look soft
         for f in b:
             f['rel'] = round(f['eff'] / top, 3) if top else None
             f['on'] = 1 if f.get('box') and inside(f.get('af'), f['box'], 0) else None       # c is the AF point and it lies on the subject
-            f['flags'] = [k for k, on in (('none', f.get('none')), ('cut', f.get('cut')), ('soft', f['rel'] is not None and f['rel'] < SOFT)) if on]
+            f['flags'] = [k for k, on in (('none', f.get('none')), ('cut', f.get('cut')), ('soft', scored and f['eff'] < SOFT * upper)) if on]
         order = sorted(b, key=lambda f: (-f['eff'], f['t'])) if scored else b      # the proposals, best first
         res.append(dict(n=n, ids=[f['id'] for f in b], names=[f['name'] for f in b], t0=b[0]['t'], t1=b[-1]['t'], count=len(b), scored=scored and top > 0,
                         best=[f['id'] for f in order], kept=sum(f['flag'] == 1 for f in b), rejected=sum(f['flag'] == -1 for f in b),

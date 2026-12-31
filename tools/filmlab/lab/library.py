@@ -1,5 +1,6 @@
 """The library as clients see it: the folder browser, import, and the state every POST answers with."""
 import json, subprocess, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import cull
@@ -46,10 +47,12 @@ def scan(paths, recursive=True):
 
 def exif(files):
     meta = {}
-    for k in range(0, len(files), 400):
+    def one(part):
         r = subprocess.run(['exiftool', '-n', '-j', '-Model', '-LensModel', '-ISO', '-ExposureTime', '-FNumber', '-FocalLength', '-DateTimeOriginal',
-                            '-ImageWidth', '-ImageHeight', '-Orientation', '-Software', *map(str, files[k:k + 400])], capture_output=True, text=True)
-        for d in json.loads(r.stdout or '[]'):
+                            '-ImageWidth', '-ImageHeight', '-Orientation', '-Software', *map(str, part)], capture_output=True, text=True)
+        return json.loads(r.stdout or '[]')
+    with ThreadPoolExecutor(8) as ex:               # one exiftool reads about 70 files a second; a day's shoot is thousands
+        for d in (d for part in ex.map(one, [files[k:k + 100] for k in range(0, len(files), 100)]) for d in part):
             w, h = d.get('ImageWidth'), d.get('ImageHeight')
             if d.get('Orientation') in (5, 6, 7, 8): w, h = h, w
             meta[d['SourceFile']] = {k: v for k, v in dict(camera=d.get('Model'), lens=d.get('LensModel'), iso=d.get('ISO'), shutter=d.get('ExposureTime'),

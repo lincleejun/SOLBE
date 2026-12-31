@@ -38,7 +38,7 @@ export function drawCompare() {
   const old = new Map([...$('#cmpPanes').children].map(p => [+p.dataset.id, p]))
   $('#cmpPanes').replaceChildren(...panes().map(id => old.get(id) || pane(id)))
   for (const p of $('#cmpPanes').children) label(p)
-  $('#cmpStrip').replaceChildren(...ids.map(id => { const a = assetOf(id), t = el('button', { className: 'thumb' + (id === S.cur ? ' on' : '') + (a.flag === -1 ? ' rej' : ''), title: a.name }, el('img', { src: emb(a, 'sm'), loading: 'lazy', alt: a.name }), scoreBar(a), a.flag === 1 ? el('i') : null)
+  $('#cmpStrip').replaceChildren(...ids.map(id => { const a = assetOf(id), t = el('button', { className: 'thumb' + (id === S.cur ? ' on' : '') + (a.flag === -1 ? ' rej' : ''), title: a.name }, el('img', { src: emb(a, 'sm'), loading: 'lazy', alt: a.name }), scoreBar(a), a.flag === 1 ? el('i') : null)        // el() drops the nulls
     t.onclick = () => { S.cur = id; drawCompare() }; return t }))
   const on = $('#cmpStrip .on'); on && on.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   for (const d of [1, -1, 2]) { const a = assetOf(ids[ids.indexOf(S.cur) + d]); if (a) new Image().src = emb(a, 'full') }       // the neighbours' full-size pictures, ahead of the keys

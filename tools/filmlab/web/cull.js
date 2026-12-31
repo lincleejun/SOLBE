@@ -74,7 +74,7 @@ export function keepOnly(none) {
   const b = burstOf(S.cur); if (!b) return
   const B = visible(), next = B[B.indexOf(b) + 1], rest = b.ids.filter(i => none === true || i !== S.cur)
   for (const i of rest) assetOf(i).flag = -1                           // one request for the rest, one for the keeper
-  S.posting++; chain = chain.then(() => api('/api/rate', { ids: rest, flag: -1, brief: true })).catch(() => {}).finally(() => S.posting--)
+  S.posting++; chain = chain.then(() => api('/api/rate', { ids: rest, flag: -1, brief: true })).then(r => { S.st.rev = Math.max(S.st.rev, r.rev) }, e => toast('没存上：' + e.message)).finally(() => S.posting--)
   if (none === true) drawLib(); else rateNow([S.cur], { flag: 1 })
   if (next) { const on = new Set(shown().map(a => a.id)), ids = next.ids.filter(i => on.has(i)); pickOne(face(next, ids.length ? ids : next.ids), true) } else toast('最后一组也定了')
 }
@@ -85,7 +85,8 @@ function moveIn(d) {
 // keys of 图库 that belong to culling; true when the key was taken
 export function cullKey(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
-  if (S.view !== 'lib' || e.metaKey || e.ctrlKey || e.altKey) return false
+  if (S.view !== 'lib') return false
+  if (e.metaKey || e.ctrlKey || e.altKey) return !!S.cmp          // no shortcut reaches the photo under the compare view
   if (S.cmp) return cmpKey(e, k)
   const ids = [...S.sel]
   if (/^[0-5]$/.test(k) && ids.length) return rateNow(ids, { rating: +k }), true
