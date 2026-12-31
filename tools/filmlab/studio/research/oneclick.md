@@ -69,7 +69,7 @@ Two finished candidates side by side (640 px each), the model answers A or B; th
 
 | | calls | s per photo | picked B | closer to accepted | further | mean ΔE |
 |---|---:|---:|---:|---:|---:|---:|
-| rules only | 0 | 0.8 cold | | | | 7.27 |
+| rules only | 0 | 0.95 cold | | | | 7.27 |
 | Haiku | 24 | 7.4 | 10 | 2 | 6 | 7.59 |
 | Sonnet | 24 | 9.6 | 12 | 3 | 5 | 7.41 |
 
@@ -79,10 +79,10 @@ Both models prefer the brighter picture nearly every time. So the batch runs wit
 
 Every fifteenth ARW of `/Volumes/Media/bird-todo/2026-12-12/` (2,248 files, one day), 3:2, no model, cold caches, files on the external disk:
 
-- **117 s for 150 photos, 0.78 s per photo** (four at a time; 2.9 s of work per photo, most of it the three mattes and two decodes). The owner's old pipeline: about 20 s per photo.
-- Flagged with the rules as committed: 5 (four grebes whose body is black, one sparrow whose breast is brighter than accepted birds). Failed: 0. 146 鸟兽, 4 风光 (flocks).
+- **142 s for 150 photos to tone, crop and check them: 0.95 s per photo** (four at a time; 2.9 s of work per photo at the median, most of it the three mattes and two decodes). **With the full-size JPEG export: 403 s, 2.7 s per photo.** The owner's old pipeline: about 20 s per photo. A first run with an earlier version of the rules took 117 s without export.
+- Flagged: 5 (four grebes whose body is black, one sparrow whose breast is brighter than accepted birds). Failed: 0. 146 鸟兽, 4 风光 (flocks). 145 files in the folder, 5 under 需要看一眼.
 - Twenty looked at (`evidence/oneclick-unseen-20-of-150.jpg`, default develop left, one-click right): 17 could go out, 2 are acceptable with a weak crop (DSC00595 behind a blurred rock, DSC00385 tight on the right), 1 is wrong: DSC00490, where Vision found two of three birds and the crop cuts the third. It was not flagged.
-- Not judged at this size: sharpness and noise at 100%.
+- Two exports looked at 100%: no edge or halo from the 512 px subject matte; the crops are small parts of a 600 mm frame and are soft, as the default develop is. Noise and sharpness were not judged beyond that.
 
 ## What the other pieces need to offer
 
