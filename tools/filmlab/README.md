@@ -11,7 +11,7 @@ Needs macOS, Chrome (the page uses `object-view-box` for crops), `exiftool` for 
 
 ## Library (图库)
 
-- 导入: native folder or file picker, or paste a path. A project is a list of paths; 移出项目 and 删除项目 never touch files.
+- 导入 opens a folder browser inside the page: jump to a volume, click down into folders, or type a path, then 导入这个文件夹. A project is a list of paths; 移出项目 and 删除项目 never touch files.
 - Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating.
 - `0`–`5` rate, `P` keep, `X` reject, `U` unflag. Double-click or Enter opens a photo in 修图.
 - With a selection: paste an effect, apply a preset, AI 定片 (the AI picks a stock for each photo), clear, export.
@@ -47,7 +47,8 @@ Everything the page does is a JSON call. POST needs `Content-Type: application/j
 | `GET /api/state[?project=]` | projects, assets (id, path, meta, rating, flag, edit, ai), presets, films, papers, scanners, slider schema, jobs, export settings |
 | `GET /img?id=&size=sm\|lg\|full&look=edit\|orig\|<JSON look>` | a JPEG preview, uncropped, rendered on first request |
 | `GET /api/defaults?look=<JSON>` | each schema path's default for that film and paper or scanner |
-| `POST /api/import {"paths": [...]}` or `{"choose": "folder"\|"files"}` | add photos; `"new": true` makes a project |
+| `GET /api/ls?path=` | subfolders of a folder and how many photos sit in it, for the folder browser |
+| `POST /api/import {"paths": [...]}` | add photos; `"new": true` makes a project |
 | `POST /api/project {"name"}` / `{"id"}` / `{"id","name"}` / `{"id","delete":true}` | new, open, rename, delete |
 | `POST /api/edit {"ids": [...], "look": {...}\|null}` or `{"ids", "patch": {...}}` | replace or clear the edit, or merge keys onto each photo's own edit |
 | `POST /api/rate {"ids", "rating": 0-5, "flag": 1\|0\|-1}` | rate and flag |

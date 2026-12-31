@@ -30,7 +30,7 @@ main{min-height:0;display:grid}
 /* library */
 #lib{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
 #tools{display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-#grid{overflow-y:auto;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;align-content:start}
+#grid{overflow-y:auto;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:max-content;gap:12px;align-content:start}
 .cell{position:relative;background:var(--panel);border:2px solid transparent;border-radius:7px;overflow:hidden;user-select:none}
 .cell.sel{border-color:var(--amber)}
 .cell .pic{display:block;width:100%;aspect-ratio:3/2;object-fit:contain;background:#000}
@@ -101,6 +101,8 @@ summary{cursor:pointer;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spaci
 #aiout li:hover b{color:var(--amber)}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:18px 20px;width:min(520px,92vw)}
 dialog::backdrop{background:#000a}
+#bList button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;padding:7px 12px}
+#bList button:hover{background:var(--raise)}
 dialog h3{margin:0 0 12px;font-size:15px}
 .form{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;align-items:center}
 .form .row{display:flex;gap:8px;align-items:center}
@@ -188,17 +190,23 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
   </section>
 </main>
 
-<dialog id="importDlg">
-  <h3>导入照片</h3>
-  <div class="form">
-    <span class="dim">来源</span><div class="row"><button class="btn primary" id="pickFolder">选择文件夹…</button><button class="btn" id="pickFiles">选择文件…</button></div>
-    <span class="dim">或路径</span><div class="row"><input type="text" id="importPath" spellcheck="false" placeholder="/Volumes/Media/…"><button class="btn" id="importGo">导入</button></div>
-    <span class="dim">放到</span><div class="row"><label><input type="radio" name="dest" value="cur" checked> 当前项目</label><label><input type="radio" name="dest" value="new"> 新项目（用文件夹名）</label></div>
-    <span></span><label><input type="checkbox" id="recursive" checked> 包含子文件夹</label>
+<dialog id="browse" style="width:min(680px,94vw)">
+  <h3 id="bTitle">导入照片：选一个文件夹</h3>
+  <div id="bPlaces" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
+  <div style="display:flex;gap:6px"><button class="btn" id="bUp" title="上一级">↑ 上一级</button><input type="text" id="bPath" spellcheck="false" aria-label="文件夹路径" style="flex:1;font-family:ui-monospace,Menlo,monospace;font-size:12.5px"></div>
+  <div id="bList" style="height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;margin-top:8px;background:var(--bg)"></div>
+  <p id="bInfo" class="dim" style="margin:10px 0 0"></p>
+  <div id="bOpts" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:10px">
+    <label><input type="checkbox" id="recursive" checked> 包含子文件夹</label>
+    <label><input type="radio" name="dest" value="new" checked> 新建项目（用文件夹名）</label><label><input type="radio" name="dest" value="cur"> 加到当前项目</label>
   </div>
-  <p class="dim" style="margin:14px 0 0">原片留在原地，这里只记路径。支持 ARW、DNG、HIF、HEIC、JPG、PNG、TIFF 等。</p>
-  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-  <div class="form"><span class="dim">当前项目</span><div class="row"><input type="text" id="projName"><button class="btn" id="projRename">改名</button><button class="btn" id="projDelete">删除项目</button></div></div>
+  <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="bGo">导入这个文件夹</button></div>
+</dialog>
+
+<dialog id="projDlg">
+  <h3>管理当前项目</h3>
+  <div class="form"><span class="dim">名字</span><div class="row"><input type="text" id="projName"><button class="btn" id="projRename">改名</button></div>
+    <span></span><div class="row"><button class="btn" id="projDelete">移除项目</button><span class="dim">只去掉记录，照片文件不动</span></div></div>
   <div class="actions"><button class="btn" data-close>关闭</button></div>
 </dialog>
 
@@ -275,7 +283,7 @@ function drawSel() {
   drawHead()
 }
 function drawHead() {
-  $('#project').replaceChildren(...st.projects.map(p => el('option', { value: p.id, textContent: `${p.name}（${p.count}）`, selected: p.id === st.project })), el('option', { value: 'new', textContent: '＋ 新建项目' }))
+  $('#project').replaceChildren(...st.projects.map(p => el('option', { value: p.id, textContent: `${p.name}（${p.count}）`, selected: p.id === st.project })), el('option', { value: 'new', textContent: '＋ 导入到新项目…' }), st.project ? el('option', { value: 'manage', textContent: '管理当前项目…' }) : null)
   $('#vLib').className = view === 'lib' ? 'on' : ''; $('#vDev').className = view === 'dev' ? 'on' : ''
   const x = st.job.export, n = sel.size
   $('#exportBtn').textContent = x && x.running ? `导出中 ${x.done}/${x.total}` : n ? `导出（${n}）` : '导出'
@@ -554,24 +562,48 @@ addEventListener('keydown', async e => {
 })
 
 /* project, import, export, AI command */
-$('#project').onchange = async e => { flush(); if (e.target.value === 'new') { await call('/api/project', { name: '' }); $('#importDlg').showModal(); $('#projName').value = st.projects.find(p => p.id === st.project).name }
-  else await call('/api/project', { id: +e.target.value }); sel.clear(); cur = null; setView('lib') }
-$('#importBtn').onclick = () => { const p = st.projects.find(p => p.id === st.project); $('#projName').value = p ? p.name : ''; $('#importDlg').showModal() }
-async function doImport(body) { const b = $('#pickFolder'), t = b.textContent; b.textContent = '正在读取…'
-  try { const s = await call('/api/import', { ...body, recursive: $('#recursive').checked, new: document.querySelector('[name=dest]:checked').value === 'new' })
-    if (s.found == null) return; toast(`找到 ${s.found} 张，新加入 ${s.imported} 张`); $('#importDlg').close(); sel.clear(); cur = null; setView('lib') } finally { b.textContent = t } }
-$('#pickFolder').onclick = () => doImport({ choose: 'folder' }); $('#pickFiles').onclick = () => doImport({ choose: 'files' })
-$('#importGo').onclick = () => { const p = $('#importPath').value.trim(); if (p) doImport({ paths: [p] }) }
-$('#importPath').onkeydown = e => { if (e.key === 'Enter') $('#importGo').click() }
+$('#project').onchange = async e => { flush(); const v = e.target.value
+  if (v === 'new') { drawHead(); return browse('import', true) }
+  if (v === 'manage') { drawHead(); $('#projName').value = st.projects.find(p => p.id === st.project).name; return $('#projDlg').showModal() }
+  await call('/api/project', { id: +v }); sel.clear(); cur = null; setView('lib') }
+$('#importBtn').onclick = () => browse('import', !st.project)
+/* folder browser: a web page cannot open the system's folder dialog and get a path back, so the server lists folders for it */
+let bMode
+async function browse(mode, fresh, start) {
+  bMode = mode; $('#bTitle').textContent = mode === 'import' ? '导入照片：选一个文件夹' : '导出到哪个文件夹'
+  $('#bOpts').hidden = mode !== 'import'; $('#bGo').textContent = mode === 'import' ? '导入这个文件夹' : '用这个文件夹'
+  if (mode === 'import') document.querySelector(`[name=dest][value=${fresh || !st.project ? 'new' : 'cur'}]`).checked = true
+  if (!$('#browse').open) $('#browse').showModal(); await go(start)
+}
+async function go(path) {
+  // a sleeping disk can take seconds to list: say so, and keep the old list from being clicked meanwhile
+  const turn = go.turn = (go.turn || 0) + 1, list = $('#bList'); $('#bInfo').textContent = '读取中…'; list.style.pointerEvents = 'none'; list.style.opacity = .45
+  let d; try { d = await api('/api/ls' + (path ? '?path=' + encodeURIComponent(path) : '')) } catch (e) { toast(e.message) }
+  if (turn !== go.turn) return
+  list.style.pointerEvents = ''; list.style.opacity = ''
+  if (!d) { $('#bInfo').textContent = ''; return }
+  $('#bPath').value = d.path; $('#bUp').disabled = !d.parent; $('#bUp').onclick = () => go(d.parent)
+  $('#bPlaces').replaceChildren(...d.places.map(p => Object.assign(el('button', { className: 'btn', textContent: p.name }), { onclick: () => go(p.path) })))
+  $('#bList').replaceChildren(...d.dirs.map(n => Object.assign(el('button', { textContent: '📁  ' + n }), { onclick: () => go(d.path.replace(/\/$/, '') + '/' + n) })))
+  if (!d.dirs.length) $('#bList').append(el('p', { className: 'dim', style: 'padding:12px;margin:0', textContent: '这里没有子文件夹了。' }))
+  $('#bList').scrollTop = 0
+  $('#bInfo').textContent = bMode === 'import' ? (d.photos ? `这个文件夹里直接有 ${d.photos} 张照片` : '这个文件夹里没有直接放照片') + (d.dirs.length ? `，另有 ${d.dirs.length} 个子文件夹。` : '。') : ''
+}
+$('#bPath').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(e.target.value.trim()) } }
+$('#bGo').onclick = async () => { const path = $('#bPath').value.trim(), b = $('#bGo')
+  if (bMode !== 'import') { $('#xOut').value = path; return $('#browse').close() }
+  const t = b.textContent; b.disabled = true; b.textContent = '正在读取照片信息…'
+  try { const s = await call('/api/import', { paths: [path], recursive: $('#recursive').checked, new: document.querySelector('[name=dest]:checked').value === 'new' })
+    toast(`找到 ${s.found} 张，新加入 ${s.imported} 张`); $('#browse').close(); sel.clear(); cur = null; setView('lib') } finally { b.disabled = false; b.textContent = t } }
 $('#projRename').onclick = async () => { await call('/api/project', { id: st.project, name: $('#projName').value }); drawHead() }
-$('#projDelete').onclick = async e => { if (e.target.dataset.sure) { delete e.target.dataset.sure; e.target.textContent = '删除项目'; await call('/api/project', { id: st.project, delete: true }); $('#importDlg').close(); sel.clear(); cur = null; setView('lib') }
-  else { e.target.dataset.sure = 1; e.target.textContent = '再点一次确认（文件不动）' } }
+$('#projDelete').onclick = async e => { if (e.target.dataset.sure) { e.target.dataset.sure = ''; e.target.textContent = '移除项目'; await call('/api/project', { id: st.project, delete: true }); $('#projDlg').close(); sel.clear(); cur = null; setView('lib') }
+  else { e.target.dataset.sure = 1; e.target.textContent = '再点一次确认' } }
 for (const b of $$('[data-close]')) b.onclick = () => b.closest('dialog').close()
 
 $('#exportBtn').onclick = () => { flush(); const x = st.export, n = sel.size, edited = st.assets.filter(a => a.edit).length, s = shown().length
   $('#xScope').replaceChildren(...[n && ['sel', `选中的 ${n} 张`], ['edited', `全部已修的 ${edited} 张`], ['shown', `当前筛选出的 ${s} 张`]].filter(Boolean).map(o => el('option', { value: o[0], textContent: o[1] })))
   $('#xFormat').value = x.format; $('#xQuality').value = x.quality; $('#xEdge').value = x.long_edge; $('#xP3').checked = x.p3; $('#xOut').value = x.out; $('#exportDlg').showModal() }
-$('#xChoose').onclick = async () => { const s = await call('/api/choose', { kind: 'folder' }); if (s.paths && s.paths[0]) $('#xOut').value = s.paths[0] }
+$('#xChoose').onclick = () => browse('export', false, $('#xOut').value)
 $('#xGo').onclick = async () => { const sc = $('#xScope').value, ids = sc === 'sel' ? [...sel] : sc === 'edited' ? st.assets.filter(a => a.edit).map(a => a.id) : shown().map(a => a.id)
   await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, out: $('#xOut').value }); carry(); $('#exportDlg').close(); pollExport() }
 async function pollExport() { st.job = (await api('/api/state')).job; drawHead(); const x = st.job.export; if (x && x.running) return setTimeout(pollExport, 700)

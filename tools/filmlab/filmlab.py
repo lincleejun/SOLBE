@@ -154,6 +154,23 @@ def choose(kind):
     return [l for l in r.stdout.splitlines() if l.strip()]
 
 
+def ls(path=None):
+    """one folder for the in-page folder browser: its subfolders and how many photos sit directly in it"""
+    d = Path(path or kv('lastdir') or Path.home()).expanduser()
+    while not d.is_dir() and d != d.parent: d = d.parent           # a path that is gone or mistyped: nearest folder above it
+    dirs, photos = [], 0
+    try:
+        for f in d.iterdir():
+            if f.name.startswith('.'): continue
+            if f.is_dir(): dirs.append(f.name)
+            elif f.suffix.lower() in EXTS: photos += 1
+    except PermissionError: raise ValueError(f'macOS 不让读这个文件夹：{d}。在“系统设置 → 隐私与安全性 → 文件和文件夹”里给终端或 Python 授权')
+    places = [('个人', Path.home()), ('图片', Path.home() / 'Pictures'), ('桌面', Path.home() / 'Desktop'), ('下载', Path.home() / 'Downloads')]
+    if Path('/Volumes').is_dir(): places += [(v.name, v) for v in sorted(Path('/Volumes').iterdir()) if not v.name.startswith('.')]
+    return dict(path=str(d), parent=str(d.parent) if d != d.parent else None, dirs=sorted(dirs, key=str.lower), photos=photos,
+                places=[dict(name=n, path=str(q)) for n, q in places if q.is_dir()])
+
+
 def scan(paths, recursive=True):
     out = []
     for p in (Path(s).expanduser() for s in paths):
@@ -478,6 +495,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if u.path == '/': return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
+            if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
             if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look']))))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
@@ -502,9 +520,10 @@ class H(BaseHTTPRequestHandler):
                 paths = b.get('paths') or choose(b.get('choose', 'folder'))
                 if paths:
                     if not project or b.get('new'):
-                        project = c.execute('INSERT INTO project(name, created) VALUES(?,?)', (Path(paths[0]).name or '照片', time.time())).lastrowid
+                        project = c.execute('INSERT INTO project(name, created) VALUES(?,?)', ((Path(paths[0]) if Path(paths[0]).is_dir() else Path(paths[0]).parent).name or '照片', time.time())).lastrowid
                         c.commit(); kv('project', project)
                     extra['imported'], extra['found'] = import_(project, paths, b.get('recursive', True))
+                    if Path(paths[0]).is_dir(): kv('lastdir', str(Path(paths[0]).parent))
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
             elif p == '/api/edit': set_edit(ids_of(b), b.get('look'), b.get('patch'))
             elif p == '/api/rate': rate(ids_of(b), b.get('rating'), b.get('flag'))
