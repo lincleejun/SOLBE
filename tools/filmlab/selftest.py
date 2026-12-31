@@ -192,10 +192,18 @@ def renderer_dumps_params():
 # ---- 2. the API on a generated folder -----------------------------------------------------------
 
 @check
-def page_is_served():
+def page_files_are_served():
     code, head, body = raw_get('/')
     ok(code == 200 and head['content-type'].startswith('text/html') and head['cache-control'] == 'no-store' and b'FILMLAB' in body, f'/ gave {code} {head}')
-    ok(raw_get('/nothing-here')[0] == 404, 'an unknown address should be 404')
+    web = HERE / 'web'; types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}; n = 0
+    loads = re.compile(r'''(?:from|import)\s+['"]\./([\w./-]+)['"]|(?:src|href)="([\w./-]+\.(?:js|css))"''')
+    for f in sorted(p for p in web.rglob('*') if p.suffix in types):
+        code, head, body = raw_get('/' + f.relative_to(web).as_posix()); n += 1
+        ok(code == 200 and head['content-type'].startswith(types[f.suffix]) and head['cache-control'] == 'no-store' and body == f.read_bytes(), f'/{f.relative_to(web)} gave {code} {head.get("content-type")}')
+        for a, b in loads.findall(body.decode()): ok((f.parent / (a or b)).is_file(), f'{f.name} loads {a or b}, which is not there')
+    for path in ('/nothing-here', '/../filmlabd.py', '/%2e%2e/filmlabd.py', '/..%2ffilmlabd.py', '/x/../../filmlabd.py', '/%2e%2e/%2e%2e/%2e%2e/README.md', '//etc/passwd', '/%2fetc/passwd', '/index.html/../../filmlab'):
+        ok(raw_get(path)[0] == 404, f'{path} should be 404, got {raw_get(path)[0]}')       # nothing outside web/ is served
+    return f'{n} file(s)'
 
 
 @check

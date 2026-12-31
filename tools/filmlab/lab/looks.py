@@ -1,0 +1,156 @@
+"""Looks: the catalogue of stocks, making a canonical look from anything a client sends, and rendering it
+through solbe-film into the preview cache."""
+import hashlib, json, subprocess, sys, threading
+from pathlib import Path
+
+from .schema import CINE_PAPER, ITEMS, LOOK_KEYS, NOTES, SCANNERS, STILL_PAPER, SURFACE
+from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, PAPERS, RENDERS, SIZES, asset, busy, db, gpu, lock
+
+
+def catalog():
+    if not BIN.exists():
+        sys.exit(f'找不到 {BIN}\n先编译：cd {HERE.parents[1]}/ios/Packages/SpektrafilmCore && '
+                 'DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release')
+    films, papers, cur = [], [], None
+    for line in subprocess.run([BIN, '--list'], capture_output=True, text=True, check=True).stdout.splitlines():
+        if line.endswith(':'): cur = films if line.startswith('films') else papers; continue
+        p = line.strip().split('\t')
+        if cur is films:
+            cine = 'vision3' in p[0] or 'verita' in p[0]
+            cur.append(dict(id=p[0], name=p[1], positive=p[2] == 'positive', note=NOTES.get(p[0], ''),
+                            group='反转片' if p[2] == 'positive' else '电影卷' if cine else '负片',
+                            paper=None if p[2] == 'positive' else CINE_PAPER if cine else STILL_PAPER))
+        else: cur.append(dict(id=p[0], name=p[1]))
+    return films, papers
+
+
+def clamp(item, v):
+    if item.get('kind') == 'bool': return v in ('1', 'true', 'True') if isinstance(v, str) else bool(v)
+    if item.get('kind') == 'choice':
+        m = next((o[0] for o in item['options'] if str(o[0]) == str(v)), None)
+        if m is None: raise ValueError(f'{item["label"]} 不能是 {v}')
+        return m
+    return round(min(max(float(v), item['min']), item['max']), 4)
+
+
+def look_of(q):
+    """a canonical look from anything the page or an AI sends; unknown keys are dropped, values clamped"""
+    if not q or q.get('film') in (None, '', 'orig'): return None
+    film = next((f for f in FILMS if f['id'] == q['film']), None)
+    if not film: raise ValueError(f'没有这种胶片：{q["film"]}')
+    scan_ = film['positive'] or bool(q.get('scan'))
+    L = dict(film=film['id'], scan=scan_, ev=clamp(ITEMS['ev'], q.get('ev', 0)), mm=clamp(ITEMS['mm'], q.get('mm', 35)))
+    if scan_: L['scanner'] = q.get('scanner') if q.get('scanner') in SCANNERS else 'drum'
+    else: L['print'] = q.get('print') if any(p['id'] == q.get('print') for p in PAPERS) else film['paper']
+    p = {SURFACE: False, **(q.get('p') or {})}        # filmlab's default; the SOLBE app has the surface on
+    L['p'] = {k: clamp(ITEMS[k], v) for k, v in sorted(p.items()) if k in ITEMS and k not in LOOK_KEYS and v is not None}
+    c = q.get('crop')
+    if c and len(c) == 4:
+        x, y = min(max(float(c[0]), 0), .98), min(max(float(c[1]), 0), .98)
+        w, h = min(max(float(c[2]), .02), 1 - x), min(max(float(c[3]), .02), 1 - y)
+        if (x, y, w, h) != (0, 0, 1, 1): L['crop'] = [round(v, 5) for v in (x, y, w, h)]
+    return L
+
+
+def render_key(L): return json.dumps({k: v for k, v in L.items() if k != 'crop'}, sort_keys=True) if L else 'orig'
+
+
+def label(L):
+    if not L: return '原片'
+    f = next(f for f in FILMS if f['id'] == L['film'])
+    return f['name'] + (' · ' + SCANNERS[L['scanner']] if L['scan'] else ' → ' + next(p['name'] for p in PAPERS if p['id'] == L['print']))
+
+
+def base_args(L): return ['--film', L['film']] + (['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']])
+
+
+def patch_file(L):
+    """the solbe-film --params file for this look's p values"""
+    params, raw, wb, finish = {}, {}, {}, {}
+    for k, v in L['p'].items():
+        if k.startswith('raw.'): raw[k[4:]] = v
+        elif k.startswith('wb.'): wb[k[3:]] = v
+        elif k.startswith('finish.'): finish[k[7:]] = v
+        else:
+            d = params; *parents, leaf = k.split('.')
+            for part in parents: d = d.setdefault(part, {})
+            d[leaf] = v
+    return json_file({k: v for k, v in dict(params=params, raw=raw, wb=wb, finish=finish).items() if v})
+
+
+def json_file(obj):
+    body = json.dumps(obj, sort_keys=True)
+    f = CACHE / 'patches' / (hashlib.sha1(body.encode()).hexdigest()[:16] + '.json')
+    if not f.exists(): f.parent.mkdir(parents=True, exist_ok=True); f.write_text(body)
+    return f
+
+
+def command(src, dst, L, long_edge=None, crop=True, extra=(), angle=0):
+    c = [str(BIN), str(src), '-o', str(dst), *extra]
+    if long_edge: c += ['--long-edge', str(long_edge)]
+    if not L:                                                     # the file as it is; for RAW, a plain decode at the shot exposure
+        return c + ['--no-film', '--no-auto-exposure'] + (['--params', str(json_file(dict(finish=dict(angle=angle))))] if angle else [])
+    c += base_args(L) + ['--ev', str(L['ev']), '--film-mm', str(L['mm']), '--params', str(patch_file(L))]
+    if crop and L.get('crop'): c += ['--crop', ','.join(map(str, L['crop']))]
+    return c
+
+
+def run(c):
+    with gpu: r = subprocess.run(c, capture_output=True, text=True)
+    if r.returncode: raise RuntimeError((r.stderr or r.stdout).strip() or 'solbe-film 失败')
+
+
+def defaults(L):
+    """what each schema path is when the look does not set it; depends on film, paper or scanner"""
+    k = ' '.join(base_args(L))
+    if k not in DEFAULTS:
+        d = json.loads(subprocess.run([BIN, '--dump-params', *base_args(L)], capture_output=True, text=True, check=True).stdout)['params']
+        def get(path):
+            o = d
+            for part in path.split('.'): o = o.get(part) if isinstance(o, dict) else None
+            return o
+        DEFAULTS[k] = {p: (i['default'] if 'default' in i else get(p)) for p, i in ITEMS.items()}
+        DEFAULTS[k][SURFACE] = False
+    return DEFAULTS[k]
+
+
+def preview(a, L, size, angle=0):
+    """angle only matters without a look: the reference image turned to line up with a straightened edit"""
+    src = Path(a['path']); st = src.stat()
+    name = hashlib.sha1(f'5|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
+    out = CACHE / 'previews' / name[:2] / name
+    with lock: one = busy.setdefault(out, threading.Lock())
+    with one:
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.jpg')
+            run(command(src, tmp, L, SIZES[size], crop=False, angle=angle)); tmp.replace(out)
+            RENDERS[0] += 1
+            if RENDERS[0] % 300 == 0: threading.Thread(target=prune, daemon=True).start()
+    with lock: busy.pop(out, None)
+    return out
+
+
+def prune(keep=8000):
+    """slider drags leave a lot of one-off previews: keep the newest"""
+    files = sorted((CACHE / 'previews').rglob('*.jpg'), key=lambda f: f.stat().st_mtime, reverse=True)
+    for f in files[keep:]: f.unlink(missing_ok=True)
+
+
+def parallel(fn, items):
+    ts = [threading.Thread(target=fn, args=(x,)) for x in items]; [t.start() for t in ts]; [t.join() for t in ts]
+
+
+def set_edit(ids, look=None, patch=None):
+    """look replaces the edit (None clears it); patch is merged onto each photo's own edit, so its crop stays"""
+    c = db()
+    for i in ids:
+        if patch is not None:
+            cur = json.loads(asset(i)['edit'] or 'null') or {}
+            q = {**cur, **{k: v for k, v in patch.items() if k != 'p'}, 'p': {**(cur.get('p') or {}), **(patch.get('p') or {})}}
+            if 'film' in patch and patch['film'] != cur.get('film'):            # another stock: its own paper and scanner unless given
+                for k in ('print', 'scanner', 'scan'):
+                    if k not in patch: q.pop(k, None)
+            L = look_of(q)
+        else: L = look_of(look)
+        c.execute('UPDATE asset SET edit=? WHERE id=?', (json.dumps(L) if L else None, i))
+    c.commit()

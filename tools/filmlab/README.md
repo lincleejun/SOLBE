@@ -6,7 +6,13 @@ It is a daemon with clients. The daemon owns the library and does the work behin
 
 ```
 tools/filmlab/
-  filmlabd.py     the daemon: library, rendering through solbe-film, AI jobs, JSON API, events
+  filmlabd.py     the daemon's entry point; its code is in lab/
+  lab/            schema.py   the slider table (one source for sliders, clamping and what the AI may set), built-in presets
+                  store.py    paths, shared state, the database
+                  looks.py    canonical looks, rendering through solbe-film, the preview cache
+                  library.py  folder browser, import, the state clients get
+                  export.py   batch export            match.py   追色
+                  ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
   filmlab         command line client
   selftest.py     the checks behind `filmlab selftest`
   web/index.html  web client, served by the daemon at /

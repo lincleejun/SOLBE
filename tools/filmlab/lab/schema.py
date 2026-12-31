@@ -1,0 +1,94 @@
+"""What can be set: the slider table, the built-in presets, scanners and stock notes. No code here reads files.
+
+SCHEMA is the single source for the sliders in every client, the server-side clamp (looks.clamp) and what an
+AI plan may set (ai.instruct). A new control is one line here plus its handling in solbe-film."""
+
+SCANNERS = {'hs1800': 'Noritsu HS-1800', 'sp3000': 'Fujifilm SP-3000', 'flextight_x5': 'Flextight X5', 'drum': '滚筒扫描'}
+CINE_PAPER, STILL_PAPER = 'kodak_2383', 'kodak_portra_endura'
+NOTES = {  # my own one-line summary of how these stocks are usually described, not measured here
+    'kodak_portra_400': '柔和、肤色友好，万用', 'kodak_portra_160': '细腻低反差，人像', 'kodak_portra_800': '弱光，暖一点',
+    'kodak_portra_800_push1': 'Portra 800 增感一档', 'kodak_portra_800_push2': 'Portra 800 增感两档',
+    'kodak_ektar_100': '浓郁、颗粒极细，风光', 'kodak_gold_200': '暖调，日常怀旧', 'kodak_ultramax_400': '高饱和，消费卷',
+    'fujifilm_pro_400h': '清淡，偏青绿', 'fujifilm_c200': '清爽的消费卷', 'fujifilm_xtra_400': '偏绿的消费卷',
+    'kodak_vision3_50d': '电影卷，日光，最细腻', 'kodak_vision3_250d': '电影卷，日光', 'kodak_vision3_200t': '电影卷，灯光型，偏冷',
+    'kodak_vision3_500t': '电影卷，夜景', 'kodak_verita_200d': '电影卷，日光',
+    'fujifilm_velvia_100': '反转片，浓艳，风光', 'fujifilm_provia_100f': '反转片，中性', 'kodak_ektachrome_100': '反转片，清冷干净',
+    'kodak_kodachrome_64': '反转片，经典暖红',
+}
+# One table drives the sliders, the server-side clamp and what an AI plan may set.
+# path: "ev" and "mm" are look keys; "wb.*" and "raw.*" go to the RAW decoder; anything else is a solbe-film params path.
+# when: print = only when printing on paper, scan = only when scanning the film.
+SCHEMA = [
+    ('拍摄', [
+        dict(path='ev', label='曝光', min=-3, max=3, step=0.05, default=0),
+        dict(path='wb.temp', label='色温偏移（+ 暖，仅 RAW）', min=-3000, max=3000, step=50, default=0),
+        dict(path='wb.tint', label='色调偏移（+ 洋红，仅 RAW）', min=-60, max=60, step=1, default=0),
+        dict(path='raw.saturation', label='进片前饱和度', min=0, max=2, step=0.02, default=1),
+        dict(path='raw.vibrance', label='进片前自然饱和度', min=-1, max=1, step=0.02, default=0),
+        dict(path='raw.noiseReduction', label='RAW 降噪', min=0, max=1, step=0.02, default=0),
+        dict(path='camera.diffusion_filter.active', label='柔焦滤镜', kind='bool'),
+        dict(path='camera.diffusion_filter.filter_family', label='柔焦类型', kind='choice',
+             options=[['black_pro_mist', 'Black Pro-Mist'], ['pro_mist', 'Pro-Mist'], ['glimmerglass', 'Glimmerglass'], ['cinebloom', 'CineBloom']]),
+        dict(path='camera.diffusion_filter.strength', label='柔焦强度', min=0, max=2, step=0.02),
+        dict(path='camera.diffusion_filter.halo_warmth', label='柔焦光晕冷暖', min=-1.5, max=1.5, step=0.02),
+        dict(path='camera.lens_blur_um', label='镜头柔化（µm）', min=0, max=30, step=0.5),
+    ]),
+    ('胶片', [
+        dict(path='film_render.density_curve_gamma', label='胶片反差', min=0.6, max=1.6, step=0.01),
+        dict(path='film_render.dir_couplers.amount', label='耦合剂（饱和与锐度）', min=0, max=1.5, step=0.01),
+        dict(path='film_render.grain.active', label='颗粒', kind='bool'),
+        dict(path='film_render.grain.agx_particle_area_um2', label='颗粒大小', min=0.01, max=2, step=0.01),
+        dict(path='mm', label='片幅（大 = 颗粒细）', kind='choice', default=35,
+             options=[[35, '135'], [60, '645'], [70, '6×7'], [127, '4×5']]),
+        dict(path='film_render.halation.active', label='光晕', kind='bool'),
+        dict(path='film_render.halation.halation_amount', label='光晕强度', min=0, max=3, step=0.02),
+        dict(path='film_render.halation.halation_spatial_scale', label='光晕范围', min=0.1, max=3, step=0.02),
+        dict(path='film_render.halation.scatter_amount', label='乳剂散射', min=0, max=2, step=0.02),
+        dict(path='film_render.halation.boost_ev', label='高光增亮（EV）', min=0, max=4, step=0.05),
+        dict(path='settings.apply_hanatos2025_adaptation_surface', label='Adaptation Surface（开了深蓝天空偏紫）', kind='bool'),
+    ]),
+    ('印相', [
+        dict(path='enlarger.print_exposure', label='印相曝光（大 = 暗）', min=0.2, max=3, step=0.01, when='print'),
+        dict(path='print_render.density_curves_morph.gamma_factor', label='相纸反差', min=0.4, max=2, step=0.01, when='print'),
+        dict(path='enlarger.y_filter_shift', label='黄滤色（+ 偏蓝，− 偏黄）', min=-40, max=40, step=0.5, when='print'),
+        dict(path='enlarger.m_filter_shift', label='洋红滤色（+ 偏绿，− 偏洋红）', min=-40, max=40, step=0.5, when='print'),
+        dict(path='enlarger.preflash_exposure', label='预闪（压高光）', min=0, max=0.5, step=0.005, when='print'),
+        dict(path='print_render.glare.percent', label='相纸眩光', min=0, max=0.3, step=0.005, when='print'),
+    ]),
+    ('扫描与锐化', [
+        dict(path='scanner.tone_contrast', label='扫描反差', min=0, max=3, step=0.02, when='scan'),
+        dict(path='scanner.white_level', label='白场', min=0.8, max=1.05, step=0.005, when='scan'),
+        dict(path='scanner.black_level', label='黑场', min=0, max=0.15, step=0.002, when='scan'),
+        dict(path='scanner.unsharp_mask_enabled', label='锐化', kind='bool'),
+        dict(path='scanner.unsharp_mask_amount', label='锐化量', min=0, max=2, step=0.02),
+        dict(path='scanner.unsharp_mask_sigma_um', label='锐化半径（µm）', min=0.5, max=20, step=0.5),
+        dict(path='scanner.chroma_nr_enabled', label='彩色颗粒抑制', kind='bool', when='scan'),
+        dict(path='scanner.chroma_nr_amount', label='抑制量', min=0, max=1, step=0.02, when='scan'),
+    ]),
+]
+SCHEMA.append(('成片微调', [      # after the film, on the finished picture (solbe-film "finish")
+    dict(path='finish.shadows', label='阴影（+ 提亮暗部）', min=-1, max=1, step=0.02, default=0),
+    dict(path='finish.highlights', label='压高光', min=0, max=1, step=0.02, default=0),
+    dict(path='finish.contrast', label='对比', min=0.5, max=1.5, step=0.01, default=1),
+    dict(path='finish.saturation', label='饱和度', min=0, max=2, step=0.02, default=1),
+    dict(path='finish.vibrance', label='自然饱和度', min=-1, max=1, step=0.02, default=0),
+    dict(path='finish.bw', label='黑白', kind='bool', default=False),
+    dict(path='finish.vignette', label='暗角', min=0, max=1, step=0.02, default=0),
+    dict(path='finish.angle', label='拉直（度）', min=-15, max=15, step=0.1, default=0),
+]))
+ITEMS = {i['path']: i for _, g in SCHEMA for i in g}
+# starting points shipped with the tool; my own recipes, to be judged by eye
+BUILTINS = [
+    ('清透人像', dict(film='kodak_portra_160', ev=0.3, p={'finish.shadows': 0.25, 'finish.contrast': 0.95})),
+    ('暖调日常', dict(film='kodak_gold_200', p={'wb.temp': 300})),
+    ('浓郁风光', dict(film='kodak_ektar_100', p={'finish.highlights': 0.2, 'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.6})),
+    ('电影日光', dict(film='kodak_vision3_250d', p={'film_render.halation.halation_amount': 1.5})),
+    ('夜色光晕', dict(film='kodak_vision3_500t', p={'film_render.halation.halation_amount': 2.2, 'film_render.halation.boost_ev': 1})),
+    ('中性反转', dict(film='fujifilm_provia_100f')),
+    ('细腻中画幅', dict(film='kodak_portra_400', mm=70, p={'scanner.unsharp_mask_enabled': True, 'scanner.unsharp_mask_amount': 0.5})),
+    ('柔焦', dict(film='fujifilm_pro_400h', p={'camera.diffusion_filter.active': True, 'camera.diffusion_filter.strength': 0.8})),
+    ('经典黑白', dict(film='kodak_portra_400', p={'finish.bw': True, 'finish.contrast': 1.15})),
+    ('高调黑白', dict(film='kodak_portra_160', ev=0.5, p={'finish.bw': True, 'finish.shadows': 0.3})),
+]
+LOOK_KEYS = ('ev', 'mm')
+SURFACE = 'settings.apply_hanatos2025_adaptation_surface'
