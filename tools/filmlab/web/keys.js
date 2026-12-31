@@ -13,7 +13,8 @@ addEventListener('keydown', async e => {
   if (typing(e) || document.querySelector('dialog[open]')) return
   const k = e.key, mod = e.metaKey || e.ctrlKey, ids = S.view === 'dev' ? [S.cur] : targets()
   if (S.cropping) { if (k === 'Enter') endCrop(true); if (k === 'Escape') endCrop(false); return }
-  if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(k)) { e.preventDefault(); return step(k === 'ArrowDown' || k === 'ArrowRight' ? 1 : -1) }
+  if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(k)) { if (e.target.matches && e.target.matches('input[type=range]')) return          // a focused slider takes the arrows: they nudge it
+    e.preventDefault(); return step(k === 'ArrowDown' || k === 'ArrowRight' ? 1 : -1) }
   if (mod && k === 'a' && S.view === 'lib') { e.preventDefault(); S.sel = new Set(shown().map(a => a.id)); return drawSel() }
   if (mod && k === 'z' && S.view === 'dev') { e.preventDefault(); return $('#undo').click() }
   if (mod && k === 'c' && S.view === 'dev') { e.preventDefault(); return $('#copy').click() }
