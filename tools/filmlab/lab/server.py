@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import engine
+from . import auto as oneclick, engine
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
@@ -69,6 +69,8 @@ class H(BaseHTTPRequestHandler):
                 if box and (len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)): raise ValueError('box 是主体在整幅画面里的 左,上,右,下，都在 0 到 1 之间')
                 parallel(lambda i: out.__setitem__(i, check(i, L, box)), ids)
                 return self.send(200, dict(checks=sorted((out[i] for i in ids), key=lambda r: ORDER[r['level']]), note=NOTE))
+            if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
+                return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every'))))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
@@ -115,6 +117,12 @@ class H(BaseHTTPRequestHandler):
                 if o['format'] not in ('jpg', 'tiff', 'heic', 'png'): raise ValueError('格式只能是 jpg、tiff、heic、png')
                 o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); o['border'] = min(max(float(o.get('border') or 0), 0), 20); kv('export', o)
                 threading.Thread(target=export, args=(ids, o), daemon=True).start(); time.sleep(.05)
+            elif p == '/api/auto':                  # {ids, ratio: '3:2' | 'none', model: false | 'haiku' | 'sonnet', style: <preset name>, out: <folder>}
+                if JOB['auto'] and JOB['auto']['running']: raise ValueError('上一批一键出图还没完')
+                if not ids_of(b): raise ValueError('没有选照片')
+                args = (ids_of(b), oneclick.ratio_of(b.get('ratio', '3:2')), b.get('model') or False, oneclick.style_of(b.get('style')), b.get('out'))
+                threading.Thread(target=oneclick.run, args=args, daemon=True).start(); time.sleep(.05)
+            elif p == '/api/auto/undo': extra['undone'] = oneclick.undo(ids_of(b))
             elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
             elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
@@ -161,6 +169,9 @@ def describe():
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
+            E('POST', '/api/auto', '{ids, ratio:"3:2"|"16:9"|"none", model:false|"haiku", style:"<preset name>", out:"<folder>"}', '一键出图: tone, crop, level and check each photo with no model (or a small one for the unsure ones); watch job.auto {total, done, items:[{id, name, state: done|look|failed, why, line}], say}; state.auto keeps each photo\'s report and its earlier edit'),
+            E('POST', '/api/auto/undo', '{ids}', 'give these photos back the edit they had before 一键出图'),
+            E('GET', '/api/auto/plan?id=&ratio=&style=', None, 'what 一键出图 would do to one photo, nothing saved: {look, state, why, line, u}'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
             E('POST', '/api/ai/clear', '{}', 'forget the conversation of the current project (state.chat)'),
             E('POST', '/api/ai/recommend', '{id}', 'three stocks for one photo with reasons'),

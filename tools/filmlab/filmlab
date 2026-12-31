@@ -12,7 +12,9 @@
     filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
     filmlab preset save <name> --from <photo> | preset rm <name>
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
-    filmlab auto PHOTOS                       the AI picks a stock for each photo
+    filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
+                                              一键出图: tone, crop, level, check every photo; says which ones need a look. No model unless --model.
+    filmlab auto PHOTOS --stock               the AI picks a film stock for each photo (what `filmlab auto` did before)
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
@@ -122,6 +124,20 @@ def wait(kind, quiet=False):
         if not quiet and line != shown and j['running']: print('  ' + line, file=sys.stderr); shown = line
         if not j['running']: return s
         time.sleep(.6)
+
+
+def oneclick(ids, rest, as_json, out):
+    """一键出图 from the command line: follow job.auto, print what was done to each photo, the ones to look at first"""
+    if opt(rest, '--undo', flag=True): print(f"还原了 {api('/api/auto/undo', dict(ids=ids))['undone']} 张"); return
+    opt(rest, '--no-model', flag=True); folder = opt(rest, '--export')           # no model is the default: the small model did not earn its place (studio/research/oneclick.md)
+    body = dict(ids=ids, ratio=opt(rest, '--ratio', '3:2'), model=opt(rest, '--model') or False, style=opt(rest, '--style'), out=folder and str(Path(folder).expanduser().resolve()))
+    if rest: die(f'不认识的参数：{" ".join(rest)}')
+    api('/api/auto', body); j = wait('auto', as_json)['job']['auto']
+    if as_json: return out(j)
+    mark = dict(done='好了    ', look='看一眼  ', failed='没做成  ')
+    for x in j['items']: print(f"{mark[x['state']]}{x['name'][:30]:<30}  {x['line']}" + ''.join('\n          ! ' + w for w in x['why']))
+    print(j['say'])
+    if j['failed']: sys.exit(1)
 
 
 def main():
@@ -248,7 +264,8 @@ def main():
             if not rest: die(f'{cmd} PHOTOS ...')
             ids = [a['id'] for a in pick(s, rest[0])]
             if cmd == 'match': api('/api/match', dict(ids=ids, ref=str(Path(opt(rest, '--ref') or die('match PHOTOS --ref <picture>')).expanduser().resolve())))
-            else: api('/api/ai/auto', dict(ids=ids))
+            elif opt(rest, '--stock', flag=True): api('/api/ai/auto', dict(ids=ids))
+            else: return oneclick(ids, rest[1:], as_json, out)
         s = wait('ai', as_json); j = s['job']['ai']
         if as_json: return out(j)
         print(j['say'])

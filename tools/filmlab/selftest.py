@@ -934,6 +934,95 @@ def daemon_runs_without_lightcraft():
 
 # ---- last: removal ------------------------------------------------------------------------------
 
+# ---- 9. 一键出图 (lab/auto.py): no model is ever called here ------------------------------------------
+
+@check
+def oneclick_rules_are_pure():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))
+    from lab import auto as A
+    ok(A.ratio_of('16:9') == 16 / 9 and A.ratio_of('2:3') == 1.5 and A.ratio_of('none') is None and A.ratio_of('1.5') == 1.5, 'ratio_of')
+    try: A.ratio_of('wide'); raise AssertionError('a ratio that is not one was accepted')
+    except ValueError: pass
+    inst = lambda area, edge: dict(instances=[dict(index=1, area=area, touches_edge=edge)], chosen=[1], box=[.3, .3, .6, 1]); person = dict(coverage=.1, box=[.32, .3, .58, 1])
+    ok([A.kind_of(inst(.02, False), None), A.kind_of(None, None), A.kind_of(inst(.3, True), None), A.kind_of(inst(.26, False), dict(coverage=.006, box=[0, 0, 1, 1])), A.kind_of(inst(.3, True), person),
+        A.kind_of(inst(.08, False), dict(coverage=.34, box=[0, .1, .65, 1])), A.kind_of(None, person)] == ['animal', 'landscape', 'landscape', 'animal', 'person', 'animal', 'person'],
+       'kind_of: a small subject is an animal, none or one that runs off the frame is a landscape, a person is a person matte where the subject is; a "person" somewhere else (an owl day) is not')
+    u = dict(w=6000, h=4000, kind='animal', box=[.36, .48, .49, .77]); inside = lambda c, b: c[0] <= b[0] and c[1] <= b[1] and c[0] + c[2] >= b[2] and c[1] + c[3] >= b[3]
+    for r in (16 / 9, 1.5, 1, .8, 4 / 3):
+        for v in (u, dict(u, w=4000, h=6000), dict(u, box=[.02, .5, .2, .9]), dict(u, kind='person', box=[.3, .3, .6, .95])):
+            c, word = A.crop_for(v, r); want = r if v['w'] >= v['h'] else 1 / r
+            if c is None: ok(word == '' or '没有裁切' in word, f'no crop without a reason: {word}'); continue
+            ok(abs(c[2] * v['w'] / (c[3] * v['h']) - want) < .01 * want, f'crop {c} of {v["w"]}x{v["h"]} is not {want:.3f}')
+            ok(inside(c, v['box']) and c[0] >= 0 and c[1] >= 0 and c[0] + c[2] <= 1.0001 and c[1] + c[3] <= 1.0001, f'crop {c} cuts the subject {v["box"]} or leaves the frame')
+    c, _ = A.crop_for(u, 16 / 9); ok(abs(c[0] + c[2] / 2 - .425) < .01 and abs(c[1] + c[3] / 2 - .625) < .01 and .45 < c[3] < .62, f'a small subject should sit in the middle of a crop about half the frame high: {c}')
+    c, word = A.crop_for(dict(u, box=[.3, .02, .7, .98]), 16 / 9); ok(c is None and '装不下' in word, f'a subject taller than a 16:9 crop must leave the photo uncropped and say so: {c} {word}')
+    c, word = A.crop_for(dict(u, kind='landscape', box=None), 1.5); ok(c is None and word == '', f'3:2 of a 3:2 landscape is no crop: {c}')
+    c, _ = A.crop_for(dict(u, kind='landscape', box=None), 16 / 9); ok(c[0] == 0 and c[2] == 1 and abs(c[1] + c[3] / 2 - .5) < .001, f'a landscape is cut evenly top and bottom: {c}')
+    c, _ = A.crop_for(dict(u, kind='person', box=[.36, .36, .62, .97]), 16 / 9); ok(abs(c[1] - .1562) < .01, f'a person keeps the feet when headroom and feet do not both fit: {c}')
+    c, _ = A.crop_for(dict(u, kind='person', box=[.36, .36, .62, .8]), 16 / 9); ok(abs(c[1] - .1562) < .01 or abs(c[1] - .23) < .01, f'headroom above a person: {c}')
+    c, _ = A.crop_for(dict(u, frame=[.2, .4, .6, .7]), 16 / 9); ok(inside(c, [.2, .4, .6, .7]), f'two subjects are framed together: {c}')
+    third = [.4, .2, .5, .36]; c0, _ = A.crop_for(u, 16 / 9); c, _ = A.crop_for(dict(u, all=[u['box'], third]), 16 / 9)
+    ok(c0[1] > third[1] and inside(c, third) and inside(c, u['box']), f'another subject on the edge of the crop comes in whole: {c0} -> {c}')
+    # exposure: only a dim frame is raised, a landscape is left, white feathers are pulled under the top; never chased by the subject
+    t = lambda kind, s, ev=0, **k: A.target(dict(kind=kind, **k), s, ev)
+    ok(t('animal', dict(p95=30, sub=5)) > .5 and t('animal', dict(p95=60, sub=5)) == 0 and t('landscape', dict(p95=20)) == 0 and t('person', dict(p95=50)) > .5, 'target: a dim frame goes up, a dark subject in a bright frame does not move the exposure')
+    ok(t('animal', dict(p95=30), ev=1.5) == 0 and t('animal', dict(p95=95, sub95=99), white=True) < 0, 'target: the exposure stops at its limit; white feathers come down')
+    L = dict(p={'light.highlights': -10, 'light.whites': 10, 'vignette.amount': -8}, masks=[dict(name='主体', adjust=dict(exposure=.25, shadows=14)), dict(name='四周收光', adjust=dict(exposure=-.3))])
+    did = A.second_try(L, [('white', 'warn', '', ''), ('light', 'bad', '', ''), ('cutout', 'warn', '', '')])
+    ok(did and L['p']['light.highlights'] == -40 and L['p']['light.whites'] == 0 and [m['name'] for m in L['masks']] == ['主体'] and L['masks'][0]['adjust']['exposure'] < .25 and 'vignette.amount' not in L['p'],
+       f'the second try should pull back what caused each warning: {did} {L}')
+    ok(A.second_try(dict(p={}, masks=[]), [('err', 'bad', '', '')]) == '', 'nothing to pull back should say so')
+    from lab.schema import ITEMS
+    ok(all(set(A.RULES[k]['p'] if k != 'base' else A.RULES[k]) <= set(ITEMS) for k in ('base', 'animal', 'white', 'landscape', 'person')), 'a rule sets a path the schema does not have')
+
+
+@check
+def oneclick_batch():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft()
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    w, h, cx, cy, r = 600, 400, 330, 180, 70; d = T.dir / 'oneclick'; d.mkdir(); tex = lambda x, y: (x * 37 + y * 91) % 23 - 11
+    def disc(name, inside, outside): write_png(d / name, w, h, bytes(max(0, min(255, c + tex(x, y))) for y in range(h) for x in range(w) for c in (inside if (x - cx) ** 2 + (y - cy) ** 2 <= r * r else outside)))
+    disc('bird.png', (176, 140, 100), (84, 104, 122)); disc('black.png', (4, 4, 4), (150, 160, 172)); disc('night.png', (58, 50, 40), (12, 13, 16))
+    write_png(d / 'flat.png', 120, 80, bytes([110, 120, 130]) * (120 * 80))
+    ids = {a['name']: a['id'] for a in call('/api/import', dict(paths=[str(d)]))['assets'] if a['name'] in ('bird.png', 'black.png', 'night.png', 'flat.png')}; ok(len(ids) == 4, f'the fixtures were not imported: {ids}')
+    before = dev({'light.contrast': 20}); call('/api/edit', dict(ids=[ids['bird.png']], look=before)); before = asset(ids['bird.png'])['edit']
+    plan = call(f'/api/auto/plan?id={ids["bird.png"]}&ratio=16:9'); ok(plan['look']['v'] == 2 and asset(ids['bird.png'])['edit'] == before, 'a plan must not save anything')
+    ok('没有选照片' in refused('/api/auto', dict(ids=[])) and '比例' in refused('/api/auto', dict(ids=[1], ratio='wide')) and '没有这个预设' in refused('/api/auto', dict(ids=[1], style='nope')), 'bad requests were not refused')
+    s = call('/api/auto', dict(ids=list(ids.values()), ratio='16:9')); ok(s['job']['auto']['total'] == 4, f'the job did not start: {s["job"]["auto"]}')
+    j = job('auto'); it = {x['name']: x for x in j['items']}
+    ok(j['done'] == 4 and not j['failed'] and not j['calls'] and '4 张' in j['say'] and all(x['state'] in ('done', 'look') and x['line'] for x in j['items']), f'the batch: {j}')
+    ok([x['state'] for x in j['items']] == sorted((x['state'] for x in j['items']), key=['failed', 'look', 'done'].index), 'the photos that need a look come first')
+    b = asset(ids['bird.png'])['edit']; box = plan['u']['box']; want = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
+    ok(plan['u']['kind'] == 'animal' and all(abs(p - q) < .04 for p, q in zip(box, want)), f'the disc is at {want}, understood as {plan["u"]}')
+    ok(b['v'] == 2 and b['film'] is None and b['p']['light.shadows'] == 14 and b['p']['curve.master'], f'the accepted base is not in the edit: {b}')
+    m = {x.get('name'): x for x in b['masks']}; ok(m['主体']['kind'] == 'object' and Path(m['主体']['matte']).is_file() and str(T.dir / 'home') in m['主体']['matte'] and m['四周收光']['invert'] and m['四周收光']['adjust']['exposure'] < 0, f'masks: {b["masks"]}')
+    c = b['crop']; ok(abs(c[2] * w / (c[3] * h) - 16 / 9) < .02 and c[0] <= box[0] and c[1] <= box[1] and c[0] + c[2] >= box[2] and c[1] + c[3] >= box[3], f'the crop {c} is not 16:9 round the subject {box}')
+    mine, plain = shot(ids['bird.png'], b), shot(ids['bird.png'], dev()); ok(apart(mine, plain) > .004, 'the one-click edit renders like the default develop')
+    corner, mid = (lambda p: mean(p.crop(4, 4, 30, 20).luma())), (lambda p: mean(p.crop(int(cx / w * p.w) - 8, int(cy / h * p.h) - 8, 16, 16).luma()))
+    ok(corner(mine) < corner(plain) and mid(mine) - corner(mine) > mid(plain) - corner(plain), f'the surroundings should be quieter and the subject stand out more: corner {corner(plain):.3f} -> {corner(mine):.3f}, subject {mid(plain):.3f} -> {mid(mine):.3f}')
+    ok(it['black.png']['state'] == 'look' and any('主体几乎是黑的' in y for y in it['black.png']['why']), f'a black subject must be flagged, not passed: {it["black.png"]}')
+    n = asset(ids['night.png'])['edit']; ok(n['p'].get('light.exposure', 0) > .4 and '曝光 +' in it['night.png']['line'], f'a dim frame should be raised: {n["p"]} {it["night.png"]}')
+    f = asset(ids['flat.png'])['edit']; ok(not f.get('masks') and abs(f['crop'][3] - .84375) < .01 and '风光' in it['flat.png']['line'], f'a frame without a subject is a landscape, cut to 16:9: {f} {it["flat.png"]}')
+    kept = call('/api/state')['auto']; ok(kept[str(ids['bird.png'])]['prev'] == before and kept[str(ids['flat.png'])]['prev'] is None and kept[str(ids['bird.png'])]['look'] == b, 'the earlier edit of each photo is not kept')
+    s = call('/api/auto/undo', dict(ids=list(ids.values()))); back = {a['name']: a['edit'] for a in s['assets']}
+    ok(s['undone'] == 4 and back['bird.png'] == before and back['flat.png'] is None and str(ids['bird.png']) not in s['auto'], f'undo: {s["undone"]} {back["bird.png"]}')
+    ok(call('/api/auto/undo', dict(ids=[ids['bird.png']]))['undone'] == 0, 'a second undo should do nothing')
+    call('/api/auto', dict(ids=[ids['flat.png']], ratio='none', style='黑白')); job('auto'); f = asset(ids['flat.png'])['edit']
+    ok(f['p']['treatment'] == 'bw' and f['p']['light.contrast'] == 22 and 'crop' not in f, f'--style lays the preset over the automatic tone; ratio none does not crop: {f}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    out = T.out / 'oneclick'; r = cli('auto', 'bird.png,black.png', '--ratio', '1:1', '--no-model', '--export', str(out)); c = asset(ids['bird.png'])['edit']['crop']
+    ok(r.returncode == 0 and r.stdout.startswith('看一眼  black.png') and '好了    bird.png' in r.stdout and '1 张需要你看一眼' in r.stdout and abs(c[2] * w / (c[3] * h) - 1) < .02, f'filmlab auto: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    ok(len(list(out.glob('bird*.jpg'))) == 1 and len(list((out / '需要看一眼').glob('black*.jpg'))) == 1, f'--export should put the finished ones in the folder and the others under 需要看一眼: {sorted(p.name for p in out.rglob("*"))}')
+    r = cli('auto', 'bird.png', '--undo'); ok(r.returncode == 0 and '还原了 1 张' in r.stdout and asset(ids['bird.png'])['edit'] == before, f'filmlab auto --undo: {r.stdout}{r.stderr}')
+    ok('--stock' in cli('--help').stdout and any(e['path'] == '/api/ai/auto' for e in call('/api/describe')['endpoints']), 'the AI that picks a film stock should still be reachable (filmlab auto --stock)')
+    call('/api/remove', dict(ids=list(ids.values())))
+    return f'{j["seconds"]} s for 4 photos, no model'
+
+
 @check
 def removal():
     s = call('/api/remove', dict(ids=[T.ids['grey.png']])); ok(all(a['name'] != 'grey.png' for a in s['assets']) and len(s['assets']) == 3, 'the photo was not removed')

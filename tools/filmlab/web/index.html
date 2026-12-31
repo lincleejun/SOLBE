@@ -24,13 +24,16 @@
       <label class="dim">效果 <select id="fEdit"><option value="all">全部</option><option value="yes">已修</option><option value="no">未修</option><option value="bad">有问题</option></select></label>
       <label class="dim">排序 <select id="fSort"><option value="name">文件名</option><option value="date">拍摄时间</option><option value="rating">评分</option></select></label>
       <input type="text" id="fText" placeholder="搜文件名、相机、镜头" style="width:190px">
-      <span id="count" class="dim" style="margin-left:auto"></span>
+      <button class="btn" id="autoToggle" hidden style="margin-left:auto" title="一键出图做了什么、哪些需要你看一眼"></button>
+      <span id="count" class="dim"></span>
     </div>
     <div id="grid"></div>
     <div id="selbar" hidden>
       <b id="selN"></b>
       <button class="btn" data-act="paste" title="把复制的效果给选中的照片">粘贴效果</button>
       <select id="selPreset" aria-label="套用预设"></select>
+      <button class="btn primary" data-act="oneclick" title="自动定调、裁切、拉直、检查，不问问题；拿不准的会列出来。每张都是普通的效果，可以打开再改，也可以撤销">一键出图</button>
+      <select id="autoRatio" aria-label="一键出图的比例" title="一键出图裁成什么比例；竖片用反过来的比例"><option value="3:2">3:2</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="none">不裁</option></select>
       <button class="btn" data-act="auto" title="AI 给每张各选一种胶片">AI 定片</button>
       <button class="btn" data-act="match" title="选一张参考图，自动选胶片和参数去贴近它的色调">追色</button>
       <button class="btn" data-act="clear">去掉效果</button>
@@ -40,6 +43,7 @@
       <button class="btn" data-act="none" style="margin-left:auto">取消选择</button>
     </div>
    </div>
+   <aside id="autoPanel" hidden></aside>
    <aside id="libAI" hidden></aside>
   </section>
 

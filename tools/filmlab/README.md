@@ -15,6 +15,7 @@ tools/filmlab/
                   export.py   batch export            match.py   追色
                   check.py    检查: the result measured against the photo before film, a verdict per rule
                   ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
+                  auto.py     一键出图: rules from the accepted work, crop, level, check, report
   filmlab         command line client
   selftest.py     the checks behind `filmlab selftest`
   web/            web client, served by the daemon at /: plain ES modules, no build step
@@ -24,6 +25,7 @@ tools/filmlab/
                   stage.js    the picture: zoom, pan, compare, histogram      crop.js
                   tabs.js     tab-films.js (风格)  tab-adjust.js (调整, from the daemon's schema)  tab-ai.js (AI, chat)
                   dialogs.js  projects, folder browser, export       keys.js  keyboard       checks.js  检查
+                  auto.js     一键出图: the button, progress, the report panel
 ```
 
 ```sh
@@ -60,7 +62,7 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 
 ## Web page
 
-**图库.** 导入 opens a folder browser: jump to a volume, click down into folders or type a path, then import the folder, or click photos (shift-click for a run) to import only those. Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating. `0`–`5` rate, `P` keep, `X` reject, `U` unflag. With a selection: paste an effect, apply a preset, 追色, AI 定片, clear, export. Double-click or Enter opens a photo in 修图.
+**图库.** 导入 opens a folder browser: jump to a volume, click down into folders or type a path, then import the folder, or click photos (shift-click for a run) to import only those. Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating. `0`–`5` rate, `P` keep, `X` reject, `U` unflag. With a selection: 一键出图, paste an effect, apply a preset, 追色, AI 定片, clear, export. Double-click or Enter opens a photo in 修图.
 
 **修图.**
 - 风格: your presets, the built-in starting points (the first three use no film), a card for no film and all 20 stocks, each rendered on this photo as a card. Name and save the current effect at the top; 追色 fits a stock (or none) and the develop tools to a reference picture.
@@ -70,6 +72,8 @@ Needs macOS and Python 3. Chrome for the web page (crops use `object-view-box`),
 - 对比 shows a line with a round handle to drag; hold Space to see only the photo before your edit: the default develop without a film.
 - 裁切 (`C`): drag the box and handles, pick a ratio, straighten with the slider, Enter to apply. The crop is applied to the finished image, so it never changes metering, colour balance or grain.
 - ⌘Z undo, ⌘C / ⌘V copy and paste an effect (without the crop). Edits save themselves.
+
+**一键出图.** Select the keepers, pick the ratio beside the button (3:2 unless you say otherwise; a vertical photo gets the inverse), click. For each photo, with no questions and no model: the subject is found (`filmlab-matte`), the photo is taken as 鸟兽, 人物 or 风光, a few tools are set from measurements of the default develop the way the owner's accepted batch did it (the shared base, the recipe of its kind, highlights from the histogram, a dim frame raised, a subject mask and quieter surroundings), it is cropped round the subject and levelled only when a straight horizon is found, the checks run, a photo with a warning gets one second try, and what still warns is listed under 需要你看一眼 with the reason. Progress shows on the button and in the panel (出图报告, top right of the grid), which lists the photos to look at first and what was done to each in one line; click a line to select the photo, double-click to open it. Everything it did is an ordinary edit. 全部撤销 in the panel, or ⌘Z right after opening a photo in 修图, brings back what the photo had before. Film is not part of it; `filmlab auto --style <preset>` lays a preset over the result. The rules, where each number came from, and how close it gets to the accepted finals are in `studio/research/oneclick.md`.
 
 **检查.** Each edited photo is measured against the same photo before film, inside its crop: crushed blacks and blown highlights (counted as the histogram counts them), shadows pressed to near black that lost the texture they had (film on paper never reaches the histogram's black), overall brightness, whether the frame fell to black, colour cast, colour density, noise and grain in the flattest area, and detail kept (a relative number, not a verdict on focus). Subject brightness and 抠图感 need a subject box, which only the API and the command line take for now. The limits for light, colour density and subject are the owner's (`fineart-retouch`); the cast rule uses his limits on a narrower measure (see limits below); clipping, blocked shadows, noise and detail are ours and only warn. `studio/calibrate_checks.py` replays them on his fast-24c job: none of the 24 accepted versions is flagged, 8 of the 23 dropped ones are. 机器只能拦明显的问题: a pass does not mean the photo is good. In 图库 a photo with a problem carries 有问题 (hover for the reason) and 效果 → 有问题 filters them. The export dialog says how many of the chosen photos have a problem and exports anyway if you say so. Not checked: a tilted horizon, skin.
 
@@ -90,6 +94,8 @@ filmlab edit _DSC5416.ARW --set 'curve.master=[[0,0],[0.2,0.165],[0.5,0.5],[0.8,
 filmlab edit DSC05735.ARW --film kodak_portra_160 --ev 0.3 --set light.shadows=25
 filmlab knobs                             # every path --set takes
 filmlab match keep --ref ~/Desktop/reference.jpg
+filmlab auto keep --ratio 16:9 --export ~/Desktop/out      # 一键出图; finished ones in the folder, the ones to look at under 需要看一眼; --undo takes it back
+filmlab auto keep --stock                                  # the AI picks a film stock for each photo (what `filmlab auto` used to do)
 filmlab ai "把有鸟的照片标成留用"
 filmlab check edited && filmlab export edited --long-edge 3000 --border 4 --out ~/Desktop/out    # check exits 1 when a photo has a problem, 2 when one could not be checked
 filmlab daemon status
@@ -104,7 +110,7 @@ tools/filmlab/filmlab selftest            # about 15 seconds; exit code 1 when a
 tools/filmlab/filmlab selftest --swift    # also runs the Swift package tests, about six minutes more
 ```
 
-Run it before and after every change to the daemon, the page's API, `solbe-film` or the LightCraft fork. It starts its own daemon on a temporary library and cache (never yours; started with `--with-parent`, so it exits by itself even when the selftest is killed), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time), colour matching, the checks, the mattes, and the develop engine: a version 1 look still renders pixel for pixel as `solbe-film` alone does, version 2 looks are stored canonically, each develop tool and each mask kind moves its part of the picture the right way, looks rendered at the same time do not mix, a film with nothing after it is the film's own picture, the export of a developed look, LightCraft is restarted after it is killed, a RAW without a film (and how long a tool change and a film change take), and a daemon without LightCraft. The checks that need LightCraft are skipped with one line each when it is not built. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
+Run it before and after every change to the daemon, the page's API, `solbe-film` or the LightCraft fork. It starts its own daemon on a temporary library and cache (never yours; started with `--with-parent`, so it exits by itself even when the selftest is killed), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time), colour matching, the checks, the mattes, 一键出图 (the crop never cuts a subject and has the exact ratio, a dim frame is raised and a landscape left alone, the second try pulls back what warned, a black subject is flagged, the batch round trip with undo, `--style`, `--export` and the command line; no model), and the develop engine: a version 1 look still renders pixel for pixel as `solbe-film` alone does, version 2 looks are stored canonically, each develop tool and each mask kind moves its part of the picture the right way, looks rendered at the same time do not mix, a film with nothing after it is the film's own picture, the export of a developed look, LightCraft is restarted after it is killed, a RAW without a film (and how long a tool change and a film change take), and a daemon without LightCraft. The checks that need LightCraft are skipped with one line each when it is not built. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
 
 ## Mattes: `filmlab-matte`
 
@@ -160,4 +166,5 @@ A look (the stored edit, one small JSON per photo), version 2:
 - Apple's decoder subtracts a "shadow bias" (0.3% of white on Sony ARW, 0.5% on DNG) before exposure. For a linear DNG with zero black (DxO) it is turned off, or the deepest shadows are exact black at any exposure; other RAW files keep Apple's default. `--params {"raw": {"shadowBias": 0}}` sets it by hand.
 - The vignette is centred on the whole frame, not on the crop.
 - Masks have no page yet: set them with `filmlab edit --masks` or the API. A matte from `filmlab-matte` works as an `object` mask when its file is given; the daemon does not make mattes itself yet, and for a DxO DNG the matte is of the untrimmed frame, 1% larger than the one filmlab shows.
+- 一键出图 does not know which way a subject faces (it centres it), does not see a subject Vision misses (a third bird can be cut by the crop), finds a horizon only when the sky's lower edge is one straight line (one of the five accepted photos that were levelled), does not denoise with DxO yet (LightCraft's noise reduction from ISO 1600), and never makes a photo black and white or high-key. A subject that is a black shape is flagged, not rescued.
 - Not here: portrait retouching, sky replacement, generative fill, spot removal, tethered shooting.

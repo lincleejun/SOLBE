@@ -26,6 +26,12 @@ main{min-height:0;display:grid}
 #libMain{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0}
 #libAI{width:380px;padding:10px 12px 12px;border-left:1px solid var(--line);background:var(--panel)}
 #ai,#libAI{display:flex;flex-direction:column;overflow:hidden}
+#lib{grid-template-columns:minmax(0,1fr) auto auto}
+#autoPanel{width:360px;padding:10px 12px 12px;border-left:1px solid var(--line);background:var(--panel);overflow-y:auto}
+#autoPanel h3{margin:0 0 6px;font-size:14px}#autoPanel .say{margin:0 0 8px}#autoPanel .acts{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}
+#autoPanel .it{display:grid;grid-template-columns:64px 1fr;gap:8px;padding:7px 4px;border-top:1px solid var(--line);cursor:pointer}#autoPanel .it:hover{background:rgba(255,255,255,.04)}
+#autoPanel .it img{width:64px;height:44px;object-fit:cover;border-radius:3px}#autoPanel .it b{font-weight:600}#autoPanel .it p{margin:2px 0 0;font-size:12px}
+#autoPanel .it.look b::after{content:' 需要你看一眼';color:var(--amber);font-weight:400}#autoPanel .it.failed b::after{content:' 没做成';color:#e66;font-weight:400}#autoPanel .why{color:var(--amber)}
 #chat{display:flex;flex-direction:column;flex:1;min-height:0}
 #chatLog{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px 2px 10px}
 .msg{max-width:92%;padding:7px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word;line-height:1.5}
