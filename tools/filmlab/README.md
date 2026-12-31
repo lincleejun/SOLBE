@@ -6,9 +6,22 @@ It is a daemon with clients. The daemon owns the library and does the work behin
 
 ```
 tools/filmlab/
-  filmlabd.py     the daemon: library, rendering through solbe-film, AI jobs, JSON API, events
+  filmlabd.py     the daemon's entry point; its code is in lab/
+  lab/            schema.py   the slider table (one source for sliders, clamping and what the AI may set), built-in presets
+                  store.py    paths, shared state, the database
+                  looks.py    canonical looks, rendering through solbe-film, the preview cache
+                  library.py  folder browser, import, the state clients get
+                  export.py   batch export            match.py   追色
+                  ai.py       the AI jobs             server.py  JSON API, events, /img, the page's files
   filmlab         command line client
-  web/index.html  web client, served by the daemon at /
+  selftest.py     the checks behind `filmlab selftest`
+  web/            web client, served by the daemon at /: plain ES modules, no build step
+                  index.html  markup          style.css          main.js  start, event stream
+                  core.js     page state S, DOM helpers, preview URLs, the API
+                  library.js  图库 and the header       develop.js  open, edit, save, undo
+                  stage.js    the picture: zoom, pan, compare, histogram      crop.js
+                  tabs.js     tab-films.js (风格)  tab-adjust.js (调整, from the daemon's schema)  tab-ai.js (AI, chat)
+                  dialogs.js  projects, folder browser, export       keys.js  keyboard
 ```
 
 ```sh
@@ -51,6 +64,15 @@ filmlab daemon status
 ```
 
 PHOTOS is ids, file names or globs, or `all`, `edited`, `unedited`, `keep`, `rejected`, `stars>=N`, joined by commas. `--json` gives the raw answer.
+
+## Selftest
+
+```sh
+tools/filmlab/filmlab selftest            # about 15 seconds; exit code 1 when a check fails
+tools/filmlab/filmlab selftest --swift    # also runs the Swift package tests, about six minutes more
+```
+
+Run it before and after every change to the daemon, the page's API or `solbe-film`. It starts its own daemon on a temporary library and cache (never yours), makes a few small PNG fixtures, and prints one line per check: the renderer's catalogue, the API round trip (import, edit, clamping, rate, presets, defaults, events, export, removal), pixel checks (the same look twice is identical, a cropped export equals that part of the whole, long edge, border, each finishing control moves the picture the right way), RAW previews (no coloured line in the first row, white balance, time) and colour matching. RAW checks use `FILMLAB_SELFTEST_RAW=/path/file.ARW` or two files on the owner's disk, and are skipped when there is none; colour matching is skipped without `numpy` and Pillow. The AI endpoints are not called. `--keep` leaves the temporary folder, which is also kept when something fails. New checks go into `selftest.py` as functions marked `@check`.
 
 ## API
 

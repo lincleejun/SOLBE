@@ -1,0 +1,73 @@
+"""Where things are, what the parts share while the daemon runs, and the database (projects, assets, presets, kv)."""
+import hashlib, json, os, sqlite3, threading, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]           # tools/filmlab
+WEB = HERE / 'web'
+BIN = Path(os.environ.get('SOLBE_FILM', HERE.parents[1] / 'ios/Packages/SpektrafilmCore/.build/release/solbe-film'))
+HOME = Path(os.environ.get('FILMLAB_HOME', Path.home() / 'Library/Application Support/filmlab'))
+CACHE = Path(os.environ.get('FILMLAB_CACHE', Path.home() / '.cache/filmlab'))
+RAW = {'.arw', '.dng', '.raf', '.cr3', '.cr2', '.nef', '.orf', '.rw2'}
+EXTS = RAW | {'.jpg', '.jpeg', '.heic', '.heif', '.hif', '.png', '.tif', '.tiff'}
+SIZES = {'sm': 440, 'lg': 1800, 'full': None}
+
+lock = threading.RLock()
+gpu = threading.Semaphore(4)            # solbe-film processes at once
+busy = {}                               # cache file -> Lock, so one image is rendered once
+JOB = dict(export=None, ai=None)        # background work the page polls
+FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0], [0]
+
+
+def bump(): REV[0] += 1          # something changed: clients on /api/events reload
+
+
+def db():
+    t = threading.current_thread(); c = getattr(t, 'db', None)
+    if c is None:
+        HOME.mkdir(parents=True, exist_ok=True)
+        c = t.db = sqlite3.connect(HOME / 'filmlab.db', timeout=30)
+        c.row_factory = sqlite3.Row
+        c.executescript('''
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY, name TEXT NOT NULL, created REAL);
+            CREATE TABLE IF NOT EXISTS asset(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT, meta TEXT,
+                rating INTEGER DEFAULT 0, flag INTEGER DEFAULT 0, edit TEXT, ai TEXT, added REAL, UNIQUE(project_id, path));
+            CREATE TABLE IF NOT EXISTS preset(id INTEGER PRIMARY KEY, name TEXT NOT NULL, look TEXT NOT NULL, created REAL);
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);''')
+    return c
+
+
+def kv(k, v=None):
+    if v is None:
+        r = db().execute('SELECT v FROM kv WHERE k=?', (k,)).fetchone(); return json.loads(r['v']) if r else None
+    db().execute('INSERT OR REPLACE INTO kv VALUES(?,?)', (k, json.dumps(v))); db().commit()
+
+
+def chat(project, role=None, text=None):
+    """the conversation with the AI, per project; kept here so every client shows the same thread"""
+    h = kv(f'chat:{project}') or []
+    if role: h.append(dict(role=role, text=text, at=time.time())); h = h[-60:]; kv(f'chat:{project}', h)
+    return h
+
+
+def asset(i):
+    r = db().execute('SELECT * FROM asset WHERE id=?', (int(i),)).fetchone()
+    if not r: raise ValueError(f'没有这张照片：{i}')
+    return r
+
+
+def row(r): return dict(id=r['id'], name=r['name'], path=r['path'], meta=json.loads(r['meta'] or '{}'), rating=r['rating'], flag=r['flag'],
+                        edit=json.loads(r['edit']) if r['edit'] else None, ai=json.loads(r['ai']) if r['ai'] else None,
+                        raw=Path(r['path']).suffix.lower() in RAW,
+                        # goes into image URLs: row ids are reused after a removal, and browsers cache images by URL
+                        key=hashlib.sha1(f"{r['path']}|{r['added']}".encode()).hexdigest()[:10])
+
+
+def export_settings(): return {**dict(format='jpg', quality=0.94, long_edge=0, p3=False, border=0, out=str(Path.home() / 'Pictures/filmlab')), **(kv('export') or {})}
+
+
+def rate(ids, rating=None, flag=None):
+    c = db()
+    if rating is not None: c.executemany('UPDATE asset SET rating=? WHERE id=?', [(min(max(int(rating), 0), 5), i) for i in ids])
+    if flag is not None: c.executemany('UPDATE asset SET flag=? WHERE id=?', [(min(max(int(flag), -1), 1), i) for i in ids])
+    c.commit()

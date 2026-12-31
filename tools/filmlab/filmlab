@@ -16,6 +16,7 @@
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR]
     filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
     filmlab api GET|POST <path> [json]        anything else in the API
+    filmlab selftest [--swift] [--keep]       regression checks on a private daemon and a temporary library; --swift adds the Swift tests
 
 PHOTOS: ids, file names or globs, or all | edited | unedited | keep | rejected | stars>=N, separated by commas.
 Add --json to any command for the raw answer.
@@ -130,6 +131,7 @@ def main():
         elif sub == 'status': print(f"在运行：{d['url']}（pid {d['pid']}）" if d else '没有在运行')
         else: die('daemon start|stop|status')
         return
+    if cmd == 'selftest': sys.path.insert(0, str(HERE)); import selftest; sys.exit(selftest.main(rest))      # its own daemon, never the running one
     if cmd == 'open': webbrowser.open(start()['url']); return
     if cmd == 'describe': return out(api('/api/describe'))
     if cmd == 'api':

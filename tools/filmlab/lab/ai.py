@@ -1,0 +1,107 @@
+"""The AI jobs: a headless `claude -p` recommends stocks or turns one sentence into operations (JOB['ai'])."""
+import json, re, subprocess, threading
+from pathlib import Path
+
+from .export import export
+from .library import state
+from .looks import look_of, parallel, preview, set_edit
+from .schema import ITEMS, LOOK_KEYS, SCANNERS
+from .store import FILMS, JOB, PAPERS, asset, bump, chat, db, export_settings, rate, row
+
+
+def claude(prompt, timeout=420):
+    r = subprocess.run(['claude', '-p', prompt, '--allowedTools', 'Read', '--model', 'sonnet'], capture_output=True, text=True, timeout=timeout)
+    m = re.search(r'\{.*\}', r.stdout, re.S)
+    if not m: raise RuntimeError('AI 没有返回可用的结果：' + (r.stdout or r.stderr)[-300:])
+    return json.loads(m.group(0))
+
+
+def taste():
+    f = Path.home() / '.claude/skills/fineart-retouch/preference.md'
+    return f'用户的偏好写在 {f}，先读它的第一、二节（颜色、明暗）再判断。' if f.exists() else ''
+
+
+def recommend(a):
+    """which stocks suit this photo: a headless Claude reads the small previews"""
+    looks = [look_of(dict(film=f['id'])) for f in FILMS if 'push' not in f['id']]
+    parallel(lambda L: preview(a, L, 'sm'), looks + [None])
+    files = '\n'.join(f'- {L["film"]}: {preview(a, L, "sm")}' for L in looks)
+    r = claude(f'''这是同一张照片过不同胶片的小样。先 Read 对照图 {preview(a, None, "sm")}（没过胶片；RAW 的话是不带相机调色的平解码，本来就偏平偏灰，不要拿它当“好看”的标准），再 Read 下面每一张：
+{files}
+{taste()}
+选出最适合这张照片的 3 个，按好到差排。判断标准：颜色还像真的（天空、水、皮肤、羽毛不变成假色），主体清楚，有味道而不是更闷。
+只输出一行 JSON，不要别的字：{{"picks":[{{"film":"<上面的 id>","why":"<不超过 30 字，说这张图上看到了什么>"}}],"avoid":"<最不合适的一个 id>：<原因，不超过 20 字>"}}''')
+    r['picks'] = [p for p in r.get('picks', []) if any(f['id'] == p.get('film') for f in FILMS)][:3]
+    db().execute('UPDATE asset SET ai=? WHERE id=?', (json.dumps(r, ensure_ascii=False), a['id'])); db().commit()
+    return r
+
+
+def auto(ids):
+    """recommend for each photo and apply the first pick; three at a time"""
+    job = JOB['ai'] = dict(kind='auto', total=len(ids), done=0, failed=[], running=True, say='')
+    sem = threading.Semaphore(3)
+    def one(i):
+        with sem:
+            try:
+                r = recommend(asset(i))
+                if r['picks']: set_edit([i], patch=dict(film=r['picks'][0]['film']))
+            except Exception as e: job['failed'].append(f'{i}: {e}')
+            job['done'] += 1; bump()
+    parallel(one, ids)
+    job['say'] = f'给 {len(ids) - len(job["failed"])} 张照片各选了一种胶片' + (f'，{len(job["failed"])} 张没成：{job["failed"][0]}' if job['failed'] else '')
+    chat(asset(ids[0])['project_id'], 'ai', job['say'])
+    job['running'] = False; bump()
+
+
+def instruct(text, ids, project):
+    """turn one sentence into a list of operations, check them, run them"""
+    job = JOB['ai'] = dict(kind='command', total=1, done=0, failed=[], running=True, say='', select=None)
+    earlier = chat(project)[-8:]; chat(project, 'user', text); bump()
+    try:
+        rows = [row(asset(i)) for i in ids] if ids else state(project)['assets']
+        look_at = {a['id'] for a in rows[:48]}
+        shots = {}
+        def shoot(a): shots[a['id']] = str(preview(asset(a['id']), a['edit'], 'sm'))
+        parallel(shoot, [a for a in rows if a['id'] in look_at])
+        table = '\n'.join(json.dumps(dict(id=a['id'], name=a['name'], date=a['meta'].get('date'), camera=a['meta'].get('camera'), mm=a['meta'].get('mm'),
+                          iso=a['meta'].get('iso'), rating=a['rating'], flag=a['flag'], film=(a['edit'] or {}).get('film'), p=(a['edit'] or {}).get('p') or None,
+                          preview=shots.get(a['id'])), ensure_ascii=False) for a in rows[:400])
+        knobs = '\n'.join(f'- {i["path"]}: {i["label"]}' + (f'，{i["min"]} 到 {i["max"]}' if 'min' in i else '，true/false' if i.get('kind') == 'bool'
+                          else '，可选 ' + '/'.join(str(o[0]) for o in i['options'])) for i in ITEMS.values() if i['path'] not in LOOK_KEYS)
+        told = '\n'.join(('用户：' if m['role'] == 'user' else '你：') + m['text'] for m in earlier)
+        r = claude(f'''你在操作一个胶片修图软件，和用户是连续对话。{"之前几轮：" + chr(10) + told + chr(10) if told else ""}用户现在说：「{text}」
+像“再暖一点”“还是太暗”“撤回刚才的”这类话是接着上一步说的，照着表里现在的 film 和 p 往下改，不要从头来。范围只有一张时，先 Read 它的 preview 看清楚再动手。
+范围是{"用户选中的照片" if ids else "当前项目的全部照片"}，每行一张（preview 是它现在的小图，需要看内容时才 Read）：
+{table}
+
+可用胶片：{", ".join(f["id"] + ("(反转片)" if f["positive"] else "") for f in FILMS)}
+相纸：{", ".join(p["id"] for p in PAPERS)}；扫描仪：{", ".join(SCANNERS)}
+look 的写法：{{"film": "...", "ev": 0.3, "mm": 35, "scan": false, "print": "...", "scanner": "...", "p": {{"<参数路径>": 值}}}}，只写要改的键，其余保持原样。
+p 里可用的参数路径：
+{knobs}
+{taste()}
+把这句话变成操作，只输出一行 JSON，不要别的字：
+{{"say": "<一两句话告诉用户你做了什么、为什么>", "ops": [
+  {{"op": "edit", "ids": [..], "look": {{..}}}},          给这些照片改效果；还没有效果的照片必须带 film
+  {{"op": "clear", "ids": [..]}},                          去掉效果
+  {{"op": "rate", "ids": [..], "rating": 0-5, "flag": 1|0|-1}},   评星、留用(1)、淘汰(-1)，两个键可以只写一个
+  {{"op": "select", "ids": [..]}},                        在界面上选中这些照片
+  {{"op": "export", "ids": [..]}}                         按当前导出设置导出
+]}}
+只用上面出现过的 id。用户没要求的不要做。看不出来或做不到，就让 ops 为空并在 say 里说明。''')
+        known = {a['id'] for a in rows}; done = []
+        for op in r.get('ops', []):
+            ids_ = [int(i) for i in op.get('ids', []) if int(i) in known]
+            if not ids_: continue
+            if op['op'] == 'edit':
+                todo = [i for i in ids_ if asset(i)['edit'] or (op.get('look') or {}).get('film')]
+                set_edit(todo, patch=op.get('look') or {}); done.append(f'改效果 {len(todo)} 张')
+            elif op['op'] == 'clear': set_edit(ids_, None); done.append(f'去掉效果 {len(ids_)} 张')
+            elif op['op'] == 'rate': rate(ids_, op.get('rating'), op.get('flag')); done.append(f'评级 {len(ids_)} 张')
+            elif op['op'] == 'select': job['select'] = ids_; done.append(f'选中 {len(ids_)} 张')
+            elif op['op'] == 'export':
+                threading.Thread(target=export, args=(ids_, export_settings()), daemon=True).start(); done.append(f'导出 {len(ids_)} 张')
+        job['say'] = (r.get('say') or '') + ('（' + '，'.join(done) + '）' if done else '（没有改动）')
+    except Exception as e: job['failed'].append(str(e)); job['say'] = f'没做成：{e}'
+    chat(project, 'ai', job['say'])
+    job['done'] = 1; job['running'] = False; bump()
