@@ -7,9 +7,9 @@ recipes.json, preference.md, decisions.md of fineart-retouch) and were fitted on
 The optional small-model pass (pick) only chooses between two finished candidates of a photo the rules were unsure about.
 
 Hooks for the other builders' pieces, each working today in a simple form:
-  matte()    the subject, person and sky mattes: filmlab-matte now; lab/masks.py can take over behind the same answer
+  matte()    the subject, person and sky mattes, from lab/masks.py
   denoise()  "denoise if it helps": LightCraft's noise reduction by ISO, and a word when DxO (lab/dxo.py) would do better; the report offers to queue those"""
-import hashlib, json, math, os, re, subprocess, threading, time
+import hashlib, json, math, re, subprocess, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -17,14 +17,27 @@ from .check import check, lab
 from .export import export
 from . import dxo
 from .looks import look_of, preview, set_edit, trim_of
-from .masks import shown_box
+from .masks import SURE, raw_matte, shown_box
 from .schema import BUILTINS
-from .store import BIN, CACHE, HOME, JOB, asset, bump, db, kv
+from .store import CACHE, JOB, asset, bump, db, kv
 
-MATTE = Path(os.environ.get('FILMLAB_MATTE', BIN.parent / 'filmlab-matte'))
 NEUTRAL = dict(v=2, film=None, p={})
 KINDS = dict(animal='鸟兽', person='人物', landscape='风光')
 C = lambda *v: [[round(v[i] / 255, 4), round(v[i + 1] / 255, 4)] for i in range(0, len(v), 2)]
+# (fit) the tone curve that takes filmlab's default develop to Lightroom's neutral frame, which every recipe and every accepted number was made on:
+# luma quantiles of the two matched on the 24 photos (within 2 of 255 afterwards). The default develop is flatter: its darks 16 higher, its brights 20 lower.
+LR_TONE = [(0, 0), (40, 24), (72, 64), (104, 105), (136, 150), (168, 190), (200, 218), (232, 237), (255, 255)]
+
+
+def over(curve):
+    """a recipe's point curve (made on Lightroom's neutral) as one curve on filmlab's default develop: LR_TONE first, then the recipe's"""
+    xs, ys = zip(*(curve or [[0, 0], [1, 1]])); out = []
+    for x, y in LR_TONE:
+        y /= 255; i = max(k for k in range(len(xs) - 1) if xs[k] <= y); out.append([round(x / 255, 3), round(ys[i] + (ys[i + 1] - ys[i]) * (y - xs[i]) / (xs[i + 1] - xs[i]), 3)])
+    return out
+
+
+LRN = dict(v=2, film=None, p={'curve.master': over(None), 'color.saturation': -15})        # filmlab's stand-in for Lightroom's neutral frame: what a photo is measured on
 hsl = lambda **c: {f'mixer.{k}.{n}': v for k, t in c.items() for n, v in zip(('hue', 'sat', 'lum'), t) if v}
 
 # Every number the rules use, with where it came from. (r) = recipes.json, (v) = the 24 accepted versions.json, (d) = decisions.md,
@@ -32,10 +45,12 @@ hsl = lambda **c: {f'mixer.{k}.{n}': v for k, t in c.items() for n, v in zip(('h
 RULES = dict(
     # the part all 22 accepted colour versions share (v); it is also the built-in 成片基调 without its grading.
     # blue hue: (fit) the default develop's blue sky sits 4 to 7 a* toward magenta of the accepted finals (DSC5380, DSC09857); -30 brings it within 2. It belongs in the engine's baseline.
-    base={'light.contrast': 6, 'light.shadows': 14, 'light.whites': 10, 'light.blacks': -10, 'color.vibrance': 4, 'mixer.blue.hue': -30},
+    # saturation: (fit) with LR_TONE on, the default develop carries 1.15 times the colour of Lightroom's neutral frame; -15 makes it 1.0 (dE to that frame 4.8 -> 1.8)
+    base={'light.contrast': 6, 'light.shadows': 14, 'light.whites': 10, 'light.blacks': -10, 'color.vibrance': 4, 'color.saturation': -15, 'mixer.blue.hue': -30},
     animal=dict(p={'curve.master': C(0, 0, 50, 42, 128, 126, 204, 206, 255, 250), **hsl(green=(-10, -25, -6), yellow=(-6, -8, -2))},     # (r) bird-even
                 subject=dict(exposure=.15, shadows=8, texture=15), surround=-.3),       # (v) the accepted animals' subject masks: exposure 0.15, shadows 8, texture 15 at the median
     dark=dict(subject=dict(exposure=.25, shadows=14, texture=15)),                      # (r) bird-busy, (v) DSC9128: a subject darker than what surrounds it
+    backlit=dict(subject=dict(exposure=1.2, shadows=60, texture=18, clarity=8, highlights=-30)),      # (r) bird-backlit "提亮主要靠主体的阴影": a black shape, only on a denoised source; (d 30) the checks stop a lift that shows
     white=dict(p={'light.whites': 4, 'curve.master': C(0, 0, 52, 42, 126, 122, 202, 208, 255, 251)},                                       # (r) bird-white
                subject=dict(shadows=4, texture=16, clarity=5, highlights=-10), surround=0),
     landscape=dict(p={'effects.clarity': 9, 'effects.dehaze': 5, 'curve.master': C(0, 0, 54, 46, 128, 130, 202, 212, 255, 252), 'vignette.amount': -8,   # (r) land-mountain-clear
@@ -45,8 +60,13 @@ RULES = dict(
                 subject=dict(exposure=.1, shadows=8), surround=-.15),
     hi=((65, 0), (75, -10), (85, -25), (97, -30), (101, -60)),   # (d 9) no highlights, no recovery: brightest 5% under 65 / 75 / 85 -> 0 / -10 / -25, else the recipes' -30; (v) DSC5416, a clipped sky: -75
     # exposure. (fit) with the recipe on and exposure 0 the accepted finals are matched within 0.3 stops on 13 of 24. What moved the others:
-    floor=dict(animal=42, person=75),                     # (fit, p 6, tune.md "整张都欠曝") a dim frame is raised until its brightest 5% reach this; accepted: 40-49 for dim birds, 66-92 for people
-    ev=dict(animal=(-.3, 1.5), person=(-.3, 1), landscape=(0, 0)),       # (v) accepted Exposure2012 runs -0.4 ... +1.9; (fit) landscapes are left where the default develop puts them: a dusk stays a dusk
+    # All of it is measured inside the crop, on the default develop under LR_TONE (the frame the owner's numbers were written on).
+    floor=dict(animal=42, person=75),                     # (d 29, fit) a dim frame (brightest 5% under 42) is raised until they reach this; accepted: 40 and 42 for dark birds on a dusk sky, 66-92 for people
+    floor_subject=45,                                     # (d 15, 29, v DSC09195) ... but when the bright end is the subject itself (a bird in front of a dark wood), until the subject's median is here: accepted 49, and 40 to 63 is where accepted birds sit
+    bright=(46, 44, -.6),                                 # (fit, p 6a) a frame whose median is above 46 comes down to 44: the eight accepted finals that started there sit at 40 to 45
+    short=(66, 68, .4, 50),                               # (fit) a bright end under 66 goes up to 68, by at most 0.4 stops (d 31), unless the frame started under 50 (a dusk stays a dusk: DSC8809): accepted 67 to 76 for DSC01121, DSC2801, DSC7179, DSC9128
+    grey=(50, 9, 75, 1.0),                                # (r) bird-grey-sky "环境色接近中性，反差低 ... 背景到 75-90": a ground brighter than 50, chroma under 9, behind a darker subject is raised to 75, by at most a stop (v DSC05487: 74)
+    ev=dict(animal=(-.6, 1.8), person=(-.6, 1), landscape=(-.6, .4)),    # (v) accepted Exposure2012 runs -0.4 ... +1.9; (d 29) 1.8 at most; a dusk landscape is never raised (dim frames are only raised for animals)
     white_top=90,                                         # (r) bird-white "白羽最亮处不超过 97"; (d 15) feathers go white above it
     bright_subject=45,                                    # (d 15) a subject already brighter than this gets at most +0.1 through its mask
     dark_gap=12,                                          # (fit) a subject this many L under its surroundings gets the stronger mask
@@ -61,23 +81,17 @@ RULES = dict(
 # ---- 1. understand ---------------------------------------------------------------------------------
 
 def matte(a, kind):
-    """hook "subject mask": filmlab-matte's JSON for this photo (None when it found nothing), with 'file' = a 512 px
-    greyscale PNG. Kept under FILMLAB_HOME because edits point at it. lab/masks.py can answer here instead."""
-    src = Path(a['path']); st = src.stat()
-    png = HOME / 'mattes' / (hashlib.sha1(f'{src}|{st.st_mtime_ns}|{st.st_size}|{kind}'.encode()).hexdigest()[:20] + f'-{kind}.png'); js = png.with_suffix('.json')
-    if not js.exists():
-        if not MATTE.exists(): raise ValueError(f'找不到 {MATTE}：先编译 Swift 包（README 的第一条命令）')
-        png.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run([str(MATTE), kind, str(src), '-o', str(png), '--long-edge', '512'], capture_output=True, text=True)
-        if r.returncode not in (0, 2): raise RuntimeError(f'filmlab-matte {kind}: {r.stderr.strip()[:200]}')
-        j = json.loads(r.stdout) if r.returncode == 0 else None
-        js.write_text(json.dumps(j and dict(j, file=str(png))))
-    j = json.loads(js.read_text()); t = trim_of(src, json.loads(a['meta'] or '{}'))
-    if j and t:                    # the tool saw the whole DxO frame; filmlab shows it less its rim (as lab/masks.py does)
-        w, h = j['input']['width'], j['input']['height']; fit = lambda b: shown_box(b, w, h, t); j['rect'] = fit([0, 0, 1, 1])
-        if j.get('box'): j['box'] = fit(j['box'])
-        for i in j.get('instances', []): i['box'] = fit(i['box'])
-    return j
+    """filmlab-matte's answer for this photo (None when it found nothing), through lab/masks.py so that it is the matte
+    the renders use: boxes in the frame filmlab shows, 'file' (the patch round what was found) and 'rect' (where it lies).
+    Vision can lose a subject in the denoised DNG that it sees in the original (DSC05487: nothing found in the DNG): then
+    the original's matte is used, moved to the DNG's frame, and 'moved' says so."""
+    t = trim_of(a['path'], json.loads(a['meta'] or '{}')); j, f = raw_matte(a['path'], kind); move = None
+    if not f and kind == 'subject' and a['path'] != a['orig']:
+        j, f = raw_matte(a['orig'], kind); d = json.loads(a['dxo']); (W0, H0), (W1, H1), (sx, tx, sy, ty) = d['size0'], d['size1'], d['map']; t = 0
+        move = lambda b: [round(v, 5) for v in ((sx * b[0] * W0 + tx) / W1, (sy * b[1] * H0 + ty) / H1, (sx * b[2] * W0 + tx) / W1, (sy * b[3] * H0 + ty) / H1)]
+    if not f: return None
+    w, h = j['input']['width'], j['input']['height']; fit = lambda b: (move or (lambda x: x))(shown_box(b, w, h, t))
+    return dict(j, file=str(f), rect=fit(j['output']['rect']), box=fit(j['box']) if j.get('box') else None, instances=[dict(i, box=fit(i['box'])) for i in j.get('instances', [])], moved=bool(move))
 
 
 def kind_of(s, p):
@@ -91,18 +105,21 @@ def kind_of(s, p):
     return 'landscape' if i['area'] > .6 or i['touches_edge'] and i['area'] >= .2 else 'animal'       # a "subject" that fills the frame or runs off it is the scene itself
 
 
-def stats(jpg, m=None, box=None):
-    """lightness (CIE L) of a picture: median, 5%, 95%; with a matte the subject's median and 95%, and the median of what surrounds it"""
+def stats(jpg, m=None, box=None, crop=None, rect=None):
+    """lightness (CIE L) of a picture inside its crop: median, 5%, 95%; with a matte the subject's median and 95%, and the median of what surrounds it"""
     import numpy as np
     from PIL import Image
-    im = Image.open(jpg).convert('RGB'); im.thumbnail((600, 600)); L = lab(np.asarray(im, float), np)[1]; H, W = L.shape
-    o = dict(med=np.median(L), p5=np.percentile(L, 5), p95=np.percentile(L, 95))
+    im = Image.open(jpg).convert('RGB'); im.thumbnail((600, 600)); _, L, A_, B_ = lab(np.asarray(im, float), np); H, W = L.shape; c = crop or [0, 0, 1, 1]
+    F = L[round(c[1] * H):round((c[1] + c[3]) * H), round(c[0] * W):round((c[0] + c[2]) * W)]
+    o = dict(med=np.median(F), p5=np.percentile(F, 5), p95=np.percentile(F, 95))
     if m:
-        S = np.asarray(Image.open(m).convert('L').resize((W, H))) > 127
+        r = rect or [0, 0, 1, 1]; x0, y0 = round(r[0] * W), round(r[1] * H); full = Image.new('L', (W, H))           # the matte is a patch laid over rect
+        full.paste(Image.open(m).convert('L').resize((max(1, round(r[2] * W) - x0), max(1, round(r[3] * H) - y0))), (x0, y0)); S = np.asarray(full) > 127
         if S.sum() >= 12:
             bw, bh = box[2] - box[0], box[3] - box[1]; x0, x1, y0, y1 = (max(0, int(v)) for v in ((box[0] - bw) * W, (box[2] + bw) * W, (box[1] - bh) * H, (box[3] + bh) * H))
             near = np.zeros((H, W), bool); near[y0:y1 + 1, x0:x1 + 1] = True; near &= ~S
-            o |= dict(sub=np.median(L[S]), sub95=np.percentile(L[S], 95), out=np.median(L[near if near.sum() > 50 else ~S]))
+            O = near if near.sum() > 50 else ~S
+            o |= dict(sub=np.median(L[S]), sub95=np.percentile(L[S], 95), out=np.median(L[O]), out_c=np.median(np.hypot(A_[O], B_[O])), out_w=np.percentile(L[O], 90) - np.percentile(L[O], 10))
     return {k: round(float(v), 1) for k, v in o.items()}
 
 
@@ -112,7 +129,8 @@ def horizon(sky):
     import numpy as np
     from PIL import Image
     if not sky or sky.get('confidence', 0) < .9 or sky.get('warnings'): return None
-    m = np.asarray(Image.open(sky['file']).convert('L')) > 127; H, W = m.shape
+    m = Image.open(sky['file']).convert('L'); r = sky['input']['height'] / sky['input']['width']          # the patch is square: back to the photo's shape
+    m = np.asarray(m.resize((512, round(512 * r)) if r <= 1 else (round(512 / r), 512))) > 127; H, W = m.shape
     cols = [x for x in range(W) if m[0, x] and not m[:, x].all()]
     if len(cols) < .8 * W: return None
     y = np.array([np.argmin(m[:, x]) for x in cols], float); x = np.array(cols, float); k, b = np.polyfit(x, y, 1); res = np.abs(y - (k * x + b))
@@ -145,10 +163,9 @@ def understand(a):
     sub = p if kind == 'person' else s if kind == 'animal' else None
     inst = sub and next((i for i in sub['instances'] if i['index'] in sub['chosen']), sub['instances'][0])
     near = [i['box'] for i in sub['instances'] if i['area'] >= .3 * inst['area']] if sub else []         # two birds flying together are framed together
-    u = dict(kind=kind, w=w, h=h, iso=m.get('iso'), box=sub and sub['box'], matte=sub and sub['file'], rect=sub and sub.get('rect'), sky=sky, err=got.get('err'),
+    u = dict(kind=kind, w=w, h=h, iso=m.get('iso'), box=sub and sub['box'], matte=sub and sub['file'], rect=sub and sub.get('rect'), moved=bool(sub and sub.get('moved')), sky=sky, err=got.get('err'),
              frame=[min(b[0] for b in near), min(b[1] for b in near), max(b[2] for b in near), max(b[3] for b in near)] if len(near) > 1 else None,
              touches=bool(inst and inst['touches_edge']), score=inst and inst.get('score'), others=len(sub['instances']) - 1 if sub else 0, all=[i['box'] for i in sub['instances'] if i is not inst] if sub else [])
-    u['n'] = stats(preview(a, NEUTRAL, 'lg'), u['matte'], u['box'])
     return u
 
 
@@ -158,36 +175,47 @@ def tone(a, u):
     """the look for this photo before exposure is solved: the accepted base, the recipe of its situation, highlights from
     the histogram, a subject mask and quieter surroundings. Returns (look, words for the report)."""
     R, n, kind = RULES, u['n'], u['kind']; say = []
-    white = kind == 'animal' and n.get('sub', 0) > 68 and n['sub95'] > 85; u['white'] = white
+    white = kind == 'animal' and n.get('sub', 0) > 68 and n['sub95'] > 85; u['white'] = white; g = R['grey']
+    u['grey'] = kind == 'animal' and not white and 'sub' in n and n['out'] > g[0] and n['out_c'] < g[1] and n['sub'] < n['out'] - R['dark_gap']
     r = dict(R['white' if white else kind]); p = {**R['base'], **(R[kind]['p'] if white else {}), **r['p']}; masks = []
     if white: say.append('白色主体：保住高光')
+    if u['grey']: say.append('灰白的天或水衬着暗的主体：整体提亮，不让它发闷')
+    elif kind == 'animal' and n.get('sub', 99) < R['black_subject'] and a['path'] != a['orig']: r['subject'] = R['backlit']['subject']; say.append('主体是黑的，源文件降过噪：用蒙版把暗部提出来')
     elif kind == 'animal' and 'sub' in n and n['out'] - n['sub'] > R['dark_gap'] and n['sub95'] < 75: r['subject'] = R['dark']['subject']; say.append('主体比周围暗：多提一点')
     hi = next(v for lim, v in R['hi'] if n['p95'] < lim)
     if hi: p['light.highlights'] = hi; say.append(f'高光 {hi}')
     if u['matte'] and r.get('subject'):
         adj = dict(r['subject'])
         if n.get('sub', 0) > R['bright_subject'] and adj.get('exposure', 0) > .1: adj['exposure'] = .1
-        masks.append(dict(kind='object', matte=u['matte'], rect=u['rect'], feather=20, name='主体', adjust=adj))
-        if r.get('background'): masks.append(dict(kind='object', matte=u['matte'], rect=u['rect'], feather=20, invert=True, name='背景', adjust=dict(exposure=r['background'])))
+        # a found mask, so the render makes the matte lab/masks.py's way (edge pulled inside the outline: no bright rim) and finds it again when the source changes
+        masks.append(dict(kind='object', matte=u['matte'], rect=u['rect'], name='主体', adjust=adj) if u['moved'] else dict(kind='person' if kind == 'person' else 'subject', name='主体', adjust=adj))
     if u['box'] and r.get('surround'):
         b = u['box']; rw, rh, k = R['radial']
         masks.append(dict(kind='radial', center=[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], rx=max(rw, k * (b[2] - b[0])) / 2, ry=max(rh, k * (b[3] - b[1])) / 2, feather=100, invert=True,
                           name='四周收光', adjust=dict(exposure=r['surround'])))
         say.append('四周收光')
     sky = u['sky']
-    if r.get('sky') and sky and sky.get('confidence', 0) >= .7 and not sky.get('warnings') and .05 < sky['coverage'] < .7:
-        masks.append(dict(kind='object', matte=sky['file'], rect=sky.get('rect'), feather=30, name='天空', adjust=dict(exposure=r['sky']))); say.append('天空收一点')
+    if r.get('sky') and sky and sky.get('confidence', 0) >= SURE and not sky.get('warnings') and .05 < sky['coverage'] < .7:
+        masks.append(dict(kind='sky', feather=30, name='天空', adjust=dict(exposure=r['sky']))); say.append('天空收一点')
+    p['curve.master'] = over(p.get('curve.master'))
     nr, word = denoise(a, u); p.update(nr)
     if word: say.append(word)
     return dict(v=2, film=None, p=p, masks=masks), say
 
 
 def target(u, s, ev):
-    """how many stops the exposure should still move, from the measured result s. The subject is never chased with the
-    exposure (d 15, 23: that is what blew the feathers); a dim frame is raised, white feathers are kept under white_top."""
-    R = RULES; lo, hi = R['ev'][u['kind']]; d = 0
-    if u.get('white') and s.get('sub95', 0) > R['white_top']: d = (R['white_top'] - s['sub95']) / 12
-    elif s['p95'] < R['floor'].get(u['kind'], 0): d = stops(s['p95'], R['floor'][u['kind']])
+    """how many stops the exposure should still move, from the measured result s (inside the crop). The frame is judged by
+    its ends and its middle; the subject is never chased with the exposure (d 15, 23: that is what blew the feathers).
+    White feathers stay under white_top; a dim frame is raised by its bright end; a bright frame comes down to where the
+    accepted ones sit; a bright end that fell short is brought up a little."""
+    R = RULES; kind = u['kind']; lo, hi = R['ev'][kind]; n = u['n']; d = 0; (over_, to, down), (under, up_to, up, gate) = R['bright'], R['short']
+    if n['p95'] < R['floor'].get(kind, 0):
+        now, want = (s['sub'], R['floor_subject']) if kind == 'animal' and n.get('sub', 0) > n.get('out', 99) else (s['p95'], R['floor'][kind])
+        if now < want or ev > 0 and now > want + 2: d = max(stops(now, want), -ev)                # both ways: the first step can overshoot
+    elif u.get('grey'): d = stops(s['out'], R['grey'][2]) if s['out'] < R['grey'][2] - 2 else 0
+    elif s['med'] > over_ or ev < 0 and s['med'] > to + 1: d = max(stops(s['med'], to), min(down - ev, 0))
+    elif kind != 'person' and s['p95'] < under and n['p95'] >= gate: d = max(min(stops(s['p95'], up_to), up - ev, stops(s['med'], over_)), 0)
+    if u.get('white') and s.get('sub95', 0) > R['white_top']: d = min(d, max((R['white_top'] - s['sub95']) / 12, min(-.3 - ev, 0)))        # (r) bird-white: -0.6 to -0.1; the accepted puffin keeps a specular 99
     return min(max(ev + d, lo), hi) - ev
 
 
@@ -197,8 +225,8 @@ def stops(now, want): return math.log2((max(want, 1) / 100) ** 2.4 / (max(now, 1
 def solve(a, u, L):
     """set light.exposure by measuring the render, at most three rounds (about 30 ms each)"""
     ev = 0.0
-    for _ in range(3):
-        L['p']['light.exposure'] = round(ev, 2); d = target(u, stats(preview(a, look_of(L), 'lg'), u['matte'], u['box']), ev)
+    for _ in range(4):
+        L['p']['light.exposure'] = round(ev, 2); d = target(u, stats(preview(a, look_of(L), 'lg'), u['matte'], u['box'], u.get('crop'), u['rect']), ev)
         if abs(d) < .08: break
         ev += d * .85
     if not L['p']['light.exposure']: L['p'].pop('light.exposure')
@@ -323,21 +351,21 @@ def other(L, u, s, dark):
 
 def unsure(a, L, u):
     """why this result needs a look: the checks that fired, and a subject that is a black shape"""
-    fired = found(a, L, u); s = stats(preview(a, L, 'lg'), u['matte'], u['box']); dark = s.get('sub', 99) < RULES['black_subject']
+    fired = found(a, L, u); s = stats(preview(a, L, 'lg'), u['matte'], u['box'], u.get('crop'), u['rect']); dark = s.get('sub', 99) < RULES['black_subject']
     return fired, s, dark
 
 
-def plan(a, ratio=1.5, model=False, style=None, every=False):
+def plan(a, ratio=1.5, model=False, style=None, every=False, second=True):
     """everything for one photo, nothing saved: {look, state: done | look, why: [...], line, u, seconds, calls}.
     model: False, or 'haiku' / 'sonnet' to let it choose between two candidates of an unsure photo (every: of every photo)"""
-    t0 = time.time(); u = understand(a); L, say = tone(a, u); solve(a, u, L); why = []
+    t0 = time.time(); u = understand(a); crop, word = crop_for(u, ratio); u['crop'] = crop
+    u['n'] = stats(preview(a, LRN, 'lg'), u['matte'], u['box'], crop, u['rect']); L, say = tone(a, u); solve(a, u, L); why = []
     ev = L['p'].get('light.exposure', 0)
     if ev: say.insert(0, f'曝光 {ev:+.2f}')
     if ev >= RULES['ev'][u['kind']][1] > 0: why.append(f'原片很暗，曝光已经加到上限 {ev:+.1f} 档')
     angle = horizon(u['sky'])
     if angle: L['p']['finish.angle'] = angle; say.append(f'拉直 {angle:+.1f}°')
     elif u['kind'] != 'animal': say.append('没找到可靠的地平线，没有拉直')
-    crop, word = crop_for(u, ratio)
     if crop: L['crop'] = crop
     if word: say.append(word)
     if '没有裁切' in word: why.append(word)
@@ -346,12 +374,12 @@ def plan(a, ratio=1.5, model=False, style=None, every=False):
     if u['kind'] == 'animal' and u['others']: say.append(f'画面里有 {u["others"] + 1} 个主体，按最显眼的那个调')
     if style:               # a preset or a film look laid over the automatic tone: its film and its values win, the masks add up
         L = {**L, **{k: style[k] for k in ('film', 'scan', 'print', 'scanner', 'ev', 'mm') if k in style}, 'p': {**L['p'], **style['p']}, 'masks': L['masks'] + style.get('masks', [])}; say.append('叠加风格')
-    L = look_of(L); fired, s, dark = unsure(a, L, u)
-    if fired:
+    L = look_of(L); fired, s, dark = unsure(a, L, u); tries = dict(fired=[f[0] for f in fired], first=L)          # what the second try saw and did, for the report and for studio/oneclick_fit.py
+    if fired and second:
         M = json.loads(json.dumps(L)); tried = second_try(M, fired)
         if tried:
-            M = look_of(M); again = unsure(a, M, u)
-            if len(again[0]) < len(fired): L, (fired, s, dark) = M, again; say.append('检查后重做：' + tried)
+            M = look_of(M); again = unsure(a, M, u); tries |= dict(did=tried, after=[f[0] for f in again[0]], kept=len(again[0]) < len(fired))
+            if tries['kept']: L, (fired, s, dark) = M, again; say.append('检查后重做：' + tried)
     calls = 0
     if model and (every or fired or dark or why) and not style:
         B, word = other(L, u, s, dark); got = pick(a, u, L, B, model); calls = 1
@@ -362,7 +390,7 @@ def plan(a, ratio=1.5, model=False, style=None, every=False):
         else: say.append('小模型在两版里选了规则的这一版')
     why += [f'{n}：{t}' for _, _, n, t in fired]
     if dark: why.append(f'主体几乎是黑的（亮度 {s["sub"]:.0f}）：' + ('是剪影就这样；要看清羽毛，得先降噪再单独提亮' if u['kind'] == 'animal' else '人在背光或阴影里，是剪影就这样；要看清脸得单独补光'))
-    return dict(look=L, state='look' if why else 'done', why=why, line=f'{KINDS[u["kind"]]} · ' + ' · '.join(say), u={k: u[k] for k in ('kind', 'box', 'touches', 'score', 'others', 'n')}, result=s,
+    return dict(look=L, state='look' if why else 'done', why=why, line=f'{KINDS[u["kind"]]} · ' + ' · '.join(say), u={k: u[k] for k in ('kind', 'box', 'touches', 'score', 'others', 'n')}, result=s, tries=tries,
                 seconds=round(time.time() - t0, 2), calls=calls)
 
 

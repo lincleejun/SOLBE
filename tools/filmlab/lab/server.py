@@ -80,7 +80,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
                                                   float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
             if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
-                return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every'))))
+                return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every')), q.get('second') != '0'))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 if look == 'emb': return self.send(200, cull.picture(a, q.get('size') if q.get('size') in SIZES else 'sm'), 'image/jpeg')
