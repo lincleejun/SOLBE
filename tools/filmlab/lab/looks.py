@@ -4,8 +4,9 @@ look ("v": 2) is two stages: solbe-film decodes, through a film or not (stage1),
 import hashlib, json, subprocess, sys, threading
 from pathlib import Path
 
-from . import engine
-from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, MASK_ADJUST, MASK_KINDS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
+from . import engine, masks
+from .masks import mask_of
+from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
 from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, PAPERS, RAW, RENDERS, SIZES, asset, busy, db, gpu, lock
 
 
@@ -68,24 +69,6 @@ def look_of(q):
         w, h = min(max(float(c[2]), .02), 1 - x), min(max(float(c[3]), .02), 1 - y)
         if (x, y, w, h) != (0, 0, 1, 1): L['crop'] = [round(v, 5) for v in (x, y, w, h)]
     return L
-
-
-def mask_of(m):
-    """a canonical mask recipe: kind, the numbers of its shape (fractions of the uncropped photo), invert, feather,
-    and the adjustments made through it. linear: full at start and beyond it, gone at end. radial: an ellipse.
-    luminance: the brightness range lo...hi. object: a matte file made elsewhere (engine.seg_of)."""
-    try:
-        k = m.get('kind'); num = lambda v, lo, hi: round(min(max(float(v), lo), hi), 4); pt = lambda q: [num(q[0], -1, 2), num(q[1], -1, 2)]
-        if k not in MASK_KINDS: raise ValueError(f'蒙版类型只能是 {"、".join(MASK_KINDS)}，不是 {k}')
-        out = dict(kind=k, invert=bool(m.get('invert')), feather=num(m.get('feather', dict(radial=50, luminance=10).get(k, 0)), -100 if k == 'object' else 0, 100))
-        if k == 'linear': out.update(start=pt(m['start']), end=pt(m['end']))
-        elif k == 'radial': out.update(center=pt(m['center']), rx=num(m['rx'], .005, 3), ry=num(m['ry'], .005, 3), angle=num(m.get('angle', 0), -180, 180))
-        elif k == 'luminance': out.update(lo=num(min(m['lo'], m['hi']), 0, 1), hi=num(max(m['lo'], m['hi']), 0, 1))
-        else: out.update(matte=str(m['matte']), choke=num(m.get('choke', 0), -100, 100))
-        if m.get('name'): out['name'] = str(m['name'])[:40]
-        out['adjust'] = {a: num(v, *MASK_ADJUST[a]) for a, v in sorted((m.get('adjust') or {}).items()) if a in MASK_ADJUST and v}
-        return out
-    except (KeyError, IndexError, TypeError) as e: raise ValueError(f'蒙版 {m.get("kind") if isinstance(m, dict) else m} 缺少参数：{e}')
 
 
 def render_key(L): return json.dumps({k: v for k, v in L.items() if k != 'crop'}, sort_keys=True) if L else 'orig'
@@ -213,14 +196,21 @@ def prune1():
             if '.tmp.' not in f.name: f.unlink(missing_ok=True)
 
 
+def resolved(a, L, show=None):
+    """a version 2 look with its found masks (subject, person, background, sky) as the mattes of this photo: what the engine renders"""
+    return masks.resolved(a['path'], L, trim_of(a['path'], json.loads(a['meta'] or '{}')), show)
+
+
 def develop(a, L, out, size='full', p3=False, **export):
     """render a version 2 look: stage 1, then LightCraft; uncropped, straightened"""
-    engine.ENGINE.render(stage1(a, L, size, p3), L, out, longEdge=SIZES[size] or 0, **export)
+    engine.ENGINE.render(stage1(a, L, size, p3), resolved(a, L), out, longEdge=SIZES[size] or 0, **export)
 
 
-def preview(a, L, size, angle=0):
-    """angle only matters without a look: the reference image turned to line up with a straightened edit"""
+def preview(a, L, size, angle=0, show=None):
+    """angle only matters without a look: the reference image turned to line up with a straightened edit.
+    show = the index of one mask to paint red over the picture ("显示蒙版")"""
     src = Path(a['path']); st = src.stat(); au = auto(a); v2 = bool(L) and L.get('v') == 2
+    if v2: L = resolved(a, L, show)             # the mattes' names carry what made them, so the look now names this picture
     if v2: au = dict(au, mattes=[Path(m['matte']).stat().st_mtime_ns for m in L.get('masks', []) if m['kind'] == 'object' and Path(m['matte']).is_file()])     # a matte made again is another picture
     name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name

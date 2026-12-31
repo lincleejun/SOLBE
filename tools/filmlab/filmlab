@@ -9,6 +9,11 @@
     filmlab ls [PHOTOS] [--json]
     filmlab edit PHOTOS [--film ID | --film none] [--ev N] [--set path=value]... [--preset NAME] [--print ID | --scan [--scanner ID]] [--crop x,y,w,h]
                         [--masks '<JSON list>'] [--clear]      a new edit needs no film; --set takes every path of `filmlab knobs`, a curve as [[x,y],...]
+    filmlab mask PHOTOS add subject|person|background|sky|linear|radial|luminance [--set exposure=0.3]... [--pick x,y | --all] [--invert] [--feather N]
+                        [--choke F] [--start x,y --end x,y] [--center x,y --rx N --ry N --angle N] [--lo N --hi N] [--name TEXT] [--force]
+    filmlab mask PHOTOS list | remove N | clear | set N [--set key=value]... [--on | --off] [--invert | --no-invert] [--feather N] [--force]
+                                              local adjustments; N counts from 1; --force uses a sky the tool is not sure of
+    filmlab matte PHOTO [subject|person|sky] [--pick x,y | --all]     what filmlab-matte finds: instances, boxes, warnings
     filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
     filmlab preset save <name> --from <photo> | preset rm <name>
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
@@ -222,6 +227,76 @@ def main():
             s = api('/api/edit', dict(ids=ids, patch=patch))
         A = [a for a in s['assets'] if a['id'] in ids]
         out(A) if as_json else table(s, A)
+    elif cmd == 'mask':
+        if len(rest) < 2: die('mask PHOTOS add KIND ... | list | remove N | clear | set N ...')
+        A = pick(s, rest[0]); sub = rest[1]; rest = rest[2:]; M = s['masks']; adj = {i['key']: i for i in M['adjust']}; kinds = {k['kind']: k for k in M['kinds']}
+        pt = lambda v: [float(x) for x in v.split(',')]
+        def changes(m):                                 # the options add and set share, laid onto mask m
+            while '--set' in rest:
+                k, _, v = opt(rest, '--set').partition('=')
+                if k not in adj: die(f'蒙版里没有这一项：{k}。可用：{"、".join(adj)}')
+                m.setdefault('adjust', {})[k] = float(v)
+            for k in ('feather', 'choke', 'rx', 'ry', 'angle', 'lo', 'hi'):
+                v = opt(rest, '--' + k)
+                if v is not None: m[k] = float(v)
+            for k in ('pick', 'start', 'end', 'center'):
+                v = opt(rest, '--' + k)
+                if v is not None: m[k] = pt(v)
+            if opt(rest, '--all', flag=True): m['all'] = True; m.pop('pick', None)
+            if opt(rest, '--invert', flag=True): m['invert'] = True
+            if opt(rest, '--no-invert', flag=True): m['invert'] = False
+            if opt(rest, '--off', flag=True): m['on'] = False
+            if opt(rest, '--on', flag=True): m.pop('on', None)
+            if opt(rest, '--force', flag=True): m['confirmed'] = True
+            name = opt(rest, '--name')
+            if name: m['name'] = name
+            if rest: die(f'不认识的参数：{" ".join(rest)}')
+            return m
+        def found(a, m):                                # what the matte tool says about a found mask, in one line
+            if not kinds[m['kind']].get('tool'): return ''
+            q = dict(id=a['id'], kind=m['kind'], **({'pick': ','.join(map(str, m['pick']))} if m.get('pick') else {'all': 1} if m.get('all') else {}), **({'choke': m['choke']} if 'choke' in m else {}))
+            i = api('/api/matte?' + urllib.parse.urlencode(q)); sky = m['kind'] == 'sky'
+            state = '没有找到，不起作用' if not i['found'] else f"把握 {i['confidence']:.0%}，没有启用（看过蒙版觉得对，就用 mask … set N --force）" if sky and not i['sure'] and not m.get('confirmed') else (f"把握 {i['confidence']:.0%}" if sky else f"占画面 {i['coverage']:.1%}")
+            return '  ' + state + ''.join('\n          ' + w for w in i['warnings'])
+        def show(a):
+            ms = (a['edit'] or {}).get('masks') or []
+            print(f"{a['name']}：" + ('没有蒙版' if not ms else ''))
+            for n, m in enumerate(ms, 1):
+                where = ' '.join(f'{k}={m[k]}' for k in ('pick', 'all', 'start', 'end', 'center', 'rx', 'ry', 'angle', 'lo', 'hi') if k in m)
+                print(f"  {n}  {'关' if m.get('on') is False else '  '} {kinds[m['kind']]['label'] + ('（反相）' if m['invert'] else ''):<10} {where}  " + ' '.join(f'{adj[k]["label"]} {v:+g}' for k, v in m['adjust'].items()) + found(a, m))
+        if sub == 'list':
+            if as_json: return out({a['name']: (a['edit'] or {}).get('masks') or [] for a in A})
+            for a in A: show(a)
+            return
+        new = None
+        if sub == 'add':
+            if not rest or rest[0] not in kinds or rest[0] == 'object': die('mask PHOTOS add ' + '|'.join(k for k in kinds if k != 'object') + ' ...')
+            new = changes(dict(kind=rest.pop(0)))
+        elif sub in ('remove', 'set'):
+            if not rest or not rest[0].isdigit(): die(f'mask PHOTOS {sub} N：N 是 list 里的序号')
+            n = int(rest.pop(0))
+        elif sub != 'clear': die('mask PHOTOS add KIND ... | list | remove N | clear | set N ...')
+        args = list(rest)
+        for a in A:
+            e = a['edit'] or {}; ms = [dict(m) for m in e.get('masks') or []]; rest[:] = args
+            if a['edit'] and e.get('v') != 2: die(f'{a["name"]} 是旧版效果，没有蒙版；先在页面上“换到新引擎”')
+            if sub == 'add': ms.append(dict(new))
+            elif sub == 'clear': ms = []
+            elif not 1 <= n <= len(ms): die(f'{a["name"]} 没有第 {n} 个蒙版（共 {len(ms)} 个）')
+            elif sub == 'remove': del ms[n - 1]
+            else: ms[n - 1] = changes(ms[n - 1])
+            s = api('/api/edit', dict(ids=[a['id']], patch=dict(masks=ms)))
+        A = [x for x in s['assets'] if x['id'] in {a['id'] for a in A}]
+        if as_json: return out(A)
+        for a in A: show(a)
+    elif cmd == 'matte':
+        if not rest: die('matte PHOTO [subject|person|sky] [--pick x,y | --all]')
+        a = pick(s, rest[0])[0]; kind = rest[1] if len(rest) > 1 and not rest[1].startswith('-') else 'subject'; p = opt(rest, '--pick')
+        i = api('/api/matte?' + urllib.parse.urlencode(dict(id=a['id'], kind=kind, **({'pick': p} if p else {'all': 1} if opt(rest, '--all', flag=True) else {}))))
+        if as_json: return out(i)
+        print(f"{a['name']}  {kind}：" + ('没有找到' if not i['found'] else f"占画面 {i['coverage']:.1%}，范围 {i['box']}" + (f"，把握 {i['confidence']:.0%}" + ('' if i['sure'] else '（不够，不会自动启用）') if i['confidence'] is not None else '')))
+        for x in i['instances']: print(f"  {'*' if x['index'] in i['chosen'] else ' '} {x['index']}  范围 {x['box']}  占画面 {x['area']:.1%}  显眼程度 {x['score']:.2f}")
+        for w in i['warnings']: print('  ! ' + w)
     elif cmd == 'rate':
         if not rest: die('rate PHOTOS [--stars N] [--flag keep|reject|none]')
         ids = [a['id'] for a in pick(s, rest[0])]; stars, flag = opt(rest, '--stars'), opt(rest, '--flag')

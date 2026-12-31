@@ -9,6 +9,7 @@ import './crop.js'
 import './tabs.js'
 import './tab-films.js'
 import './tab-adjust.js'
+import './tab-masks.js'
 import './keys.js'
 
 call('/api/state').then(() => { setView('lib'); if (S.st.job.export && S.st.job.export.running) pollExport(); if (S.st.job.ai && S.st.job.ai.running) pollAI() })
