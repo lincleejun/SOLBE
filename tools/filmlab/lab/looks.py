@@ -66,7 +66,9 @@ def label(L):
 def base_args(L): return ['--film', L['film']] + (['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']])
 
 
-def trim_of(meta): return DXO_TRIM if 'DxO' in str(meta.get('software') or '') else 0
+def trim_of(path, meta):
+    """pixels to cut from every edge: only DxO's DNGs have the black wedge, not a JPEG or TIFF that DxO exported"""
+    return DXO_TRIM if Path(path).suffix.lower() == '.dng' and 'DxO' in str(meta.get('software') or '') else 0
 
 
 def auto(a):
@@ -80,7 +82,7 @@ def auto(a):
         try: iso = float(m.get('iso') or 0)
         except (TypeError, ValueError): iso = 0
         out['raw'] = dict(colorNoiseReduction=0.5, luminanceNoiseReduction=0.3 if iso >= 800 else 0)
-    if trim_of(m): out['trim'] = trim_of(m)
+    if trim_of(a['path'], m): out['trim'] = trim_of(a['path'], m)
     return out
 
 

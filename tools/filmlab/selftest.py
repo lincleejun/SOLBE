@@ -336,7 +336,7 @@ def auto_settings_follow_the_file():
     ok(A('a.ARW', iso=3200) == dict(raw=dict(colorNoiseReduction=.5, luminanceNoiseReduction=.3)), f'ISO 3200 RAW: {A("a.ARW", iso=3200)}')
     ok(A('a.arw', iso=800)['raw']['luminanceNoiseReduction'] == .3 and A('a.arw', iso=640)['raw']['luminanceNoiseReduction'] == 0 and A('a.arw')['raw']['luminanceNoiseReduction'] == 0, 'luminance noise reduction should start at ISO 800')
     ok(A('a.jpg', iso=3200) == {} and auto(None) == {}, 'a file that is not RAW should get nothing')
-    ok(A('a.dng', iso=100, software='DxO PureRAW 6').get('trim') == DXO_TRIM and 'trim' not in A('a.dng', software='Adobe DNG Converter 18.0'), 'only a DxO file should be trimmed')
+    ok(A('a.dng', iso=100, software='DxO PureRAW 6').get('trim') == DXO_TRIM and 'trim' not in A('a.dng', software='Adobe DNG Converter 18.0') and 'trim' not in A('a.tif', software='DxO PhotoLab 9'), 'only a DxO DNG should be trimmed')
     au = A('a.dng', iso=3200, software='DxO PureRAW 6'); raw = lambda p: json.loads(patch_file(dict(p=p), au['raw']).read_text())['raw']
     ok(raw({}) == au['raw'], f'a look without noise reduction should get the file\'s own: {raw({})}')
     ok(raw({'raw.luminanceNoiseReduction': 0}) == dict(colorNoiseReduction=.5, luminanceNoiseReduction=0), 'an explicit 0 should stay 0')

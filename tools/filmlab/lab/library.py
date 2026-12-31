@@ -69,7 +69,7 @@ def import_(project, paths, recursive=True):
         r = c.execute('SELECT id, meta, edit FROM asset WHERE project_id=? AND path=?', (project, str(f))).fetchone()
         new, old = meta.get(str(f)), json.loads(r['meta'] or '{}')
         if not new or new == old: continue
-        c.execute('UPDATE asset SET meta=?, edit=? WHERE id=?', (json.dumps(new), retrimmed(r['edit'], new, trim_of(old), trim_of(new)), r['id']))
+        c.execute('UPDATE asset SET meta=?, edit=? WHERE id=?', (json.dumps(new), retrimmed(r['edit'], new, trim_of(f, old), trim_of(f, new)), r['id']))
     c.commit(); return added, len(files)
 
 
