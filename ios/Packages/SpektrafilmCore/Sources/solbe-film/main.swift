@@ -112,7 +112,11 @@ do {
     params = ParamsBuilder.digestParams(params, applyStocksSpecifics: false)
 
     if noFilm {
-        try ImageExporter.exportFile(buffer: buffer, to: output, options: ExportOptions(
+        // RAW was decoded straight into Display P3; other inputs arrive in their own linear space.
+        let p3Buffer = decoded.inputColorSpace == "Display P3" ? buffer : ImageBuffer(
+            width: buffer.width, height: buffer.height, channels: buffer.channels,
+            doubleData: ColorSpace.rgbToRGB(buffer.asDoubleArray(), from: decoded.inputColorSpace, to: "Display P3"))
+        try ImageExporter.exportFile(buffer: p3Buffer, to: output, options: ExportOptions(
             format: format, colorSpace: .displayP3, isDisplayEncoded: false, quality: quality, metadata: decoded.metadata))
         print("\(output.path): decoded RAW only, \(buffer.width)x\(buffer.height) Display P3, metered EV \(String(format: "%+.2f", meteredEV))")
         exit(0)
