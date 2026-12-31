@@ -24,6 +24,7 @@
       <label class="dim">效果 <select id="fEdit"><option value="all">全部</option><option value="yes">已修</option><option value="no">未修</option><option value="bad">有问题</option></select></label>
       <label class="dim">排序 <select id="fSort"><option value="name">文件名</option><option value="date">拍摄时间</option><option value="rating">评分</option></select></label>
       <input type="text" id="fText" placeholder="搜文件名、相机、镜头" style="width:190px">
+      <button class="btn" id="dnAuto" title="高质量降噪：用 DxO PureRAW 在后台处理每张 ISO 800 以上、还没降噪的 RAW，一次一张，每张十几秒">降噪</button>
       <span id="count" class="dim" style="margin-left:auto"></span>
     </div>
     <div id="grid"></div>
@@ -33,6 +34,7 @@
       <select id="selPreset" aria-label="套用预设"></select>
       <button class="btn" data-act="auto" title="AI 给每张各选一种胶片">AI 定片</button>
       <button class="btn" data-act="match" title="选一张参考图，自动选胶片和参数去贴近它的色调">追色</button>
+      <button class="btn" id="dnSel" title="高质量降噪：用 DxO PureRAW 在后台处理选中的 RAW，好了自动换成降噪后的 DNG">DxO 降噪</button>
       <button class="btn" data-act="clear">去掉效果</button>
       <button class="btn" data-act="pick">留用</button>
       <button class="btn" data-act="rej">淘汰</button>
@@ -63,6 +65,7 @@
           <button class="btn" id="z100">100%</button>
           <button class="btn" id="split" title="对比：拖中间的圆钮；按住空格只看调整之前的（默认显影，不过胶片）">对比</button>
           <button class="btn" id="cropBtn" title="裁切（C）">裁切</button>
+          <button class="btn" id="dnBtn">DxO 降噪</button>
           <button class="btn" id="undo" title="撤销（⌘Z）">撤销</button>
           <button class="btn" id="copy" title="复制效果（⌘C），不含裁切">复制</button>
           <button class="btn" id="paste" title="粘贴效果（⌘V）">粘贴</button>

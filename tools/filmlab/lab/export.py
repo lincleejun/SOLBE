@@ -7,7 +7,7 @@ from .store import BIN, CACHE, JOB, asset, bump, db
 
 
 def export_name(a, L, fmt, out, twins):
-    src = Path(a['path'])
+    src = Path(a['orig'])                           # the photo's own name, whichever file it is rendered from
     stem = src.stem + (src.suffix.replace('.', '-').lower() if len(twins[src.stem.lower()]) > 1 else '')
     slug = 'original' if not L else 'develop' if not L['film'] else (L['film'] + '-' + (L['scanner'] if L['scan'] else L['print'])).replace('_', '-')
     f = out / f'{stem}__{slug}.{fmt}'; n = 2
@@ -31,7 +31,7 @@ def export(ids, o):
                 tmp = CACHE / 'export' / f'{a["id"]}.tiff'; tmp.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     develop(a, L, tmp, p3=bool(o.get('p3')), bitDepth=16, colorSpace='displayP3' if o.get('p3') else 'srgb')
-                    run([str(BIN), str(tmp), '-o', str(f), '--finish', '--meta', a['path'], *extra] + (['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
+                    run([str(BIN), str(tmp), '-o', str(f), '--finish', '--meta', a['orig'], *extra] + (['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
                 finally: tmp.unlink(missing_ok=True)
             else: run(command(a['path'], f, L, extra=extra, auto=auto(a)))
             job['files'].append(str(f))

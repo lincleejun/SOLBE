@@ -24,6 +24,7 @@ export function drawLib() {
     c.append(pic, el('div', { className: 'meta' }, el('span', { className: 'name', textContent: a.name }), stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(drawLib)),
       el('span', { className: 'film', textContent: !a.edit ? '未修' : a.edit.film ? film(a.edit.film).name : '不过胶片' })))
     if (a.flag) c.append(el('span', { className: 'flag ' + (a.flag > 0 ? 'p' : 'x'), textContent: a.flag > 0 ? '留用' : '淘汰' }))
+    if (a.dxo && a.dxo.on) c.append(el('span', { className: 'flag dn', textContent: 'DxO', title: '用的是 DxO 降噪后的 DNG' }))
     if (problem(a)) c.append(el('span', { className: 'flag x prob', textContent: '有问题', title: problem(a) }))
     c.onclick = e => {
       if (e.shiftKey && S.anchor != null) { const ids = list.map(x => x.id), i = ids.indexOf(S.anchor), j = ids.indexOf(a.id); for (const id of ids.slice(Math.min(i, j), Math.max(i, j) + 1)) S.sel.add(id) }

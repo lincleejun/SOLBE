@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import engine
+from . import dxo, engine
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
@@ -115,6 +115,10 @@ class H(BaseHTTPRequestHandler):
                 if o['format'] not in ('jpg', 'tiff', 'heic', 'png'): raise ValueError('格式只能是 jpg、tiff、heic、png')
                 o['quality'] = min(max(float(o['quality']), .3), 1); o['long_edge'] = max(int(o.get('long_edge') or 0), 0); o['border'] = min(max(float(o.get('border') or 0), 0), 20); kv('export', o)
                 threading.Thread(target=export, args=(ids, o), daemon=True).start(); time.sleep(.05)
+            elif p == '/api/denoise':               # {ids}: queue for DxO PureRAW; {ids, use: false|true}: back to the original, or to the denoised DNG again
+                if not ids_of(b): raise ValueError('没有选照片')
+                if 'use' in b: dxo.use(ids_of(b), b['use'])
+                else: dxo.queue(ids_of(b)); time.sleep(.05)
             elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
             elif p in ('/api/ai/auto', '/api/ai/command', '/api/match'):
@@ -160,6 +164,8 @@ def describe():
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),
             E('POST', '/api/export', '{ids, format:jpg|tiff|heic|png, quality, long_edge, p3, border, out}', 'export in the background; watch job.export'),
+            E('POST', '/api/denoise', '{ids} | {ids, use:false|true}', 'queue photos for DxO PureRAW, one at a time in the background; watch job.denoise ({total, done, running, current, results: {id: {name, state: done|skipped|failed, why, seconds}}}). '
+              'A photo with a denoised DNG is rendered from it (asset.dxo = {on}); use:false goes back to the original, use:true to the DNG again; crop and masks are moved to the other frame. asset.wants = it would gain (RAW from ISO 800)'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
             E('POST', '/api/ai/clear', '{}', 'forget the conversation of the current project (state.chat)'),

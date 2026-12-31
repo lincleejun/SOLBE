@@ -49,7 +49,7 @@ main{min-height:0;display:grid}
 .stars b{color:var(--amber);font-weight:400}
 .stars span{cursor:pointer}
 .flag{position:absolute;top:6px;left:6px;padding:1px 7px;border-radius:10px;font-size:11px;background:#000a}
-.flag.p{color:var(--ok)}.flag.x{color:var(--bad)}
+.flag.dn{left:auto;right:6px;color:var(--ok)}.flag.p{color:var(--ok)}.flag.x{color:var(--bad)}
 .cell.rej .pic{opacity:.35}
 #selbar{display:flex;gap:8px;align-items:center;padding:8px 14px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
 #empty{grid-column:1/-1;text-align:center;padding:12vh 20px;color:var(--dim)}

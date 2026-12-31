@@ -6,7 +6,7 @@ when any check fails. Checks share the daemon and the library, so the order matt
 of their section. --swift also runs the Swift package tests (about six minutes). --keep leaves the temporary
 folder; it is also left when a check fails. The AI endpoints are never called.
 """
-import http.client, itertools, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+import http.client, itertools, json, math, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -932,6 +932,112 @@ def daemon_runs_without_lightcraft():
     finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
 
 
+# ---- 9. the denoise job (DxO PureRAW) and the switch of a photo's source ------------------------------
+
+FAKE_DXO = """import os, shutil, sys, time
+from pathlib import Path
+for line in Path(sys.argv[-1]).read_text().splitlines():       # stand-in for DxO PureRAW: the batch file names the RAWs
+    raw = Path(line)
+    if 'hang' in raw.stem: time.sleep(600)
+    if 'none' in raw.stem or not os.environ.get('FAKE_DXO_DNG'): continue
+    shutil.copy(os.environ['FAKE_DXO_DNG'], raw.parent / f'{raw.stem}-DxO_DeepPRIME XD2s.dng')
+"""
+
+
+@check
+def denoise_maps_crops_and_masks_between_frames():
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache')); from lab import dxo
+    m = dict(map=[.98, -30.5, .985, 12.25], size0=[7008, 4672], size1=[6842, 4576]); there = lambda L, back=False: json.loads(dxo.remap(json.dumps(L), m, back))
+    near = lambda a, b, e: all(abs(x - y) <= e for x, y in zip(a, b))
+    def corners(L, W, H):
+        """the crop's corners in pixels of the unturned frame, written out here from the definition of the straightened frame"""
+        t = math.radians(L['p'].get('finish.angle', 0)); z = math.cos(t) + abs(math.sin(t)) * max(W / H, H / W); x, y, w, h = L['crop']
+        return [(W / 2 + (u - .5) * W / z * math.cos(t) - (v - .5) * H / z * math.sin(t), H / 2 + (u - .5) * W / z * math.sin(t) + (v - .5) * H / z * math.cos(t)) for u, v in ((x, y), (x + w, y), (x, y + h), (x + w, y + h))]
+    for angle, (sx, tx, sy, ty) in ((0, m['map']), (4.5, (.98, -80.5, .98, 42.25)), (-12, (.98, -80.5, .98, 42.25))):          # turned, the picture area stays a rectangle only when both scales are one
+        k = dict(m, map=[sx, tx, sy, ty]); L = dict(v=2, film=None, p={'finish.angle': angle} if angle else {}, crop=[.3, .25, .45, .5]); D = json.loads(dxo.remap(json.dumps(L), k))
+        want = [(sx * px + tx, sy * py + ty) for px, py in corners(L, 7008, 4672)]; got = corners(D, 6842, 4576)
+        ok(all(near(a, b, .3) for a, b in zip(got, want)), f'angle {angle}: the crop\'s corners moved off the picture area: {got} instead of {want}')
+        B = json.loads(dxo.remap(json.dumps(D), k, True))['crop']; ok(near(B, L['crop'], 2e-5), f'angle {angle}: there and back is not the same crop: {B}')
+    L = dict(v=2, film=None, p={}, crop=[0, 0, .5, .5]); D = there(L)             # the DNG lacks the original's left edge: the crop is cut there, the rest stays
+    ok(D['crop'][0] == 0 and abs(D['crop'][2] * 6842 - (.98 * 3504 - 30.5)) < .1 and abs((D['crop'][1] + D['crop'][3]) * 4576 - (.985 * 2336 + 12.25)) < .1, f'a crop past the DNG\'s edge: {D["crop"]}')
+    ok('crop' not in there(dict(v=2, film=None, p={})) and dxo.remap(None, m) is None, 'an edit without a crop should stay without one')
+    L = dict(v=2, film=None, p={}, masks=[dict(kind='radial', invert=False, feather=50, center=[.4, .6], rx=.1, ry=.2, angle=0, adjust=dict(exposure=.5)),
+                                          dict(kind='linear', invert=False, feather=0, start=[.5, 0], end=[.5, .4], adjust=dict(exposure=-.5)),
+                                          dict(kind='luminance', invert=False, feather=10, lo=.7, hi=1, adjust=dict(highlights=-40))])
+    D = there(L)['masks']; c = D[0]['center']
+    ok(near([c[0] * 6842, c[1] * 4576], [.98 * .4 * 7008 - 30.5, .985 * .6 * 4672 + 12.25], .5) and abs(D[0]['rx'] * 6842 - .98 * .1 * 7008) < .5 and abs(D[0]['ry'] * 4576 - .985 * .2 * 4672) < .5, f'the radial mask moved off its place: {D[0]}')
+    ok(near([D[1]['end'][0] * 6842, D[1]['end'][1] * 4576], [.98 * .5 * 7008 - 30.5, .985 * .4 * 4672 + 12.25], .5) and D[2] == L['masks'][2], f'the linear mask moved off its place, or the luminance mask changed: {D[1:]}')
+    B = there(dict(L, masks=D), True)['masks']; ok(near(B[0]['center'] + [B[0]['rx'], B[0]['ry']] + B[1]['start'] + B[1]['end'], [.4, .6, .1, .2, .5, 0, .5, .4], 3e-4), f'masks there and back: {B}')
+    # a matte is a picture over the frame: the white square must cover the same picture area in the other frame
+    pgm = T.dir / 'square.pgm'; w, h = 400, 300; pgm.write_bytes(b'P5\n400 300\n255\n' + b''.join(bytes(255 if 100 <= x < 200 and 90 <= y < 150 else 0 for x in range(w)) for y in range(h)))
+    out = there(dict(v=2, film=None, p={}, masks=[dict(kind='object', invert=False, feather=0, choke=0, matte=str(pgm), adjust=dict(exposure=.4))]))['masks'][0]['matte']
+    ok(Path(out).parent == T.dir / 'home' / 'dxo' / 'mattes', f'the matte for the other frame should be in filmlab\'s own folder: {out}')
+    b = Path(out).read_bytes(); px = b[len(b) - w * h:]; xs = [x for x in range(w) if px[120 * w + x]]; ys = [y for y in range(h) if px[y * w + 150]]
+    wx = [(.98 * k * 7008 - 30.5) / 6842 * w for k in (.25, .5)]; wy = [(.985 * k * 4672 + 12.25) / 4576 * h for k in (.3, .5)]
+    ok(xs and ys and near([xs[0], xs[-1] + 1, ys[0], ys[-1] + 1], wx + wy, 1.01), f'the matte\'s square is at x {xs[:1]}…{xs[-1:]}, y {ys[:1]}…{ys[-1:]}, expected {wx}, {wy}')
+    try: import numpy as np
+    except ImportError: return 'registration not checked: no numpy'
+    r = np.random.default_rng(1); A = np.kron(r.normal(size=(140, 200)), np.ones((6, 6))) + r.normal(size=(840, 1200)); got = dxo.register(A, A[10:-14, 6:-2])
+    ok(got and near(got[:4], [1, -6, 1, -10], .05), f'a frame cut by 6 and 10 px registers as {got}')
+    ok(dxo.register(np.zeros((600, 800)), np.zeros((590, 790))) is None, 'a flat picture should not register')
+    ok(dxo.wants(dict(path='a.ARW', meta=dict(iso=800))) and not dxo.wants(dict(path='a.ARW', meta=dict(iso=640))) and not dxo.wants(dict(path='a.dng', meta=dict(iso=3200))) and not dxo.wants(dict(path='a.ARW', meta='{"iso": 3200}', dxo='{"on": true}')),
+       'wants() should say yes to a camera RAW from ISO 800 that has no denoised DNG')
+
+
+@check
+def denoise_job_skips_fails_and_gives_up():
+    """the queue with a stand-in for PureRAW: never the real application"""
+    before = sorted(p.name for p in (T.dir / 'camera').rglob('*')); s = call('/api/import', dict(paths=[str(T.dir / 'camera')])); ids = {a['name']: a['id'] for a in s['assets']}
+    ok(s['job']['denoise'] is None and all(a['dxo'] is None and not a['wants'] for a in s['assets']), 'the state should say that nothing is denoised yet')
+    ok('没有选照片' in refused('/api/denoise', dict(ids=[])) and '还没有降噪后的 DNG' in refused('/api/denoise', dict(ids=[ids['chart.png']], use=True)), 'an empty request, or a switch without a DNG, should be refused')
+    t = time.time(); call('/api/denoise', dict(ids=[ids['chart.png'], ids['none.ARW']])); s = call('/api/denoise', dict(ids=[ids['hang.ARW'], ids['none.ARW']])); j = s['job']['denoise']
+    ok(j['running'] and j['total'] == 3, f'two requests should be one queue of three photos: {j}'); j = job('denoise', 60); r = {x['name']: x for x in j['results'].values()}; took = time.time() - t
+    ok(j['done'] == 3 and r['chart.png']['state'] == 'skipped' and 'RAW' in r['chart.png']['why'], f'a PNG should be skipped with the reason: {r.get("chart.png")}')
+    ok(r['none.ARW']['state'] == 'failed' and '没有输出' in r['none.ARW']['why'], f'a file DxO wrote nothing for should fail with the reason: {r.get("none.ARW")}')
+    ok(r['hang.ARW']['state'] == 'failed' and '没有动静' in r['hang.ARW']['why'] and 2 < took < 30, f'a file DxO hangs on should be given up after the limit (took {took:.1f} s): {r.get("hang.ARW")}')
+    ok(len(j['failed']) == 2 and all(a['dxo'] is None for a in call('/api/state')['assets']), 'a failed photo must stay on its original')
+    ok(sorted(p.name for p in (T.dir / 'camera').rglob('*')) == before, 'the job wrote beside the originals')
+    ok(not any((T.dir / 'home' / 'dxo').rglob('*.ARW')), 'the copies of the RAW files were left behind')
+    call('/api/remove', dict(ids=[ids['hang.ARW'], ids['none.ARW']]))
+    return f'{took:.1f} s'
+
+
+def offset(a, b, reach=12):
+    """how far picture b lies from picture a, in pixels (dx, dy), by the best match of their edges"""
+    import numpy as np
+    def edges(p): g = np.array(p.luma()).reshape(p.h, p.w); g = np.log(g + .02); return np.abs(np.diff(g, axis=1))[:-1] + np.abs(np.diff(g, axis=0))[:, :-1]
+    A, B = edges(a), edges(b); h, w = min(A.shape[0], B.shape[0]) - 2 * reach, min(A.shape[1], B.shape[1]) - 2 * reach; core = A[reach:reach + h, reach:reach + w]; core = core - core.mean()
+    score = {(dx, dy): float((core * (lambda q: q - q.mean())(B[reach + dy:reach + dy + h, reach + dx:reach + dx + w])).sum()) for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1)}
+    return max(score, key=score.get)
+
+
+@check
+def denoised_dng_becomes_the_source():
+    lightcraft(); dng = os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT)
+    if not Path(dng).is_file() or not Path(EAGLE).is_file(): raise Skip(f'needs {EAGLE} and its DxO DNG at {dng}')
+    try: import numpy  # noqa: F401
+    except ImportError: raise Skip('numpy is not installed')
+    try:
+        a = next(x for x in call('/api/import', dict(paths=[EAGLE], new=True))['assets'] if x['path'] == EAGLE); i = a['id']; ok(a['wants'] and a['dxo'] is None, f'an ISO 3200 RAW should be offered for denoising: {a}')
+        L = dev({'finish.angle': 2, 'light.exposure': 1.5}, crop=[.25, .4, .45, .45], masks=[dict(kind='radial', center=[.43, .62], rx=.1, ry=.2, adjust=dict(exposure=.5))])
+        call('/api/edit', dict(ids=[i], look=L)); L = asset(i)['edit']; first, = export([i], long_edge=600); P0 = read_png(first); before = shot(i, None)
+        call('/api/denoise', dict(ids=[i])); j = job('denoise', 120); r = j['results'][str(i)]; ok(r['state'] == 'done', f'the job did not finish: {r}')
+        b = asset(i); D = b['edit']; ok(b['dxo'] == dict(on=True) and not b['wants'] and b['key'] != a['key'] and b['path'] == EAGLE and b['name'] == a['name'], f'the asset should say it uses the denoised DNG and stay the same photo: {b}')
+        f = next((T.dir / 'home' / 'dxo' / str(i)).glob('*.dng'), None); ok(f and not list(Path(EAGLE).parent.glob('*DxO*')), 'the DNG should be in filmlab\'s own folder and nowhere near the original')
+        ok(D['crop'] != L['crop'] and D['masks'][0]['center'] != L['masks'][0]['center'] and D['p'] == L['p'], f'the crop and the mask should have moved to the DNG\'s frame: {D}')
+        after = shot(i, None); ok(before.w / before.h != after.w / after.h and 425 <= max(after.w, after.h) < 440, f'the picture before the edit should come from the trimmed DNG: {before.w}x{before.h} -> {after.w}x{after.h}')
+        second, = export([i], long_edge=600); P1 = read_png(second); ok(second.name.startswith('DSC00176__develop'), f'an export should keep the photo\'s own name: {second.name}')
+        d1 = offset(P0, P1); ok(max(map(abs, d1)) <= 2, f'the same crop from the DNG lies {d1} px away from the one from the RAW (600 px wide)')
+        call('/api/edit', dict(ids=[i], look=L)); loose, = export([i], long_edge=600); d2 = offset(P0, read_png(loose)); ok(max(map(abs, d2)) >= 4, f'this pair cannot show a crop that was not moved: {d2}')
+        call('/api/edit', dict(ids=[i], look=D)); ok('已经降噪过' in (call('/api/denoise', dict(ids=[i])) and job('denoise')['results'][str(i)]['why']), 'a photo with a DNG should not be denoised twice')
+        back = call('/api/denoise', dict(ids=[i], use=False)); c = asset(i); E = c['edit']
+        ok(c['dxo'] == dict(on=False) and c['key'] == a['key'] and all(abs(x - y) < 2e-5 for x, y in zip(E['crop'], L['crop'])) and all(abs(x - y) < 3e-4 for x, y in zip(E['masks'][0]['center'], L['masks'][0]['center'])), f'back on the original the edit should be what it was: {E}')
+        third, = export([i], long_edge=600); ok(max(map(abs, offset(P0, read_png(third)))) == 0 and apart(P0, read_png(third)) < .004, 'back on the original the export is not the first one')
+        call('/api/denoise', dict(ids=[i], use=True)); ok(asset(i)['dxo'] == dict(on=True) and all(abs(x - y) < 2e-5 for x, y in zip(asset(i)['edit']['crop'], D['crop'])), 'switching to the DNG again should give the same crop again')
+    finally: call('/api/project', dict(id=T.project))
+    return f'{r["seconds"]} s for the stand-in and the registration; crop from the DNG {d1} px off, unmoved {d2} px'
+
+
 # ---- last: removal ------------------------------------------------------------------------------
 
 @check
@@ -947,11 +1053,14 @@ def fixtures():
     T.fix.mkdir(parents=True); (T.fix / 'sub').mkdir(); (T.dir / 'shots').mkdir(); c = chart()
     write_png(T.fix / 'chart.png', 300, 200, c); write_png(T.fix / 'chart2.png', 300, 200, c)
     write_png(T.fix / 'grey.png', 120, 80, bytes([110]) * (120 * 80 * 3)); write_png(T.fix / 'sub' / 'deep.png', 120, 80, bytes([60, 110, 160]) * (120 * 80))
-    (T.fix / 'notes.txt').write_text('not a photo')
+    (T.fix / 'notes.txt').write_text('not a photo'); (T.dir / 'fakedxo.py').write_text(FAKE_DXO)
+    (T.dir / 'camera').mkdir()
+    for n in ('hang.ARW', 'none.ARW'): (T.dir / 'camera' / n).write_bytes(b'not a real RAW: the denoise job only copies it')
 
 
 def daemon():
-    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache'), 'SOLBE_FILM': str(BIN)}
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache'), 'SOLBE_FILM': str(BIN),
+           'FILMLAB_DXO_CMD': f'{sys.executable} -B {T.dir / "fakedxo.py"}', 'FILMLAB_DXO_LIMIT': '2', 'FAKE_DXO_DNG': os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT)}       # never the real PureRAW
     proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8815', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'daemon.log', 'w'), stderr=subprocess.STDOUT)
     info = T.dir / 'home' / 'daemon.json'
     for _ in range(150):

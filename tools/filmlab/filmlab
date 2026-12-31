@@ -16,11 +16,14 @@
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
+    filmlab denoise [PHOTOS] [--wait]         DxO PureRAW in the background, one photo at a time; without PHOTOS: every RAW from ISO 800 without a denoised DNG
+    filmlab denoise --status                  the job: what is done, skipped, failed and why
+    filmlab denoise PHOTOS --original | --dxo render from the original again, or from the denoised DNG again (crop and masks follow)
     filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
     filmlab api GET|POST <path> [json]        anything else in the API
     filmlab selftest [--swift] [--keep]       regression checks on a private daemon and a temporary library; --swift adds the Swift tests
 
-PHOTOS: ids, file names or globs, or all | edited | unedited | keep | rejected | stars>=N, separated by commas.
+PHOTOS: ids, file names or globs, or all | edited | unedited | keep | rejected | stars>=N | iso>=N | denoised, separated by commas.
 Add --json to any command for the raw answer.
 """
 import fnmatch, json, os, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, webbrowser
@@ -76,6 +79,8 @@ def pick(state, spec):
         elif tok == 'rejected': m = [a for a in A if a['flag'] == -1]
         elif tok.startswith('stars>='): m = [a for a in A if a['rating'] >= int(tok[7:])]
         elif tok.startswith('stars='): m = [a for a in A if a['rating'] == int(tok[6:])]
+        elif tok.startswith('iso>='): m = [a for a in A if (a['meta'].get('iso') or 0) >= int(tok[5:])]
+        elif tok == 'denoised': m = [a for a in A if a['dxo']]
         elif tok.isdigit(): m = [a for a in A if a['id'] == int(tok)]
         else: m = [a for a in A if fnmatch.fnmatch(a['name'].lower(), tok.lower())]
         if not m: die(f'没有照片符合“{tok}”')
@@ -104,7 +109,8 @@ def table(state, assets):
         e = a['edit']
         print(f"{a['id']:>5}  {'★' * a['rating']:<5} {'留' if a['flag'] == 1 else '汰' if a['flag'] == -1 else ' '}  {a['name'][:34]:<34}  "
               + ((films[e['film']] if e['film'] else '不过胶片') + (f"  ev {e['ev']:+g}" if e.get('ev') else '') + (f"  {n} 项调整" if (n := len(e['p']) - bool(e['film'])) > 0 else '')
-                 + (f"  {len(e['masks'])} 个蒙版" if e.get('masks') else '') + ('  已裁切' if e.get('crop') else '') + ('' if e.get('v') == 2 else '  （旧版）') if e else '—'))
+                 + (f"  {len(e['masks'])} 个蒙版" if e.get('masks') else '') + ('  已裁切' if e.get('crop') else '') + ('' if e.get('v') == 2 else '  （旧版）') if e else '—')
+              + ('' if not a.get('dxo') else '  DxO' if a['dxo']['on'] else '  有 DxO，用的是原片'))
 
 
 def checks(ids, box=None):
@@ -280,6 +286,22 @@ def main():
         if as_json: return out(j)
         for f in j['files']: print(f)
         for f in j['failed']: print('失败：' + f, file=sys.stderr)
+        if j['failed']: sys.exit(1)
+    elif cmd == 'denoise':
+        def report(j):
+            if not j: return print('还没有降噪任务')
+            if as_json: return out(j)
+            for r in j['results'].values(): print(f"{dict(done='完成', skipped='跳过', failed='失败')[r['state']]}  {r['name']}" + (f"  {r['seconds']:g} 秒" if r.get('seconds') else '') + (f"  {r['why']}" if r['why'] else ''))
+            if j['running']: print(f"进行中 {j['done']}/{j['total']}")
+        if opt(rest, '--status', flag=True): return report(s['job']['denoise'])
+        back, again, hold = opt(rest, '--original', flag=True), opt(rest, '--dxo', flag=True), opt(rest, '--wait', flag=True)
+        A = pick(s, rest[0]) if rest else [a for a in s['assets'] if a['wants']]
+        if not A: die('没有 ISO 800 以上、还没降噪的 RAW；要降噪别的照片就写上 PHOTOS')
+        ids = [a['id'] for a in A]
+        if back or again: s = api('/api/denoise', dict(ids=ids, use=bool(again))); A = [a for a in s['assets'] if a['id'] in ids]; return out(A) if as_json else table(s, A)
+        api('/api/denoise', dict(ids=ids))
+        if not hold: return print(f'已排队 {len(ids)} 张；filmlab denoise --status 看进度')
+        j = wait('denoise', as_json)['job']['denoise']; report(j)
         if j['failed']: sys.exit(1)
     elif cmd == 'render':
         if not rest: die('render <photo> -o file.jpg [--size sm|lg|full] [--orig]')

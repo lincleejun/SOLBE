@@ -2,7 +2,7 @@
 import json, subprocess, time
 from pathlib import Path
 
-from . import engine
+from . import dxo, engine
 from .looks import look_of, trim_of
 from .schema import BUILTINS, SCANNERS, SCHEMA
 from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, db, export_settings, kv, row
@@ -90,7 +90,7 @@ def state(project=None):
     projects = [dict(id=p['id'], name=p['name'], count=p['n']) for p in c.execute(
         'SELECT p.id, p.name, COUNT(a.id) n FROM project p LEFT JOIN asset a ON a.project_id=p.id GROUP BY p.id ORDER BY p.created DESC')]
     if projects and not any(p['id'] == project for p in projects): project = projects[0]['id']
-    assets = [row(r) for r in c.execute('SELECT * FROM asset WHERE project_id=? ORDER BY name COLLATE NOCASE', (project,))] if projects else []
+    assets = [dxo.seen(row(r), r) for r in c.execute('SELECT * FROM asset WHERE project_id=? ORDER BY name COLLATE NOCASE', (project,))] if projects else []
     presets = [dict(id=r['id'], name=r['name'], look=json.loads(r['look'])) for r in c.execute('SELECT * FROM preset ORDER BY created')]
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
                 schema=[dict(group=g, items=i) for g, i in SCHEMA], job=JOB, export=export_settings(), rev=REV[0],

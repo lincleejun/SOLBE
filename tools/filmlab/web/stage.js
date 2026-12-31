@@ -3,6 +3,7 @@ import { $, api, byId, call, film, img, lookName, orig, S, stars, toast, V, view
 import { carry } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
+import { drawDn } from './denoise.js'
 
 export function layout() {
   const s = $('#stage').getBoundingClientRect(), c = S.cropping ? null : S.L && S.L.crop, ar = V.ar * (c ? c[2] / c[3] : 1), pad = 28
@@ -52,7 +53,7 @@ export function drawFoot() {
   $('#rate').replaceChildren(...stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(() => { carry(); drawFoot() })).childNodes)
   $('#undo').disabled = !S.undo.length; $('#paste').disabled = !S.clip; $('#reset').disabled = !S.L; $('#cropBtn').disabled = !S.L; $('#copy').disabled = !S.L
   $('#split').classList.toggle('on', V.split > 0 && V.split < 1)
-  $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping
+  $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping; drawDn()
 }
 
 /* stage: wheel zooms at the pointer, drag pans, the round knob moves the compare line */
