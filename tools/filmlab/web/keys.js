@@ -7,8 +7,10 @@ import { endCrop, startCrop } from './crop.js'
 
 function step(d) { const l = shown(), i = l.findIndex(a => a.id === S.cur); if (!l.length) return; const n = l[(Math.max(i, 0) + d + l.length) % l.length].id
   if (S.view === 'dev') open(n); else { S.cur = n; S.sel = new Set([n]); S.anchor = n; drawSel(); const c = $(`.cell[data-id="${n}"]`); if (c) c.scrollIntoView({ block: 'nearest' }) } }
+// a key typed into a field is text, not a shortcut: every field that takes text, and anything an IME is still composing (keyCode 229)
+const typing = e => e.isComposing || e.keyCode === 229 || e.target.isContentEditable || e.target.matches && e.target.matches('textarea,select,input:not([type=checkbox]):not([type=range])')
 addEventListener('keydown', async e => {
-  if (e.target.matches && e.target.matches('input:not([type=checkbox]):not([type=range]),select') || document.querySelector('dialog[open]')) return
+  if (typing(e) || document.querySelector('dialog[open]')) return
   const k = e.key, mod = e.metaKey || e.ctrlKey, ids = S.view === 'dev' ? [S.cur] : targets()
   if (S.cropping) { if (k === 'Enter') endCrop(true); if (k === 'Escape') endCrop(false); return }
   if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(k)) { e.preventDefault(); return step(k === 'ArrowDown' || k === 'ArrowRight' ? 1 : -1) }

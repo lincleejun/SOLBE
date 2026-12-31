@@ -5,7 +5,7 @@ The p paths of a look that start with one of LightCraft's settings sections are 
 they are nested into a partial settings document and merged onto a reset photo, so every render is the whole edit
 and nothing carries from one request to the next. All calls go through one lock; a render at 1800 px takes
 15-60 ms. Decided and measured in studio/research/pipeline.md."""
-import base64, json, math, os, re, subprocess, threading, time, zlib
+import base64, json, math, os, re, struct, subprocess, threading, time, zlib
 from pathlib import Path
 
 from .schema import ANGLE
@@ -49,22 +49,46 @@ def mask(m, n):
 SEGS = {}
 
 
+def matte_pixels(f):
+    """width, height and one byte per pixel of a matte file: a binary PGM (P5, 8-bit), or a greyscale PNG (8 or 16 bit,
+    not interlaced) as filmlab-matte writes it"""
+    b = f.read_bytes(); m = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', b)
+    if m: return int(m.group(1)), int(m.group(2)), b[m.end():]
+    if b[:8] != b'\x89PNG\r\n\x1a\n': raise ValueError(f'蒙版文件要是灰度 PNG 或 8 位的二进制 PGM（P5）：{f}')
+    i, idat = 8, b''
+    while i < len(b):
+        n, kind = struct.unpack('>I4s', b[i:i + 8])
+        if kind == b'IHDR': w, h, depth, colour, _, _, lace = struct.unpack('>IIBBBBB', b[i + 8:i + 8 + n])
+        elif kind == b'IDAT': idat += b[i + 8:i + 8 + n]
+        i += 12 + n
+    if colour != 0 or depth not in (8, 16) or lace: raise ValueError(f'蒙版 PNG 要是 8 或 16 位灰度、非隔行：{f}')
+    bpp = depth // 8; stride = w * bpp; raw = zlib.decompress(idat); prev = bytearray(stride); rows = []
+    for y in range(h):                      # ponytail: PNG filters undone byte by byte, about a second per megapixel; ask filmlab-matte for --long-edge 1024
+        kind = raw[y * (stride + 1)]; line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride if kind else 0):
+            left, up, corner = line[x - bpp] if x >= bpp else 0, prev[x], prev[x - bpp] if x >= bpp else 0
+            if kind == 4: q = left + up - corner; da, db, dc = abs(q - left), abs(q - up), abs(q - corner); add = left if da <= db and da <= dc else up if db <= dc else corner
+            else: add = (left, up, (left + up) >> 1)[kind - 1]
+            line[x] = (line[x] + add) & 255
+        rows.append(bytes(line[::bpp])); prev = line
+    return w, h, b''.join(rows)
+
+
 def seg_of(path, choke=0):
-    """an external matte as LightCraft's stored segmentation: a binary PGM (P5, 8-bit; white = selected) of any size,
-    stretched over the uncropped photo. choke -100...100 pulls the soft edge in (+) or lets it out (-)."""
+    """an external matte as LightCraft's stored segmentation: white = selected, any size, stretched over the uncropped
+    photo. choke -100...100 pulls the soft edge in (+) or lets it out (-)."""
     f = Path(path).expanduser()
     if not f.is_file(): raise ValueError(f'找不到蒙版文件：{f}')
     key = (str(f), f.stat().st_mtime_ns, choke)
     if key not in SEGS:
-        b = f.read_bytes(); m = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', b)
-        if not m: raise ValueError(f'蒙版文件要是 8 位灰度的二进制 PGM（P5）：{f}')
-        w, h, px = int(m.group(1)), int(m.group(2)), b[m.end():]
+        w, h, px = matte_pixels(f)
         if not w or not h or len(px) < w * h: raise ValueError(f'蒙版文件不完整：{f}')
         # coverage -> logit in steps of 1/8, as lightcraft_develop::SegMask keeps it
         lut = bytes(max(-127, min(127, round(8 * (math.log(max(v, .5) / max(255 - v, .5)) - choke * .04)))) & 255 for v in range(256))
         rows = (px[(y * h // SEG_SIDE) * w:(y * h // SEG_SIDE + 1) * w] for y in range(SEG_SIDE)); xs = [x * w // SEG_SIDE for x in range(SEG_SIDE)]
         q = b''.join(bytes(r[x] for x in xs) for r in rows).translate(lut); z = zlib.compressobj(6, zlib.DEFLATED, -15)
-        SEGS.clear(); SEGS[key] = dict(side=SEG_SIDE, data=base64.b64encode(z.compress(q) + z.flush()).decode())
+        if len(SEGS) > 8: SEGS.clear()
+        SEGS[key] = dict(side=SEG_SIDE, data=base64.b64encode(z.compress(q) + z.flush()).decode())
     return SEGS[key]
 
 

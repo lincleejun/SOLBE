@@ -10,8 +10,13 @@ import http.client, itertools, json, os, re, shutil, signal, struct, subprocess,
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from lab.schema import DXO_TRIM                   # the table only; the daemon's code is imported in one check, after its folders are set
 PACKAGE = HERE.parents[1] / 'ios/Packages/SpektrafilmCore'
 BIN = Path(os.environ.get('SOLBE_FILM', PACKAGE / '.build/release/solbe-film'))
+DXO_DEFAULT = '/Volumes/Media/fineart-jobs/fast-24c/dxo/fast-24c_DSC00176.dng'       # a DxO PureRAW linear DNG; FILMLAB_SELFTEST_DXO overrides
+MATTE = Path(os.environ.get('FILMLAB_MATTE', PACKAGE / '.build/release/filmlab-matte'))
+EAGLE, EAGLE_BOX = '/Volumes/Media/fineart-jobs/_input/verify-24/DSC00176.ARW', [.363, .485, .491, .77]    # the box the owner's earlier pipeline stored
 RAW_DEFAULTS = ['/Volumes/Media/fineart-jobs/_input/verify-24/DSC00176.ARW', '/Volumes/Media/landscape/2026-1-11 del valle/_DSC5416.ARW']
 FILM = 'kodak_portra_400'
 QUIET = {'film_render.grain.active': False}       # the direction checks compare means; grain would only add noise
@@ -189,6 +194,27 @@ def renderer_dumps_params():
     json.loads(film('--dump-params', '--film', 'fujifilm_velvia_100', '--scan', '--scanner', 'drum'))
 
 
+@check
+def renderer_takes_split_noise_reduction():
+    f = T.dir / 'nr.json'
+    def raw(**kw): f.write_text(json.dumps(dict(raw=kw))); return json.loads(film('--dump-params', '--film', FILM, '--params', f))['params']['raw']
+    r = raw(colorNoiseReduction=.5, luminanceNoiseReduction=.3)
+    ok(r.get('colorNoiseReduction') == .5 and r.get('luminanceNoiseReduction') == .3 and r.get('noiseReduction') == 0, f'split noise reduction did not reach the decode parameters: {r}')
+    r = raw(noiseReduction=.4, shadowBias=0)
+    ok(r.get('noiseReduction') == .4 and 'colorNoiseReduction' not in r and r.get('shadowBias') == 0, f'the old single key or shadowBias was lost: {r}')
+
+
+@check
+def renderer_trims_the_decoded_frame():
+    src = T.fix / 'chart.png'; whole, cut, small, dev = (T.dir / 'shots' / n for n in ('trim0.png', 'trim10.png', 'trim-small.png', 'trim-film.png'))
+    plain = ['--no-film', '--no-auto-exposure']
+    film(src, '-o', whole, *plain); film(src, '-o', cut, *plain, '--trim', 10); film(src, '-o', small, *plain, '--trim', 10, '--long-edge', 150)
+    film(src, '-o', dev, '--film', FILM, '--trim', 10)
+    a, b, c, d = read_png(whole), read_png(cut), read_png(small), read_png(dev)
+    ok((b.w, b.h) == (280, 180), f'--trim 10 of 300x200 gave {b.w}x{b.h}'); ok(b.v == a.crop(10, 10, 280, 180).v, '--trim 10 is not the inner part of the untrimmed decode')
+    ok((c.w, c.h) == (140, 90), f'--trim 10 at half size should cut 5 px, gave {c.w}x{c.h}'); ok((d.w, d.h) == (280, 180), f'--trim 10 before the film gave {d.w}x{d.h}')
+
+
 # ---- 2. the API on a generated folder -----------------------------------------------------------
 
 @check
@@ -209,7 +235,7 @@ def page_files_are_served():
 @check
 def describe_and_state():
     d = call('/api/describe'); s = call('/api/state')
-    ok(len(d['endpoints']) >= 15 and d['schema'] == s['schema'], 'describe and state disagree on the schema')
+    ok(len(d['endpoints']) >= 16 and any(e['path'].startswith('/api/check') for e in d['endpoints']) and d['schema'] == s['schema'], 'describe and state disagree on the schema, or an endpoint is missing')
     ok(len(s['films']) == 20 and len(s['papers']) == 8 and len(s['builtins']) >= 10 and not s['projects'], f'fresh state is off: {len(s["films"])} films, {len(s["papers"])} papers, projects {s["projects"]}')
     paths = [i['path'] for g in s['schema'] for i in g['items']]
     ok(len(paths) == len(set(paths)) and {'ev', 'mm', 'wb.temp', 'finish.shadows', 'finish.angle'} <= set(paths), 'schema paths are missing or doubled')
@@ -247,7 +273,7 @@ def edit_with_a_look_is_clamped():
     ok('片幅' in refused('/api/edit', dict(ids=[i], look=dict(film=FILM, mm=50))), 'a film format that is not offered was accepted')
     ok('没有这种胶片' in refused('/api/edit', dict(ids=[i], look=dict(film='nope'))), 'an unknown film was accepted')
     ok(asset(i)['edit'] == e, 'a refused edit changed the photo')
-    call('/api/edit', dict(ids=[i], look=dict(film='fujifilm_velvia_100', crop=[0, 0, 1, 1])))
+    call('/api/edit', dict(ids=[i], look=dict(film='fujifilm_velvia_100', scan=False, print='kodak_portra_endura', crop=[0, 0, 1, 1])))       # asks for paper
     e = asset(i)['edit']; ok(e['scan'] is True and e['scanner'] == 'drum' and 'print' not in e and 'crop' not in e, f'a slide should be scanned on the drum, and a full crop dropped: {e}')
 
 
@@ -286,6 +312,43 @@ def defaults_for_a_look():
     ok(set(d) == paths, f'defaults miss {paths - set(d)} or add {set(d) - paths}')
     ok(d['finish.contrast'] == 1 and d['ev'] == 0 and d['mm'] == 35 and d['settings.apply_hanatos2025_adaptation_surface'] is False, f'fixed defaults are off: {d}')
     ok(isinstance(d['film_render.density_curve_gamma'], (int, float)) and isinstance(d['film_render.grain.active'], bool), 'renderer defaults did not come through')
+
+
+@check
+def noise_reduction_is_two_sliders():
+    s = call('/api/state'); items = {i['path']: i for g in s['schema'] for i in g['items']}; i = T.ids['chart.png']; before = asset(i)['edit']
+    ok('raw.noiseReduction' not in items and items['raw.colorNoiseReduction']['max'] == 1 and items['raw.luminanceNoiseReduction']['max'] == .6, 'the schema should have 彩色降噪 0-1 and 亮度降噪 0-0.6 in place of RAW 降噪')
+    call('/api/edit', dict(ids=[i], look=look({'raw.colorNoiseReduction': .7, 'raw.luminanceNoiseReduction': 1}))); e = asset(i)['edit']['p']
+    ok(e['raw.colorNoiseReduction'] == .7 and e['raw.luminanceNoiseReduction'] == .6, f'luminance noise reduction is not capped at 0.6: {e}')
+    call('/api/edit', dict(ids=[i], look=look({'raw.noiseReduction': .4}))); e = asset(i)['edit']['p']
+    ok(e.get('raw.colorNoiseReduction') == .4 and e.get('raw.luminanceNoiseReduction') == .4 and 'raw.noiseReduction' not in e, f'the old raw.noiseReduction should set both: {e}')
+    call('/api/edit', dict(ids=[i], look=look({'raw.noiseReduction': .4, 'raw.luminanceNoiseReduction': .1}))); e = asset(i)['edit']['p']
+    ok(e['raw.colorNoiseReduction'] == .4 and e['raw.luminanceNoiseReduction'] == .1, f'a new key should win over the old one: {e}')
+    call('/api/edit', dict(ids=[i], look=before))
+    d = call(f'/api/defaults?id={i}&look=' + urllib.parse.quote(json.dumps(dict(film=FILM))))
+    ok(d['raw.colorNoiseReduction'] is None and d['raw.luminanceNoiseReduction'] is None, f'a PNG should have no noise reduction default: {d}')
+    ok(shot(i, look()).v == shot(i, look({'raw.colorNoiseReduction': .9, 'raw.luminanceNoiseReduction': .5})).v, 'noise reduction changed a file that is not RAW')
+
+
+@check
+def auto_settings_follow_the_file():
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))       # lab/ is imported here: keep it off the owner's folders
+    from lab.library import retrimmed; from lab.looks import auto, command, patch_file
+    A = lambda path, **m: auto(dict(path=path, meta=json.dumps(m)))
+    ok(A('a.ARW', iso=3200) == dict(raw=dict(colorNoiseReduction=.5, luminanceNoiseReduction=.3)), f'ISO 3200 RAW: {A("a.ARW", iso=3200)}')
+    ok(A('a.arw', iso=800)['raw']['luminanceNoiseReduction'] == .3 and A('a.arw', iso=640)['raw']['luminanceNoiseReduction'] == 0 and A('a.arw')['raw']['luminanceNoiseReduction'] == 0, 'luminance noise reduction should start at ISO 800')
+    ok(A('a.jpg', iso=3200) == {} and auto(None) == {}, 'a file that is not RAW should get nothing')
+    ok(A('a.dng', iso=100, software='DxO PureRAW 6').get('trim') == DXO_TRIM and 'trim' not in A('a.dng', software='Adobe DNG Converter 18.0') and 'trim' not in A('a.tif', software='DxO PhotoLab 9'), 'only a DxO DNG should be trimmed')
+    au = A('a.dng', iso=3200, software='DxO PureRAW 6'); raw = lambda p: json.loads(patch_file(dict(p=p), au['raw']).read_text())['raw']
+    ok(raw({}) == au['raw'], f'a look without noise reduction should get the file\'s own: {raw({})}')
+    ok(raw({'raw.luminanceNoiseReduction': 0}) == dict(colorNoiseReduction=.5, luminanceNoiseReduction=0), 'an explicit 0 should stay 0')
+    ok(raw({'raw.noiseReduction': .2}) == dict(colorNoiseReduction=.2, luminanceNoiseReduction=.2), 'an edit saved with the old single slider should keep its value')
+    c = command('a.dng', 'o.jpg', None, 440, auto=au); ok(c[c.index('--trim') + 1] == str(DXO_TRIM) and json.loads(Path(c[c.index('--params') + 1]).read_text()) == dict(raw=au['raw']), f'the reference render should get the same trim and noise reduction: {c}')
+    ok('--trim' not in command('a.jpg', 'o.jpg', None, 440) and '--params' not in command('a.jpg', 'o.jpg', None, 440), 'a render without a photo of the library should be plain')
+    # a crop is a fraction of the trimmed frame; when the trim appears, the crop must still frame the same pixels of the file
+    W, H, t = 4608, 3069, 18; x, y, w, h = json.loads(retrimmed(json.dumps(dict(film=FILM, crop=[.25, .2, .5, .6])), dict(w=W, h=H), 0, t))['crop']
+    got = [t + x * (W - 2 * t), t + y * (H - 2 * t), w * (W - 2 * t), h * (H - 2 * t)]; want = [.25 * W, .2 * H, .5 * W, .6 * H]
+    ok(max(abs(a - b) for a, b in zip(got, want)) < .1, f'the crop moved: {got} instead of {want}')
 
 
 @check
@@ -339,6 +402,23 @@ def export_long_edge_and_border():
     edge = p.row(0).v + p.row(11).v + p.row(92).v + p.crop(0, 0, 12, p.h).v + p.crop(132, 0, 12, p.h).v
     ok(min(edge) > .995, 'the border is not white'); ok(mean(p.crop(12, 12, 120, 80).v) < .9, 'the picture inside the border is missing')
     call('/api/edit', dict(ids=[a], look=None)); f, = export([a]); ok(f.name == 'chart__original.png', f'a photo without a look should export as original, got {f.name}')
+
+
+@check
+def export_names_say_which_file():
+    a = T.ids['chart.png']; d = T.dir / 'twins'; d.mkdir(); out = T.dir / 'out-names'            # chart.png has no look by now
+    def names(ids):
+        call('/api/export', dict(ids=ids, out=str(out), format='png', long_edge=0, border=0, p3=False)); j = job('export')
+        ok(not j['failed'], f'export failed: {j["failed"]}'); return j['total'], [Path(f).name for f in j['files']]
+    ok(names([a, a]) == (1, ['chart__original.png']), 'a photo named twice in one export should be exported once, under its plain name')
+    write_png(d / 'a.png', 30, 20, bytes([110]) * (30 * 20 * 3)); film(d / 'a.png', '-o', d / 'a.jpg', '--no-film', '--no-auto-exposure')
+    s = call('/api/import', dict(paths=[str(d)])); png, jpg = (next(x['id'] for x in s['assets'] if x['name'] == n) for n in ('a.png', 'a.jpg'))
+    try:
+        ok(names([png, jpg]) == (2, ['a-png__original.png', 'a-jpg__original.png']), 'a.png and a.jpg exported together should carry their extensions')
+        _, alone = names([jpg]); ok(alone == ['a-jpg__original-2.png'], f'a.jpg exported without its twin should still say jpg and never overwrite, got {alone}')
+        call('/api/edit', dict(ids=[png], look=dict(film=FILM))); _, one = names([png])
+        ok(one == ['a-png__kodak-portra-400-kodak-portra-endura.png'], f'an edited twin exported as {one}')
+    finally: call('/api/remove', dict(ids=[png, jpg]))
 
 
 @check
@@ -409,8 +489,37 @@ def raw_preview(item):
     first_row_is_clean(p, f'{name} at 440 px')
     f = T.dir / 'shots' / f'raw700-{n}.png'; film(path, '-o', f, '--film', FILM, '--long-edge', 700, '--no-grain'); q = read_png(f)
     ok(max(q.w, q.h) == 700, f'{name}: --long-edge 700 gave {q.w}x{q.h}'); first_row_is_clean(q, f'{name} at 700 px')
+    lum = .3 if (a['meta'].get('iso') or 0) >= 800 else 0; nr = {'raw.colorNoiseReduction': .5, 'raw.luminanceNoiseReduction': lum}
+    d = call(f'/api/defaults?id={a["id"]}&look=' + urllib.parse.quote(json.dumps(look())))
+    ok({k: d[k] for k in nr} == nr, f'{name} (ISO {a["meta"].get("iso")}): default noise reduction should be {nr}, got {d["raw.colorNoiseReduction"]}, {d["raw.luminanceNoiseReduction"]}')
+    off = shot(a['id'], look({k: 0 for k in nr}))
+    ok(shot(a['id'], look(nr)).v == p.v, f'{name}: the default preview is not the one with noise reduction {nr}'); ok(off.v != p.v, f'{name}: the default preview has no noise reduction')
+    ok(shot(a['id'], look({'raw.noiseReduction': 0})).v == off.v, f'{name}: the old raw.noiseReduction key no longer works')
+    patch = T.dir / f'ref-nr-{n}.json'; patch.write_text(json.dumps(dict(raw={k[4:]: v for k, v in nr.items()}))); plain = ['-o', T.dir / 'shots' / f'ref-{n}.jpg', '--long-edge', 440, '--no-film', '--no-auto-exposure']
+    ref = shot(a['id'], None); film(path, *plain, '--params', patch); same = read_jpg(plain[1]); film(path, *plain); bare = read_jpg(plain[1])
+    ok(ref.v == same.v and ref.v != bare.v, f'{name}: the image before film should be decoded with the same noise reduction')
     warm = shot(a['id'], look({'wb.temp': 1500})); rb = lambda x: mean(x.channel(0)) / max(mean(x.channel(2)), 1e-6)
     ok(rb(warm) > rb(p) * 1.03, f'{name}: wb.temp +1500 should be warmer, red/blue went {rb(p):.3f} -> {rb(warm):.3f}')
+
+
+@check
+def dxo_linear_dng_keeps_shadows_and_loses_its_rim():
+    path = os.environ.get('FILMLAB_SELFTEST_DXO', DXO_DEFAULT)
+    if not Path(path).is_file(): raise Skip(f'no DxO DNG at {path}: set FILMLAB_SELFTEST_DXO')
+    plain = ['--no-film', '--no-auto-exposure', '--ev', 3, '--long-edge', 900]; whole, cut = T.dir / 'shots' / 'dxo.png', T.dir / 'shots' / 'dxo-trim.png'
+    par(lambda x: film(path, '-o', x[0], *plain, *x[1]), [(whole, []), (cut, ['--trim', DXO_TRIM])]); u, t = read_png(whole), read_png(cut)
+    # Apple's decoder subtracts a shadow bias before exposure; on a linear DNG with zero black that left the darkest 3% at exact 0 at any EV
+    black = mean(1 if r + g + b == 0 else 0 for r, g, b in zip(t.channel(0), t.channel(1), t.channel(2)))
+    ok(black < .002, f'{100 * black:.1f}% of the frame decodes to exact black at +3 EV: shadows are cut off')
+    edge = lambda p: min(mean(a.luma()) / max(mean(b.luma()), 1e-6) for a, b in ((p.crop(0, 0, 1, p.h), p.crop(12, 0, 1, p.h)), (p.crop(p.w - 1, 0, 1, p.h), p.crop(p.w - 13, 0, 1, p.h)), (p.row(0), p.row(12)), (p.row(p.h - 1), p.row(p.h - 13))))
+    ok(edge(u) < .7, f'this file has no dark rim (outer row or column is {edge(u):.2f} of the 12th): not a DxO DNG?'); ok(edge(t) > .75, f'--trim {DXO_TRIM} left a dark rim: outer row or column is {edge(t):.2f} of the 12th')
+    try:
+        a = next(x for x in call('/api/import', dict(paths=[path], new=True))['assets'] if x['path'] == path)
+        ok('DxO' in a['meta'].get('software', ''), f'import did not keep EXIF Software: {a["meta"]}')
+        p = shot(a['id'], None); q = shot(a['id'], look())
+        ok(425 <= max(p.w, p.h) < 440 and (p.w, p.h) == (q.w, q.h), f'the daemon should trim a DxO file in both renders: {p.w}x{p.h} before film, {q.w}x{q.h} after'); ok(edge(p) > .75, f'the preview before film still has the rim: {edge(p):.2f}')
+    finally: call('/api/project', dict(id=T.project))
+    return f'exact black {100 * black:.2f}%, rim {edge(u):.2f} -> {edge(t):.2f}'
 
 
 # ---- 5. colour matching -------------------------------------------------------------------------
@@ -435,7 +544,128 @@ def colour_matching_gets_closer():
     return f'distance {before} -> {after}'
 
 
-# ---- 6. the develop engine: LightCraft after solbe-film ------------------------------------------
+# ---- 6. checks ----------------------------------------------------------------------------------
+
+@check
+def check_rules_on_made_up_frames():
+    try: import numpy as np; from PIL import Image
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    sys.path.insert(0, str(HERE)); from lab.check import judge, measure, worst
+    y, x = np.mgrid[:240, :360]; rng = np.random.default_rng(1)            # a sky that fades down to a textured, greenish ground
+    base = np.where(y[..., None] < 120, 200 - y[..., None] * .5 + np.array([-10, 0, 14]), np.array([96, 110, 70]) + rng.normal(0, 14, (240, 360, 1))).clip(0, 255)
+    pic = lambda a: Image.fromarray(a.clip(0, 255).astype('uint8')); O = pic(base)
+    def levels(a, box=None): m = measure(O, pic(a), box); r = judge(m); return {**{k['id']: k['level'] for k in r}, 'worst': worst(r)}, r, m
+    v, r, _ = levels(base * 1.04 + 2)
+    ok(v['worst'] == 'ok' and v['subject'] == v['cutout'] == 'na' and all('需要主体框' in k['text'] for k in r if k['level'] == 'na'), f'a clean frame without a subject box: {v}')
+    v, _, m = levels((base - 135) * 1.6); ok(v['black'] == 'warn' and m['black'] > 40 and v['white'] == 'ok', f'a crushed frame: {v}, black {m["black"]}')
+    v, _, m = levels(np.where(base < 150, 13 + (base - 96) * .03, base)); ok(v['black'] == 'warn' and m['black'] < 1 and m['lost'] > 30, f'shadows blocked at paper black, above luma 2: {v}, black {m["black"]}, lost {m["lost"]}')
+    v, _, m = levels(base * 2.2); ok(v['white'] == 'warn' and m['white'] > 40 and v['black'] == 'ok', f'a blown frame: {v}, white {m["white"]}')
+    v, _, m = levels(base + np.array([0, 0, 60])); ok(v['cast'] == 'bad' and v['worst'] == 'bad', f'a strong blue cast: {v}, cast {m["cast"]}')
+    v, _, m = levels(base * 1.3); ok(v['cast'] == 'ok', f'more of the same colour is not a cast: {v}, cast {m["cast"]}')
+    v, _, m = levels(base * .2); ok(v['light'] == 'bad', f'a frame that fell to black: {v}, light {m["light"]}')
+    v, _, m = levels(base + rng.normal(0, 16, base.shape[:2] + (1,))); ok(v['noise'] == 'warn' and v['sharp'] == 'ok', f'a noisy frame: {v}, noise {m["noise"]}')
+    v, _, m = levels(np.asarray(O.resize((90, 60)).resize((360, 240)), float)); ok(v['sharp'] == 'warn', f'a soft frame: {v}, sharp {m["sharp"]}')
+    box = [.4, .55, .6, .9]; lit = base.copy(); lit[132:216, 144:216] *= 8                   # the subject lifted three stops, nothing else
+    v, _, m = levels(lit, box); ok(v['cutout'] == 'bad' and abs(m['sep'] - 3) < .4, f'a subject lifted three stops: {v}, sep {m.get("sep")}')
+    v, _, m = levels(base * 1.04, box); ok(v['cutout'] == v['subject'] == 'ok' and v['worst'] == 'ok', f'a clean frame with a subject box: {v}')
+
+
+@check
+def check_api_and_cli():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    a, b = T.ids['chart.png'], T.ids['chart2.png']; q = lambda L: urllib.parse.quote(json.dumps(L))
+    call('/api/edit', dict(ids=[a, b], look=None))
+    r = call(f'/api/check?id={a}'); c = r['checks'][0]
+    ok('机器只能拦明显的问题' in r['note'] and c['level'] == 'ok' and c['rules'] == [] and c['name'] == 'chart.png', f'a photo without a look: {r}')
+    c = call(f'/api/check?id={a}&look={q(look())}')['checks'][0]; ids = [k['id'] for k in c['rules']]
+    ok(ids == ['black', 'white', 'tone', 'light', 'cast', 'dense', 'noise', 'sharp', 'subject', 'cutout'] and c['level'] != 'bad', f'a plain look on the chart: {c["level"]} {ids}')
+    ok(asset(a)['edit'] is None, 'checking a look saved it')
+    top = call(f'/api/check?id={a}&look={q(look(crop=[0, 0, 1, .5]))}')['checks'][0]['m']          # the grey ramp only: no colour
+    ok(top['dense'] != c['m']['dense'] and abs(top['med0'] - c['m']['med0']) > 2, f'the crop was not measured: {top} against {c["m"]}')
+    boxed = call(f'/api/check?id={a}&look={q(look())}&box=.3,.3,.7,.7')['checks'][0]
+    ok(all(k['level'] != 'na' for k in boxed['rules']) and 'sep' in boxed['m'], f'a subject box did not turn the subject rules on: {boxed["rules"][-2:]}')
+    ok('box' in refused(f'/api/check?id={a}&box=.7,.3,.3,.7'), 'a subject box that is inside out was accepted')
+    call('/api/edit', dict(ids=[b], look=look())); call('/api/edit', dict(ids=[a], look=look(ev=-3)))          # three stops under: the frame falls to black
+    cs = call(f'/api/check?ids={b},{a}')['checks']; dark = cs[0]
+    ok([k['id'] for k in cs] == [a, b] and dark['level'] == 'bad' and cs[1]['level'] != 'bad', f'worst first: {[(k["id"], k["level"]) for k in cs]}')
+    ok(any(k['id'] == 'light' and k['level'] == 'bad' and '曝光' in k['text'] for k in dark['rules']), f'the dark look: {[k for k in dark["rules"] if k["level"] != "ok"]}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    r = cli('check', 'chart*.png'); first = r.stdout.splitlines()[0]
+    ok(r.returncode == 1 and first.startswith('问题') and 'chart.png' in first and '周围有光' in r.stdout and '机器只能拦明显的问题' in r.stderr, f'filmlab check: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    r = cli('check', 'chart2.png'); ok(r.returncode == 0, f'filmlab check on a photo without a problem: exit {r.returncode} {r.stdout}{r.stderr}')
+    r = cli('export', 'chart*.png', '--format', 'png', '--out', str(T.out / 'checked'))           # it says so and exports anyway
+    ok(r.returncode == 0 and '2 张里有 1 张检查出问题' in r.stderr and 'chart.png' in r.stderr and len(list((T.out / 'checked').glob('*.png'))) == 2, f'filmlab export with a problem: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    call('/api/edit', dict(ids=[a, b], look=None))
+    gone = T.dir / 'gone' / 'gone.png'; gone.parent.mkdir(); shutil.copy(T.fix / 'chart.png', gone)          # a photo whose file went away cannot be checked: that is not a pass
+    g = next(x['id'] for x in call('/api/import', dict(paths=[str(gone)]))['assets'] if x['name'] == 'gone.png'); call('/api/edit', dict(ids=[g], look=look())); gone.unlink()
+    r = cli('check', 'gone.png'); ok(r.returncode == 2 and r.stdout.startswith('没查成'), f'filmlab check on a photo that cannot be checked: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    call('/api/remove', dict(ids=[g]))
+# ---- 7. mattes (filmlab-matte), on their own: the daemon does not call it yet -------------------
+
+def matte(*args):
+    """exit code, the JSON on stdout, the one line on stderr"""
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    r = subprocess.run([str(MATTE), *map(str, args)], capture_output=True, text=True)
+    try: j = json.loads(r.stdout) if r.stdout.strip() else None
+    except ValueError: raise AssertionError(f'filmlab-matte {" ".join(map(str, args))}: stdout is not JSON: {r.stdout[:200]}')
+    return r.returncode, j, r.stderr.strip()
+
+
+def overlap(a, b):
+    i = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
+
+
+@check
+def matte_finds_a_disc():
+    w, h, cx, cy, r = 600, 400, 330, 180, 90; disc = T.fix / 'disc.png'; want = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
+    write_png(disc, w, h, bytes(c for y in range(h) for x in range(w) for c in ((235, 225, 200) if (x - cx) ** 2 + (y - cy) ** 2 <= r * r else (28, 30, 34))))
+    out = T.dir / 'shots' / 'matte.png'; code, j, err = matte('subject', disc, '-o', out)
+    ok(code == 0 and j, f'subject on a bright disc: exit {code} {err} {j and j["warnings"]}')
+    ok(all(k in j for k in ('kind', 'algorithm', 'macos_build', 'input', 'output', 'instances', 'chosen', 'coverage', 'seconds', 'warnings')), f'keys missing from the JSON: {sorted(j)}')
+    ok(j['algorithm'] == 'vision-fg-2pass/1' and j['input']['width'] == w and len(j['instances']) == 1 and j['chosen'] == [1], f'unexpected description: {j}')
+    ok(all(abs(a - b) < .03 for a, b in zip(j['box'], want)), f'the disc is at {[round(v, 3) for v in want]}, the matte box is {j["box"]}')
+    m = read_png(out); ok((m.w, m.h) == (w, h), f'the matte is {m.w}x{m.h}'); v = m.channel(0)
+    ok(v[cy * w + cx] > .98 and v[10 * w + 10] < .02, 'the matte is not white on the disc and black in the corner')
+    ok(abs(mean(v) - j['coverage']) < .002, f'coverage says {j["coverage"]}, the file has {mean(v):.4f}')
+    inv = T.dir / 'shots' / 'matte-inv.png'; code, ji, err = matte('subject', disc, '-o', inv, '--invert'); ok(code == 0, f'--invert: exit {code} {err}')
+    ok(max(abs(a + b - 1) for a, b in zip(v, read_png(inv).channel(0))) < .005 and abs(ji['coverage'] + j['coverage'] - 1) < .001, '--invert is not the complement')
+    code, jc, err = matte('subject', disc, '-o', T.dir / 'shots' / 'matte-choke.png', '--choke', .02); ok(code == 0 and jc['coverage'] < j['coverage'] * .9, f'--choke 0.02 should shrink the matte: {j["coverage"]} -> {jc and jc.get("coverage")}')
+    code, jp, err = matte('subject', disc, '--pick', '0.05,0.05'); ok(code == 2 and jp['instances'] and 'under --pick' in ' '.join(jp['warnings']), f'--pick on the background: exit {code} {jp and jp["warnings"]}')
+    code, jp, err = matte('subject', disc, '--pick', f'{cx / w},{cy / h}'); ok(code == 0 and jp['chosen'] == [1], f'--pick on the disc: exit {code}')
+    return f'box {j["box"]}, {j["seconds"]} s'
+
+
+@check
+def matte_finds_nothing_on_flat_grey():
+    out = T.dir / 'shots' / 'matte-grey.png'
+    for kind in ('subject', 'person', 'sky'):
+        code, j, err = matte(kind, T.fix / 'grey.png', '-o', out)
+        ok(code == 2 and j and j['warnings'] and not out.exists(), f'{kind} on flat grey: exit {code}, warnings {j and j["warnings"]}, file written: {out.exists()}')
+    code, j, err = matte('subject', T.fix / 'notes.txt', '-o', out); ok(code == 1 and err.startswith('filmlab-matte: ') and '\n' not in err, f'a text file: exit {code}, stderr {err!r}')
+
+
+@check
+def matte_finds_the_sky_over_a_horizon():
+    w, h = 600, 400; f = T.fix / 'horizon.png'            # blue sky getting paler down to a dark, speckled ground at 55%
+    def px(x, y):
+        if y < 220: return (90 + y // 4, 140 + y // 4, 215)
+        g = 40 + (x * 37 + y * 91) % 40; return (g, g + 10, g // 2)
+    write_png(f, w, h, bytes(c for y in range(h) for x in range(w) for c in px(x, y)))
+    code, j, err = matte('sky', f, '-o', T.dir / 'shots' / 'matte-sky.png'); ok(code == 0, f'sky over a clear horizon: exit {code} {err} {j and j["warnings"]}')
+    ok(abs(j['box'][3] - .55) < .02 and abs(j['coverage'] - .55) < .02 and j['confidence'] > .9, f'the sky ends at 0.55: box {j["box"]}, coverage {j["coverage"]}, confidence {j["confidence"]}')
+
+
+@check
+def matte_agrees_with_the_stored_eagle_box():
+    if not Path(EAGLE).is_file(): raise Skip(f'{EAGLE} is not there')
+    code, j, err = matte('subject', EAGLE); ok(code == 0, f'exit {code} {err}')
+    ok(overlap(j['box'], EAGLE_BOX) > .8, f'the eagle is at {EAGLE_BOX}, the matte box is {j["box"]}')
+    return f'overlap {overlap(j["box"], EAGLE_BOX):.2f}, {j["seconds"]} s'
+
+
+# ---- 8. the develop engine: LightCraft after solbe-film ------------------------------------------
 
 def lightcraft():
     """the engine report; a check that needs LightCraft is skipped with one clear line when it is not built"""
@@ -590,6 +820,9 @@ def masks_change_their_part():
     matte = T.dir / 'matte.pgm'; matte.write_bytes(b'P5\n40 20\n255\n' + b''.join(bytes([255] * 20 + [0] * 20) for _ in range(20)))          # the left half, drawn elsewhere
     obj = shot(a, dev(masks=[dict(kind='object', matte=str(matte), adjust=dict(exposure=-2))]))
     ok(L(left(obj)) < L(left(base)) - .05 and abs(L(right(obj)) - L(right(base))) < .01, 'an object mask from a matte file of the left half should darken the left half only')
+    png = T.dir / 'matte.png'; write_png(png, 40, 20, b''.join(bytes([0] * 60 + [255] * 60) for _ in range(20)))              # the right half, as a PNG; read as its first channel
+    q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(png), adjust=dict(exposure=1))]))))
+    ok('灰度' in refused('/img?' + q), 'a colour PNG as a matte should be refused with the reason')
     q = urllib.parse.urlencode(dict(id=a, size='sm', look=json.dumps(dev(masks=[dict(kind='object', matte=str(T.dir / 'none.pgm'), adjust=dict(exposure=1))]))))
     ok('找不到蒙版文件' in refused('/img?' + q), 'a missing matte file was not reported')
     return 'linear, radial, luminance, object'
@@ -652,7 +885,7 @@ def raw_develops_without_a_film():
 def daemon_runs_without_lightcraft():
     """a second daemon that cannot find LightCraft: it starts, says what is missing, and version 1 edits still render"""
     home = T.dir / 'nolc'; env = {**os.environ, 'FILMLAB_HOME': str(home / 'home'), 'FILMLAB_CACHE': str(home / 'cache'), 'SOLBE_FILM': str(BIN), 'LIGHTCRAFT_CLI': str(home / 'no-lightcraft-cli')}
-    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8840'], env=env, stdout=open(T.dir / 'nolc.log', 'w'), stderr=subprocess.STDOUT); mine = T.url, T.port
+    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8840', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'nolc.log', 'w'), stderr=subprocess.STDOUT); mine = T.url, T.port
     try:
         for _ in range(100):
             time.sleep(.1)
@@ -689,7 +922,7 @@ def fixtures():
 
 def daemon():
     env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache'), 'SOLBE_FILM': str(BIN)}
-    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8815'], env=env, stdout=open(T.dir / 'daemon.log', 'w'), stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8815', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'daemon.log', 'w'), stderr=subprocess.STDOUT)
     info = T.dir / 'home' / 'daemon.json'
     for _ in range(150):
         time.sleep(.1)

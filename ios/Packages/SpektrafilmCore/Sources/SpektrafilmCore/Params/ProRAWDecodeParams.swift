@@ -14,6 +14,13 @@ public struct ProRAWDecodeParams: Codable, Sendable, Equatable {
     public var vibrance: Double
     public var isGamutMappingEnabled: Bool
     public var noiseReduction: Double
+    /// Colour and luminance noise reduction set apart (0...1); `nil` falls back to `noiseReduction`.
+    public var colorNoiseReduction: Double?
+    public var luminanceNoiseReduction: Double?
+    /// `CIRAWFilter.shadowBias`: thousandths of white subtracted from the linear picture before exposure
+    /// (Apple's default is 3 for Sony ARW and 5 for DNG). `nil` keeps the decoder's default, except for a
+    /// linear DNG whose black is already zero, where it is 0: see `ImageMetadata.isLinearRAWWithZeroBlack`.
+    public var shadowBias: Double?
     /// Optional explicit `CIRAWDecoderVersion.rawValue` (e.g. `"9.dng"`, `"8.dng"`).
     /// `nil` automatically selects the newest supported decoder (including opt-in RAW 9 on iOS 27+).
     public var decoderVersion: String?
@@ -37,7 +44,10 @@ public struct ProRAWDecodeParams: Codable, Sendable, Equatable {
         isGamutMappingEnabled: Bool = false,
         noiseReduction: Double = 0.0,
         decoderVersion: String? = nil,
-        extendedDynamicRangeAmount: Double = ProRAWDecodeParams.defaultExtendedDynamicRangeAmount
+        extendedDynamicRangeAmount: Double = ProRAWDecodeParams.defaultExtendedDynamicRangeAmount,
+        colorNoiseReduction: Double? = nil,
+        luminanceNoiseReduction: Double? = nil,
+        shadowBias: Double? = nil
     ) {
         self.localToneMapAmount = localToneMapAmount
         self.boostAmount = boostAmount
@@ -49,6 +59,9 @@ public struct ProRAWDecodeParams: Codable, Sendable, Equatable {
         self.vibrance = vibrance
         self.isGamutMappingEnabled = isGamutMappingEnabled
         self.noiseReduction = noiseReduction
+        self.colorNoiseReduction = colorNoiseReduction
+        self.luminanceNoiseReduction = luminanceNoiseReduction
+        self.shadowBias = shadowBias
         self.decoderVersion = decoderVersion
         self.extendedDynamicRangeAmount = Self.clampEDR(extendedDynamicRangeAmount)
     }
@@ -56,6 +69,7 @@ public struct ProRAWDecodeParams: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case localToneMapAmount, boostAmount, boostShadowAmount, exposureEV, temperature, tint, saturation, vibrance
         case isGamutMappingEnabled, noiseReduction, decoderVersion, extendedDynamicRangeAmount
+        case colorNoiseReduction, luminanceNoiseReduction, shadowBias
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +84,9 @@ public struct ProRAWDecodeParams: Codable, Sendable, Equatable {
         self.vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         self.isGamutMappingEnabled = try c.decode(Bool.self, forKey: .isGamutMappingEnabled)
         self.noiseReduction = try c.decode(Double.self, forKey: .noiseReduction)
+        self.colorNoiseReduction = try c.decodeIfPresent(Double.self, forKey: .colorNoiseReduction)
+        self.luminanceNoiseReduction = try c.decodeIfPresent(Double.self, forKey: .luminanceNoiseReduction)
+        self.shadowBias = try c.decodeIfPresent(Double.self, forKey: .shadowBias)
         self.decoderVersion = try c.decodeIfPresent(String.self, forKey: .decoderVersion)
         self.extendedDynamicRangeAmount = Self.clampEDR(
             try c.decode(Double.self, forKey: .extendedDynamicRangeAmount)

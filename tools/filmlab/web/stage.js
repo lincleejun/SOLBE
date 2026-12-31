@@ -2,6 +2,7 @@
 import { $, api, byId, call, film, img, lookName, orig, S, stars, toast, V, viewBox } from './core.js'
 import { carry } from './develop.js'
 import { cropDown } from './crop.js'
+import { drawChecks } from './checks.js'
 
 export function layout() {
   const s = $('#stage').getBoundingClientRect(), c = S.cropping ? null : S.L && S.L.crop, ar = V.ar * (c ? c[2] / c[3] : 1), pad = 28
@@ -42,7 +43,7 @@ export function drawStage() {
   }
   const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = b }
   $('#tagL').textContent = S.L && S.L.v === 2 ? '默认显影' : a.raw ? 'RAW 解码' : '原片'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
-  layout()
+  layout(); drawChecks()
 }
 export function drawFoot() {
   const a = byId(S.cur), m = a.meta

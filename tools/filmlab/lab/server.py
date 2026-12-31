@@ -6,9 +6,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import engine
 from .ai import auto, instruct, knobs, recommend
+from .check import NOTE, ORDER, check
 from .export import export
 from .library import choose, import_, ls, state
-from .looks import catalog, defaults, label, look_of, preview, set_edit
+from .looks import catalog, defaults, label, look_of, parallel, preview, set_edit
 from .match import match
 from .schema import MASK_ADJUST, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
@@ -61,7 +62,13 @@ class H(BaseHTTPRequestHandler):
             if u.path == '/api/engine': return self.send(200, engine.info())
             if u.path == '/api/state': return self.send(200, state(int(q['project']) if q.get('project') else None))
             if u.path == '/api/ls': return self.send(200, ls(q.get('path')))
-            if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look']))))
+            if u.path == '/api/defaults': return self.send(200, defaults(look_of(json.loads(q['look'])), asset(q['id']) if q.get('id') else None))
+            if u.path == '/api/check':             # id= or ids=1,2; look= as for /img but its crop counts; box=l,t,r,b of the subject in the full frame
+                ids = [int(i) for i in (q.get('ids') or q['id']).split(',')]; L = look_of(json.loads(q['look'])) if q.get('look', 'edit') != 'edit' else 'edit'
+                box = [float(v) for v in q['box'].split(',')] if q.get('box') else None; out = {}
+                if box and (len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)): raise ValueError('box 是主体在整幅画面里的 左,上,右,下，都在 0 到 1 之间')
+                parallel(lambda i: out.__setitem__(i, check(i, L, box)), ids)
+                return self.send(200, dict(checks=sorted((out[i] for i in ids), key=lambda r: ORDER[r['level']]), note=NOTE))
             if u.path == '/img':
                 a = asset(q['id']); look = q.get('look', 'edit')
                 L = json.loads(a['edit'] or 'null') if look == 'edit' else None if look == 'orig' else look_of(json.loads(look))
@@ -140,7 +147,8 @@ def describe():
             E('GET', '/api/state?project=', None, 'projects, assets, presets, built-in presets, films, papers, scanners, slider schema, jobs, export settings, rev'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|orig|<JSON look>&angle=', None, 'JPEG preview, rendered on first request'),
-            E('GET', '/api/defaults?look=<JSON>', None, 'default of every schema path for that film and paper or scanner'),
+            E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the photo before film, inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions, without it the subject rules are na'),
+            E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/engine', None, 'the two engines: solbe-film and LightCraft, their paths, whether they are there, how to build what is missing'),
             E('GET', '/api/ls?path=', None, 'subfolders and photos of a folder, for a folder browser'),
             E('POST', '/api/project', '{name} | {id} | {id,name} | {id,delete:true}', 'new, open, rename, remove a project'),
@@ -158,9 +166,16 @@ def describe():
         ], schema=[dict(group=g, items=i) for g, i in SCHEMA])
 
 
+def follow(parent):
+    """a private daemon must not outlive the selftest that started it, even one that was killed with SIGKILL"""
+    while os.getppid() == parent: time.sleep(1)           # an orphan gets a new parent
+    os.kill(os.getpid(), signal.SIGTERM)                  # the ordinary way out, so daemon.json is removed
+
+
 def main(doc=None):
     a = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--port', type=int, default=8795)
+    a.add_argument('--with-parent', type=int, metavar='PID', help='exit when this process is no longer the daemon\'s parent; the selftest passes its own pid')
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
     if not engine.available(): print(engine.MISSING, flush=True)          # the daemon still runs: version 1 film edits need only solbe-film
@@ -173,6 +188,7 @@ def main(doc=None):
     HOME.mkdir(parents=True, exist_ok=True); info.write_text(json.dumps(dict(pid=os.getpid(), port=port, url=url, started=time.time())))
     atexit.register(lambda: info.unlink(missing_ok=True) if info.exists() and json.loads(info.read_text()).get('pid') == os.getpid() else None)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))          # so `filmlab daemon stop` leaves no stale daemon.json
+    if a.with_parent: threading.Thread(target=follow, args=(a.with_parent,), daemon=True).start()
     print(f'filmlabd：{url}   （Ctrl-C 退出）', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass

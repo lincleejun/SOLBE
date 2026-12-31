@@ -2,7 +2,7 @@
 //   solbe-film in.ARW -o out.tiff [--film kodak_portra_400] [--print kodak_portra_endura | --scan] [--scanner hs1800|sp3000|flextight_x5|drum]
 //              [--ev 0.3] [--no-auto-exposure] [--no-grain] [--film-mm 60] [--long-edge 3000] [--p3] [--quality 0.94]
 //              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film [--float]]
-//              [--params patch.json] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
+//              [--params patch.json] [--trim 18] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
 //   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
 //   solbe-film --list
@@ -44,6 +44,7 @@ let finishOnly = args.flag("--finish")   // the input is a finished picture: onl
 let metaFrom = args.value("--meta")      // with --finish: the file whose EXIF the result carries (the original; the finished picture has none)
 let quality = args.number("--quality") ?? 0.94
 let paramsFile = args.value("--params")   // JSON {"params": {"film_render": {...}, ...}, "raw": {...}, "wb": {"temp": 300, "tint": 5}} merged onto the defaults
+let trim = args.number("--trim") ?? 0     // pixels of the full-size frame to cut from every edge right after decode (DxO DNGs fade to black there)
 let cropArg = args.value("--crop")        // x,y,w,h as fractions of the output, applied after the film stage
 let outLongEdge = args.number("--out-long-edge").map { Int($0) }   // resize the result; unlike --long-edge the film still sees every pixel
 let dump = args.flag("--dump-params")
@@ -101,7 +102,12 @@ do {
         var raw = rawParams; raw.exposureEV = ev
         let d = try ProRAWDecoder.decode(url: input, params: applier?.decodeParams(raw) ?? raw, maxLongEdge: maxLongEdge,
                                          preferLatestDecoder: !forMetering, rawInDisplayP3: applier != nil || noFilm, forMetering: forMetering)
-        return (d, try applier?.apply(to: d.buffer) ?? d.buffer)
+        let image = try applier?.apply(to: d.buffer) ?? d.buffer
+        guard trim > 0 else { return (d, image) }
+        // as fractions of the full-size frame, so a small preview and the export cut the same picture area
+        let tx = trim / Double(d.nativeWidth), ty = trim / Double(d.nativeHeight)
+        guard tx < 0.25, ty < 0.25 else { die("--trim \(trim) is too much for a \(d.nativeWidth)x\(d.nativeHeight) frame") }
+        return (d, cropped(image, [tx, ty, 1 - 2 * tx, 1 - 2 * ty]))
     }
     var meteredEV = 0.0
     if !noAuto {

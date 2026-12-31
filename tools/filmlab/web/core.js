@@ -9,6 +9,7 @@ export const S = {
   L: null, defs: {}, undo: [],                // develop: the look being edited (v: 2 = developed by LightCraft, film or not), its defaults, earlier looks as JSON
   saveT: null, drawT: null, fullT: null,      // timers: save, redraw of the 风格 cards, loading the full-size render
   cropping: null,                             // { box } while the crop tool is open
+  checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
 }
 export const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 
@@ -16,6 +17,8 @@ export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.a
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
 export const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
+// a preview is rendered on first request (seconds for a RAW, more when its disk was asleep): until it arrives its box says so, and says when it cannot be made
+export const pending = (box, im) => { if (im.complete && im.naturalWidth) return; box.classList.add('rendering'); im.onload = () => box.classList.remove('rendering', 'failed'); im.onerror = () => box.classList.replace('rendering', 'failed') }
 export const angleOf = l => l && l.p['finish.angle'] || 0
 // the "before" picture, turned like the edit so the two line up: for a version 2 look the default develop without a film, else the plain decode
 export const orig = (id, size, l) => l && l.v === 2 ? img(id, { v: 2, film: null, p: angleOf(l) ? { 'finish.angle': angleOf(l) } : {} }, size) : img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')

@@ -5,7 +5,7 @@ import hashlib, json, subprocess, sys, threading
 from pathlib import Path
 
 from . import engine
-from .schema import ANGLE, CINE_PAPER, ITEMS, LOOK_KEYS, MASK_ADJUST, MASK_KINDS, NOTES, SCANNERS, STILL_PAPER, SURFACE
+from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, MASK_ADJUST, MASK_KINDS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
 from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, PAPERS, RAW, RENDERS, SIZES, asset, busy, db, gpu, lock
 
 
@@ -55,6 +55,8 @@ def look_of(q):
         if scan_: L['scanner'] = q.get('scanner') if q.get('scanner') in SCANNERS else 'drum'
         else: L['print'] = q.get('print') if any(p['id'] == q.get('print') for p in PAPERS) else film['paper']
         p = {SURFACE: False, **(q.get('p') or {})}        # filmlab's default; the SOLBE app has the surface on
+    old = p.pop('raw.noiseReduction', None)           # the single slider of earlier versions drove both
+    if old is not None: p = {**dict.fromkeys(NR, old), **p}
     def own(i):                                           # the tools of this version, and a film's only when there is one
         w = i.get('when')
         return w != 'v1' and (w in (None, 'v2') or bool(L['film'])) if v2 else w != 'v2'
@@ -99,10 +101,33 @@ def label(L):
 def base_args(L): return ['--film', L['film']] + (['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']])
 
 
-def patch_file(L):
-    """the solbe-film --params file for this look's p values"""
-    params, raw, wb, finish = {}, {}, {}, {}
+def trim_of(path, meta):
+    """pixels to cut from every edge: only DxO's DNGs have the black wedge, not a JPEG or TIFF that DxO exported"""
+    return DXO_TRIM if Path(path).suffix.lower() == '.dng' and 'DxO' in str(meta.get('software') or '') else 0
+
+
+def auto(a):
+    """what the file itself decides, the same in every render of it (preview, reference image, export) and part
+    of the preview cache key: noise reduction by ISO for a RAW, which a look that sets the value overrides, and
+    the trim of DxO's faded rim. Resolved at render time and never written into an edit, so a pasted effect or
+    a preset does not carry one photo's ISO to another."""
+    if a is None: return {}
+    m, out = json.loads(a['meta'] or '{}'), {}
+    if Path(a['path']).suffix.lower() in RAW:
+        try: iso = float(m.get('iso') or 0)
+        except (TypeError, ValueError): iso = 0
+        out['raw'] = dict(colorNoiseReduction=0.5, luminanceNoiseReduction=0.3 if iso >= 800 else 0)
+    if trim_of(a['path'], m): out['trim'] = trim_of(a['path'], m)
+    return out
+
+
+def patch_file(L, auto_raw=None):
+    """the solbe-film --params file for this look's p values, on top of the file's own RAW defaults"""
+    params, raw, wb, finish = {}, dict(auto_raw or {}), {}, {}
+    old = L['p'].get('raw.noiseReduction')                # an edit saved before the slider was split
+    if old is not None: raw.update(colorNoiseReduction=old, luminanceNoiseReduction=old)
     for k, v in L['p'].items():
+        if k == 'raw.noiseReduction': continue
         if k.startswith('raw.'): raw[k[4:]] = v
         elif k.startswith('wb.'): wb[k[3:]] = v
         elif k.startswith('finish.'): finish[k[7:]] = v
@@ -120,12 +145,15 @@ def json_file(obj):
     return f
 
 
-def command(src, dst, L, long_edge=None, crop=True, extra=(), angle=0):
-    c = [str(BIN), str(src), '-o', str(dst), *extra]
+def command(src, dst, L, long_edge=None, crop=True, extra=(), angle=0, auto=None):
+    """auto is auto(asset) for a photo of the library; without it the file is rendered as it is"""
+    auto = auto or {}
+    c = [str(BIN), str(src), '-o', str(dst), *extra] + (['--trim', str(auto['trim'])] if auto.get('trim') else [])
     if long_edge: c += ['--long-edge', str(long_edge)]
     if not L:                                                     # the file as it is; for RAW, a plain decode at the shot exposure
-        return c + ['--no-film', '--no-auto-exposure'] + (['--params', str(json_file(dict(finish=dict(angle=angle))))] if angle else [])
-    c += base_args(L) + ['--ev', str(L['ev']), '--film-mm', str(L['mm']), '--params', str(patch_file(L))]
+        patch = {k: v for k, v in dict(raw=auto.get('raw'), finish=dict(angle=angle) if angle else None).items() if v}
+        return c + ['--no-film', '--no-auto-exposure'] + (['--params', str(json_file(patch))] if patch else [])
+    c += base_args(L) + ['--ev', str(L['ev']), '--film-mm', str(L['mm']), '--params', str(patch_file(L, auto.get('raw')))]
     if crop and L.get('crop'): c += ['--crop', ','.join(map(str, L['crop']))]
     return c
 
@@ -135,9 +163,11 @@ def run(c):
     if r.returncode: raise RuntimeError((r.stderr or r.stdout).strip() or 'solbe-film 失败')
 
 
-def defaults(L):
-    """what each schema path is when the look does not set it; depends on film, paper or scanner"""
-    if not L or not L['film']: return {p: i.get('default') for p, i in ITEMS.items()}
+def defaults(L, a=None):
+    """what each schema path is when the look does not set it; depends on film, paper or scanner, and for
+    noise reduction on the photo (None without one, and for a file that is not RAW)"""
+    mine = {'raw.' + p: v for p, v in auto(a).get('raw', {}).items()}
+    if not L or not L['film']: return {**{p: i.get('default') for p, i in ITEMS.items()}, **mine}
     k = ' '.join(base_args(L))
     if k not in DEFAULTS:
         d = json.loads(subprocess.run([BIN, '--dump-params', *base_args(L)], capture_output=True, text=True, check=True).stdout)['params']
@@ -147,25 +177,25 @@ def defaults(L):
             return o
         DEFAULTS[k] = {p: (i['default'] if 'default' in i else get(p)) for p, i in ITEMS.items()}
         DEFAULTS[k][SURFACE] = False
-    return DEFAULTS[k]
+    return {**DEFAULTS[k], **mine}
 
 
 def stage1(a, L, size, p3=False):
     """what LightCraft develops for a version 2 look, cached: the film's result when the look has a film, else Apple's
     decode (a RAW as scene light in a float TIFF, raised by engine.BASE_EV; any other file as the picture it is)"""
-    src = Path(a['path']); st = src.stat(); raw = src.suffix.lower() in RAW
+    src = Path(a['path']); st = src.stat(); raw = src.suffix.lower() in RAW; au = auto(a)
     if L['film']: F = {**{k: v for k, v in L.items() if k not in ('v', 'masks', 'crop')}, 'p': {k: v for k, v in L['p'].items() if k.split('.')[0] not in engine.SECTIONS and k != ANGLE}}
     else: F = {k: v for k, v in L['p'].items() if k.split('.')[0] in ('wb', 'raw')}
-    name = hashlib.sha1(f'1|{src}|{st.st_mtime_ns}|{st.st_size}|{json.dumps(F, sort_keys=True)}|{raw and engine.BASE_EV}|{p3}|{size}'.encode()).hexdigest()[:20] + '.tiff'
+    name = hashlib.sha1(f'1|{src}|{st.st_mtime_ns}|{st.st_size}|{json.dumps([F, au], sort_keys=True)}|{raw and engine.BASE_EV}|{p3}|{size}'.encode()).hexdigest()[:20] + '.tiff'
     out = CACHE / 'stage1' / size / name
     with lock: one = busy.setdefault(out, threading.Lock())
     with one:
         if out.exists(): out.touch()
         else:
             out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.tiff'); edge = ['--long-edge', str(SIZES[size])] if SIZES[size] else []
-            if L['film']: run(command(src, tmp, F, SIZES[size], crop=False, extra=['--p3'] if p3 else []))
-            else: run([str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--float', '--ev', str(engine.BASE_EV)] if raw else [])
-                      + (['--params', str(patch_file(dict(p=F)))] if F and raw else []))
+            if L['film']: run(command(src, tmp, F, SIZES[size], crop=False, extra=['--p3'] if p3 else [], auto=au))
+            else: run([str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--trim', str(au['trim'])] if au.get('trim') else [])
+                      + (['--float', '--ev', str(engine.BASE_EV), '--params', str(patch_file(dict(p=F), au.get('raw')))] if raw else []))
             tmp.replace(out); RENDERS[1] += 1
             if size == 'full' or RENDERS[1] % 50 == 0: prune1()
     with lock: busy.pop(out, None)
@@ -190,15 +220,15 @@ def develop(a, L, out, size='full', p3=False, **export):
 
 def preview(a, L, size, angle=0):
     """angle only matters without a look: the reference image turned to line up with a straightened edit"""
-    src = Path(a['path']); st = src.stat(); v2 = bool(L) and L.get('v') == 2
-    name = hashlib.sha1(f'5|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
+    src = Path(a['path']); st = src.stat(); au = auto(a); v2 = bool(L) and L.get('v') == 2
+    name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name
     with lock: one = busy.setdefault(out, threading.Lock())
     with one:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.jpg')
             if v2: develop(a, L, tmp, size, quality=92)
-            else: run(command(src, tmp, L, SIZES[size], crop=False, angle=angle))
+            else: run(command(src, tmp, L, SIZES[size], crop=False, angle=angle, auto=au))
             tmp.replace(out)
             RENDERS[0] += 1
             if RENDERS[0] % 300 == 0: threading.Thread(target=prune, daemon=True).start()

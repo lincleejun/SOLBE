@@ -14,6 +14,7 @@ let package = Package(
             targets: ["SpektrafilmCore"]
         ),
         .executable(name: "solbe-film", targets: ["solbe-film"]),
+        .executable(name: "filmlab-matte", targets: ["filmlab-matte"]),
     ],
     targets: [
         .target(
@@ -31,6 +32,10 @@ let package = Package(
         .executableTarget(
             name: "solbe-film",
             dependencies: ["SpektrafilmCore"]
+        ),
+        // Mattes for local edits (subject, person, sky) with Apple Vision; standalone, macOS only.
+        .executableTarget(
+            name: "filmlab-matte"
         ),
         .testTarget(
             name: "SpektrafilmCoreTests",
