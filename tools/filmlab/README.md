@@ -11,7 +11,7 @@ Needs macOS, Chrome (the page uses `object-view-box` for crops), `exiftool` for 
 
 ## Library (图库)
 
-- 导入 opens a folder browser inside the page: jump to a volume, click down into folders, or type a path, then 导入这个文件夹. A project is a list of paths; 移出项目 and 删除项目 never touch files.
+- 导入 opens a folder browser inside the page: jump to a volume, click down into folders, or type a path, then 导入这个文件夹. Click photos in the list (shift-click for a run) to import only those. A project is a list of paths; 移出项目 and 删除项目 never touch files.
 - Click, ⌘-click, shift-click to select; ⌘A selects what is shown. Filter by rating, flag, edited, text; sort by name, date, rating.
 - `0`–`5` rate, `P` keep, `X` reject, `U` unflag. Double-click or Enter opens a photo in 修图.
 - With a selection: paste an effect, apply a preset, AI 定片 (the AI picks a stock for each photo), clear, export.

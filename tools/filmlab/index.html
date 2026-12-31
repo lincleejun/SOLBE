@@ -103,6 +103,8 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 dialog::backdrop{background:#000a}
 #bList button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;padding:7px 12px}
 #bList button:hover{background:var(--raise)}
+#bList button.file{font:12.5px ui-monospace,Menlo,monospace}
+#bList button.on{background:#3a1c12;color:#ffd9cc}
 dialog h3{margin:0 0 12px;font-size:15px}
 .form{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;align-items:center}
 .form .row{display:flex;gap:8px;align-items:center}
@@ -568,7 +570,10 @@ $('#project').onchange = async e => { flush(); const v = e.target.value
   await call('/api/project', { id: +v }); sel.clear(); cur = null; setView('lib') }
 $('#importBtn').onclick = () => browse('import', !st.project)
 /* folder browser: a web page cannot open the system's folder dialog and get a path back, so the server lists folders for it */
-let bMode
+let bMode, bSel = new Set(), bFolder = ''
+function bLabel() { const n = bSel.size, imp = bMode === 'import'
+  $('#bGo').textContent = !imp ? '用这个文件夹' : n ? `导入选中的 ${n} 张` : '导入这个文件夹'
+  $('#bInfo').textContent = !imp ? '' : n ? `已选 ${n} 张照片；再点一次取消，按住 Shift 点可以连选。` : bFolder }
 async function browse(mode, fresh, start) {
   bMode = mode; $('#bTitle').textContent = mode === 'import' ? '导入照片：选一个文件夹' : '导出到哪个文件夹'
   $('#bOpts').hidden = mode !== 'import'; $('#bGo').textContent = mode === 'import' ? '导入这个文件夹' : '用这个文件夹'
@@ -584,17 +589,23 @@ async function go(path) {
   if (!d) { $('#bInfo').textContent = ''; return }
   $('#bPath').value = d.path; $('#bUp').disabled = !d.parent; $('#bUp').onclick = () => go(d.parent)
   $('#bPlaces').replaceChildren(...d.places.map(p => Object.assign(el('button', { className: 'btn', textContent: p.name }), { onclick: () => go(p.path) })))
-  $('#bList').replaceChildren(...d.dirs.map(n => Object.assign(el('button', { textContent: '📁  ' + n }), { onclick: () => go(d.path.replace(/\/$/, '') + '/' + n) })))
-  if (!d.dirs.length) $('#bList').append(el('p', { className: 'dim', style: 'padding:12px;margin:0', textContent: '这里没有子文件夹了。' }))
+  const base = d.path.replace(/\/$/, '') + '/'; bSel = new Set(); let last = -1
+  $('#bList').replaceChildren(...d.dirs.map(n => Object.assign(el('button', { textContent: '📁  ' + n }), { onclick: () => go(base + n) })))
+  if (bMode === 'import') d.files.forEach((n, i) => { const b = el('button', { className: 'file', textContent: '　  ' + n })      // click a photo to pick it, shift-click for a run
+    b.onclick = e => { const on = !bSel.has(base + n), from = e.shiftKey && last >= 0 ? Math.min(last, i) : i, to = e.shiftKey && last >= 0 ? Math.max(last, i) : i
+      for (let k = from; k <= to; k++) { on ? bSel.add(base + d.files[k]) : bSel.delete(base + d.files[k]); $$('#bList .file')[k].classList.toggle('on', on) } last = i; bLabel() }
+    $('#bList').append(b) })
+  if (!$('#bList').children.length) $('#bList').append(el('p', { className: 'dim', style: 'padding:12px;margin:0', textContent: '这里是空的。' }))
+  bFolder = (d.photos ? `这个文件夹里直接有 ${d.photos} 张照片` : '这个文件夹里没有直接放照片') + (d.dirs.length ? `，另有 ${d.dirs.length} 个子文件夹。` : '。') + (d.photos ? '点照片可以只选其中几张。' : '')
+  bLabel()
   $('#bList').scrollTop = 0
-  $('#bInfo').textContent = bMode === 'import' ? (d.photos ? `这个文件夹里直接有 ${d.photos} 张照片` : '这个文件夹里没有直接放照片') + (d.dirs.length ? `，另有 ${d.dirs.length} 个子文件夹。` : '。') : ''
 }
 $('#bPath').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(e.target.value.trim()) } }
 $('#bGo').onclick = async () => { const path = $('#bPath').value.trim(), b = $('#bGo')
   if (bMode !== 'import') { $('#xOut').value = path; return $('#browse').close() }
-  const t = b.textContent; b.disabled = true; b.textContent = '正在读取照片信息…'
-  try { const s = await call('/api/import', { paths: [path], recursive: $('#recursive').checked, new: document.querySelector('[name=dest]:checked').value === 'new' })
-    toast(`找到 ${s.found} 张，新加入 ${s.imported} 张`); $('#browse').close(); sel.clear(); cur = null; setView('lib') } finally { b.disabled = false; b.textContent = t } }
+  b.disabled = true; b.textContent = '正在读取照片信息…'
+  try { const s = await call('/api/import', { paths: bSel.size ? [...bSel] : [path], recursive: $('#recursive').checked, new: document.querySelector('[name=dest]:checked').value === 'new' })
+    toast(`找到 ${s.found} 张，新加入 ${s.imported} 张`); $('#browse').close(); sel.clear(); cur = null; setView('lib') } finally { b.disabled = false; bLabel() } }
 $('#projRename').onclick = async () => { await call('/api/project', { id: st.project, name: $('#projName').value }); drawHead() }
 $('#projDelete').onclick = async e => { if (e.target.dataset.sure) { e.target.dataset.sure = ''; e.target.textContent = '移除项目'; await call('/api/project', { id: st.project, delete: true }); $('#projDlg').close(); sel.clear(); cur = null; setView('lib') }
   else { e.target.dataset.sure = 1; e.target.textContent = '再点一次确认' } }

@@ -158,16 +158,16 @@ def ls(path=None):
     """one folder for the in-page folder browser: its subfolders and how many photos sit directly in it"""
     d = Path(path or kv('lastdir') or Path.home()).expanduser()
     while not d.is_dir() and d != d.parent: d = d.parent           # a path that is gone or mistyped: nearest folder above it
-    dirs, photos = [], 0
+    dirs, files = [], []
     try:
         for f in d.iterdir():
             if f.name.startswith('.'): continue
             if f.is_dir(): dirs.append(f.name)
-            elif f.suffix.lower() in EXTS: photos += 1
+            elif f.suffix.lower() in EXTS: files.append(f.name)
     except PermissionError: raise ValueError(f'macOS 不让读这个文件夹：{d}。在“系统设置 → 隐私与安全性 → 文件和文件夹”里给终端或 Python 授权')
     places = [('个人', Path.home()), ('图片', Path.home() / 'Pictures'), ('桌面', Path.home() / 'Desktop'), ('下载', Path.home() / 'Downloads')]
     if Path('/Volumes').is_dir(): places += [(v.name, v) for v in sorted(Path('/Volumes').iterdir()) if not v.name.startswith('.')]
-    return dict(path=str(d), parent=str(d.parent) if d != d.parent else None, dirs=sorted(dirs, key=str.lower), photos=photos,
+    return dict(path=str(d), parent=str(d.parent) if d != d.parent else None, dirs=sorted(dirs, key=str.lower), photos=len(files), files=sorted(files, key=str.lower)[:3000],
                 places=[dict(name=n, path=str(q)) for n, q in places if q.is_dir()])
 
 
