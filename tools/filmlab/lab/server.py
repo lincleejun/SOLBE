@@ -9,7 +9,7 @@ from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export
 from .library import choose, import_, ls, state
-from .looks import catalog, defaults, label, look_of, neutral, parallel, preview, reference, set_edit
+from .looks import catalog, defaults, label, look_of, neutral, parallel, preview, reference, set_edit, version
 from .match import match
 from .schema import MASK_ADJUST, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate
@@ -103,6 +103,7 @@ class H(BaseHTTPRequestHandler):
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
             elif p == '/api/edit': set_edit(ids_of(b), b.get('look'), b.get('patch'))
             elif p == '/api/rate': rate(ids_of(b), b.get('rating'), b.get('flag'))
+            elif p == '/api/version': version(b['id'], b.get('save'), b.get('use'), b.get('delete'), b.get('rename'), b.get('name'))
             elif p == '/api/preset':
                 if b.get('delete'): c.execute('DELETE FROM preset WHERE id=?', (b['id'],))
                 else:
@@ -160,6 +161,7 @@ def describe():
             E('POST', '/api/import', '{paths:[...], recursive:true, new:false, project?}', 'add folders or files'),
             E('POST', '/api/remove', '{ids}', 'take photos out of the project; files stay'),
             E('POST', '/api/edit', '{ids, look|null} | {ids, patch}', 'replace or clear the edit, or merge keys onto each photo\'s own edit'),
+            E('POST', '/api/version', '{id, save:"name"} | {id, use:n} | {id, delete:n} | {id, rename:n, name}', 'versions of one photo (asset.versions = [{name, look}]): keep a copy of the edit under a name (the same name replaces), make version n the edit, delete or rename one. The edit is always what is shown, checked and exported; a version never changes by itself'),
             E('POST', '/api/rate', '{ids, rating:0-5, flag:1|0|-1}', 'stars and keep/reject'),
             E('POST', '/api/preset', '{name, look} | {id, delete:true}', 'save or delete a preset'),
             E('POST', '/api/match', '{ids, ref:"/path/to/picture"}', 'fit stock and settings to a reference picture; poll job.ai'),

@@ -37,7 +37,7 @@ function changed(structural) {
 export function flush() {
   if (S.saveT == null) return; clearTimeout(S.saveT); S.saveT = null
   const a = byId(S.cur); if (!a) return
-  api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
+  return api('/api/edit', { ids: [a.id], look: a.edit }).then(s => { S.st.rev = s.rev; const t = $(`.thumb[data-id="${a.id}"]`); if (t) { t.querySelector('img').src = img(a.id, a.edit); t.querySelector('img').style.objectViewBox = viewBox(a.edit && a.edit.crop) } }).catch(e => toast(e.message))
 }
 export function edit(fn, structural) { S.undo.push(S.L ? JSON.stringify(S.L) : null); if (S.undo.length > 60) S.undo.shift(); fn(); changed(structural) }
 // another stock, or none (id null: only version 2 can do without); the adjustments, masks and crop stay

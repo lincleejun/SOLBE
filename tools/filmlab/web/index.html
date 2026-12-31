@@ -53,6 +53,7 @@
           <span class="tag" id="tagL" style="left:10px"></span><span class="tag" id="tagR" style="right:10px"></span>
           <div id="cropbox" hidden><b data-h="nw" style="left:0;top:0;cursor:nwse-resize"></b><b data-h="n" style="left:50%;top:0;cursor:ns-resize"></b><b data-h="ne" style="left:100%;top:0;cursor:nesw-resize"></b><b data-h="e" style="left:100%;top:50%;cursor:ew-resize"></b><b data-h="se" style="left:100%;top:100%;cursor:nwse-resize"></b><b data-h="s" style="left:50%;top:100%;cursor:ns-resize"></b><b data-h="sw" style="left:0;top:100%;cursor:nesw-resize"></b><b data-h="w" style="left:0;top:50%;cursor:ew-resize"></b></div>
         </div>
+        <div id="paneB" hidden><div id="frameB"><img id="beforeB" alt=""><span class="tag" id="tagB" style="left:10px"></span></div></div>
         <div id="busy" hidden>显影中…</div>
       </div>
       <div id="foot">
@@ -62,6 +63,7 @@
           <button class="btn" id="zFit" title="适合窗口（双击画面切换）">适合</button>
           <button class="btn" id="z100">100%</button>
           <button class="btn" id="split" title="对比：拖中间的圆钮；按住空格只看调整之前的">对比</button>
+          <button class="btn" id="side" title="并排：左边是调整之前的，右边是现在的；缩放和拖动两边一起动">并排</button>
           <select id="refSel" aria-label="和什么对比" title="和什么对比。默认显影：不过胶片、什么都没调的样子，检查也是和它比。RAW 解码：不带任何调色的平解码，只作参考"><option value="def">比 默认显影</option><option value="flat">比 RAW 解码</option></select>
           <button class="btn" id="cropBtn" title="裁切（C）">裁切</button>
           <button class="btn" id="wbBtn" title="白平衡吸管（W）：点画面上应该是中性灰或白的地方，色温和色调偏移会改成让那里没有颜色。仅 RAW">吸管</button>

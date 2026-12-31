@@ -246,6 +246,14 @@ def page_files_are_served():
 
 
 @check
+def page_modules_parse():
+    """a module of the page that does not parse stops the whole page without a word; node says so"""
+    if not shutil.which('node'): raise Skip('node is not installed')
+    for f in sorted((HERE / 'web').glob('*.js')):
+        r = subprocess.run(['node', '--check', '--input-type=module'], input=f.read_text(), capture_output=True, text=True); ok(r.returncode == 0, f'{f.name}: {r.stderr.strip()[:300]}')
+
+
+@check
 def describe_and_state():
     d = call('/api/describe'); s = call('/api/state')
     ok(len(d['endpoints']) >= 16 and any(e['path'].startswith('/api/check') for e in d['endpoints']) and d['schema'] == s['schema'], 'describe and state disagree on the schema, or an endpoint is missing')
@@ -319,6 +327,25 @@ def presets():
     s = call('/api/preset', dict(name='selftest 2', look=dict(v=2, film=None, crop=[.2, .2, .5, .5], masks=[dict(kind='object', matte='/x.png', adjust=dict(exposure=1)), dict(kind='linear', start=[.5, 0], end=[.5, .5], adjust=dict(exposure=-1))])))
     p = s['presets'][-1]; ok([m['kind'] for m in p['look']['masks']] == ['linear'] and 'crop' not in p['look'], f'a preset should not carry the crop or a mask drawn for one photo: {p}')
     call('/api/preset', dict(id=p['id'], delete=True))
+
+
+@check
+def versions_of_a_photo():
+    """several directions kept on one photo as snapshots; using one makes it the edit, which is what the library shows and what is exported"""
+    a = T.ids['chart.png']; me = lambda: asset(a); A, B = look(ev=.5), look({'finish.bw': True}); names = lambda x: [v['name'] for v in x['versions']]
+    ok('没有可存的' in refused('/api/version', dict(id=a, save='x')), 'a photo without an edit has nothing to keep as a version')
+    call('/api/edit', dict(ids=[a], look=A)); call('/api/version', dict(id=a, save='自然')); x = me()
+    ok(names(x) == ['自然'] and x['versions'][0]['look'] == x['edit'], f'the first version: {x["versions"]}')
+    call('/api/edit', dict(ids=[a], look=B)); x = me(); ok(x['versions'][0]['look']['ev'] == .5 and 'finish.bw' not in x['versions'][0]['look']['p'], f'a kept version must not follow later edits: {x["versions"]}')
+    call('/api/version', dict(id=a, save='')); x = me(); ok(names(x) == ['自然', '版本 2'] and x['versions'][1]['look']['p'].get('finish.bw') is True, f'a second version: {x["versions"]}')
+    call('/api/version', dict(id=a, use=0)); x = me(); ok(x['edit']['ev'] == .5 and 'finish.bw' not in x['edit']['p'], f'using version 0 should make it the edit: {x["edit"]}')
+    f, = export([a], out=str(T.out / 'versions')); colour = chroma(read_png(f)); call('/api/version', dict(id=a, use=1)); g, = export([a], out=str(T.out / 'versions')); grey = chroma(read_png(g))
+    ok(colour > .05 > grey, f'the export should be the version in use: chroma {colour:.3f} with the colour version, {grey:.3f} with the black and white one')
+    call('/api/edit', dict(ids=[a], look=look(ev=-.5))); call('/api/version', dict(id=a, save='自然')); x = me(); ok(names(x) == ['自然', '版本 2'] and x['versions'][0]['look']['ev'] == -.5, f'saving under a name that is there should replace that version: {x["versions"]}')
+    call('/api/version', dict(id=a, rename=0, name='日常')); call('/api/edit', dict(ids=[a], look=None)); x = me()
+    ok(x['edit'] is None and names(x) == ['日常', '版本 2'] and x['versions'][1]['look']['p'].get('finish.bw'), f'clearing the edit should leave the kept versions alone: {x}')
+    ok('没有第' in refused('/api/version', dict(id=a, use=5)), 'a version that is not there was accepted')
+    call('/api/version', dict(id=a, delete=0)); call('/api/version', dict(id=a, delete=0)); ok(me()['versions'] == [] and me()['edit'] is None, 'the versions should be gone')
 
 
 @check

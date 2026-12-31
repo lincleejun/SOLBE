@@ -14,7 +14,7 @@ export const S = {
   cropping: null,                             // { box } while the crop tool is open
   checks: {},                                 // photo key + look -> { level, why }: verdicts of /api/check seen so far
 }
-export const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
+export const V = { z: 1, x: 0, y: 0, split: 0, side: false, ar: 1.5 }          // zoom, pan, where the compare line is (0 = off), side by side, the photo's shape
 
 export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.assets.find(a => a.id === id)
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped

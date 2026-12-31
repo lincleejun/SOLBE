@@ -5,13 +5,15 @@ import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
 
 export function layout() {
-  const s = $('#stage').getBoundingClientRect(), c = S.cropping ? null : S.L && S.L.crop, ar = V.ar * (c ? c[2] / c[3] : 1), pad = 28
+  const full = $('#stage').getBoundingClientRect(), side = V.side && !S.cropping, s = { width: side ? full.width / 2 : full.width, height: full.height }          // side by side: each picture has half the stage
+  const c = S.cropping ? null : S.L && S.L.crop, ar = V.ar * (c ? c[2] / c[3] : 1), pad = side ? 14 : 28
   let w = s.width - pad * 2, h = w / ar; if (h > s.height - pad * 2) { h = s.height - pad * 2; w = h * ar }
   V.fw = w; V.fh = h
   const zw = w * V.z, zh = h * V.z, mx = Math.max(0, (zw - s.width) / 2 + 60), my = Math.max(0, (zh - s.height) / 2 + 60)
   V.x = Math.min(Math.max(V.x, -mx), mx); V.y = Math.min(Math.max(V.y, -my), my)
-  Object.assign($('#frame').style, { width: zw + 'px', height: zh + 'px', left: (s.width - zw) / 2 + V.x + 'px', top: (s.height - zh) / 2 + V.y + 'px' })
-  const vb = viewBox(c); $('#after').style.objectViewBox = vb; $('#before').style.objectViewBox = vb
+  const box = { width: zw + 'px', height: zh + 'px', left: (s.width - zw) / 2 + V.x + 'px', top: (s.height - zh) / 2 + V.y + 'px' }
+  Object.assign($('#frameB').style, box); Object.assign($('#frame').style, box, { left: (side ? s.width : 0) + (s.width - zw) / 2 + V.x + 'px' }); $('#paneB').hidden = !side
+  const vb = viewBox(c); $('#after').style.objectViewBox = vb; $('#before').style.objectViewBox = vb; $('#beforeB').style.objectViewBox = vb; if (side) V.split = 0
   $('#before').style.clipPath = `inset(0 ${100 - V.split * 100}% 0 0)`; $('#clipov').style.objectViewBox = vb; $('#clipov').style.clipPath = `inset(0 0 0 ${V.split * 100}%)`
   $('#bar').style.left = V.split * 100 + '%'; $('#bar').hidden = S.cropping || V.split <= 0 || V.split >= 1
   $('#tagL').hidden = S.cropping || V.split < .12; $('#tagR').hidden = S.cropping || V.split > .88 || !S.L
@@ -22,7 +24,7 @@ export function layout() {
 const fullW = () => $('#after').dataset.full ? $('#after').naturalWidth : (byId(S.cur).meta.w || 6000)
 const scale = () => V.fw * V.z * devicePixelRatio / (fullW() * (!S.cropping && S.L && S.L.crop ? S.L.crop[2] : 1))
 function wantFull() { clearTimeout(S.fullT); const id = S.cur; S.fullT = setTimeout(() => { const a = $('#after'), b = $('#before'); if (!a.dataset.want || id !== S.cur || V.z <= 1.25) return
-  if (V.split > 0 && !b.src.includes('size=full')) b.src = orig(S.cur, 'full', S.L)
+  if ((V.split > 0 || V.side) && !b.src.includes('size=full')) b.src = $('#beforeB').src = orig(S.cur, 'full', S.L)
   if (!a.dataset.full) load(a, a.dataset.want.replace('size=lg', 'size=full'), true) }, 500) }
 function load(a, url, full) {
   a.dataset.pending = url; $('#busy').hidden = false; $('#busy').textContent = full ? '载入原尺寸…' : '显影中…'
@@ -41,9 +43,9 @@ export function drawStage() {
     if (after.dataset.photo !== String(S.cur)) { after.removeAttribute('src'); after.src = img(S.cur, a.edit); delete after.dataset.full }
     after.dataset.photo = S.cur; after.dataset.want = url; load(after, url)
   }
-  const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = b }
+  const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = $('#beforeB').src = b }
   $('#refSel').hidden = !a.raw || !!S.st.lightcraft; $('#refSel').value = S.flat ? 'flat' : 'def'
-  $('#tagL').textContent = S.st.lightcraft || S.flat ? (a.raw ? 'RAW 解码' : '原片') : '默认显影'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
+  $('#tagL').textContent = $('#tagB').textContent = S.st.lightcraft || S.flat ? (a.raw ? 'RAW 解码' : '原片') : '默认显影'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
   layout(); drawChecks()
 }
 export function drawFoot() {
@@ -52,7 +54,7 @@ export function drawFoot() {
   $('#cap span').textContent = [a.name, m.camera, m.mm && m.mm + 'mm', m.f && 'f/' + m.f, m.iso && 'ISO ' + m.iso, S.L && S.L.crop && '已裁切'].filter(Boolean).join(' · ')
   $('#rate').replaceChildren(...stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(() => { carry(); drawFoot() })).childNodes)
   $('#undo').disabled = !S.undo.length; $('#paste').disabled = !S.clip; $('#reset').disabled = !S.L; $('#cropBtn').disabled = !S.L; $('#copy').disabled = !S.L
-  $('#split').classList.toggle('on', V.split > 0 && V.split < 1)
+  $('#split').classList.toggle('on', V.split > 0 && V.split < 1); $('#side').classList.toggle('on', !!V.side)
   $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping
   $('#wbBtn').disabled = !a.raw || !S.L && !!S.st.lightcraft; $('#wbBtn').classList.toggle('on', S.picking); $('#stage').classList.toggle('pick', S.picking)
 }
@@ -60,8 +62,10 @@ export function drawFoot() {
 /* stage: wheel zooms at the pointer, drag pans, the round knob moves the compare line */
 $('#stage').addEventListener('wheel', e => { e.preventDefault(); if (S.cropping) return
   const s = $('#stage').getBoundingClientRect(), k = Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0015)), z = Math.min(Math.max(V.z * k, 1), 40), f = z / V.z
-  const dx = e.clientX - (s.left + s.width / 2 + V.x), dy = e.clientY - (s.top + s.height / 2 + V.y)
+  const dx = e.clientX - (midX(s, e.clientX) + V.x), dy = e.clientY - (s.top + s.height / 2 + V.y)
   V.x -= dx * (f - 1); V.y -= dy * (f - 1); V.z = z; if (z === 1) V.x = V.y = 0; layout() }, { passive: false })
+// the centre line of the picture under x: the stage's, or in side by side that of the half x is in
+const midX = (s, x) => !V.side ? s.left + s.width / 2 : s.left + s.width * (x < s.left + s.width / 2 ? .25 : .75)
 export function drag(e, move, done) { e.preventDefault(); const mv = ev => move(ev), up = ev => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); done && done(ev) }; addEventListener('pointermove', mv); addEventListener('pointerup', up) }
 $('#stage').addEventListener('pointerdown', e => {
   if (e.target.closest('#knob')) { const r = () => $('#frame').getBoundingClientRect(); return drag(e, ev => { V.split = Math.min(Math.max((ev.clientX - r().left) / r().width, .001), .999); layout() }) }
@@ -73,11 +77,12 @@ $('#stage').addEventListener('pointerdown', e => {
 $('#stage').ondblclick = e => { if (S.cropping || e.target.closest('#knob')) return; scale() > .97 ? fit() : to100(e) }
 function fit() { V.z = 1; V.x = V.y = 0; layout() }
 function to100(e) { const s = $('#stage').getBoundingClientRect(), z = Math.max(1, V.z / scale()), f = z / V.z
-  const cx = e ? e.clientX : s.left + s.width / 2, cy = e ? e.clientY : s.top + s.height / 2
-  V.x -= (cx - (s.left + s.width / 2 + V.x)) * (f - 1); V.y -= (cy - (s.top + s.height / 2 + V.y)) * (f - 1); V.z = z; layout() }
+  const cx = e ? e.clientX : midX(s, s.left + s.width), cy = e ? e.clientY : s.top + s.height / 2
+  V.x -= (cx - (midX(s, cx) + V.x)) * (f - 1); V.y -= (cy - (s.top + s.height / 2 + V.y)) * (f - 1); V.z = z; layout() }
 $('#refSel').onchange = e => { S.flat = e.target.value === 'flat'; drawStage() }
 $('#zFit').onclick = fit; $('#z100').onclick = () => to100()
-$('#split').onclick = () => { V.split = V.split > 0 && V.split < 1 ? 0 : .5; layout(); drawFoot() }
+$('#split').onclick = () => { V.side = false; V.split = V.split > 0 && V.split < 1 ? 0 : .5; layout(); drawFoot() }
+$('#side').onclick = () => { V.side = !V.side; V.split = 0; V.z = 1; V.x = V.y = 0; drawStage(); drawFoot() }
 new ResizeObserver(() => S.view === 'dev' && S.cur != null && layout()).observe($('#stage'))
 $('#after').onload = e => { const i = e.target; if (i.naturalWidth && !S.cropping) { V.ar = i.naturalWidth / i.naturalHeight; layout() } histogram() }   // previews are never cropped, so any of them gives the photo's shape
 

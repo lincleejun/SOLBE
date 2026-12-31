@@ -1,4 +1,4 @@
-import { $, byId, call, el, film, img, pending, S, strip, v2 } from './core.js'
+import { $, byId, call, el, film, img, pending, S, strip, v2, viewBox } from './core.js'
 import { carry, edit, flush, setFilm } from './develop.js'
 import { browse } from './dialogs.js'
 
@@ -19,6 +19,19 @@ export function drawFilms() {
   name.onkeydown = e => { if (e.key === 'Enter') save.click() }
   const ref = el('button', { className: 'btn', textContent: '追色…', title: '选一张参考图，自动挑胶片（或不过胶片）并调曝光、色温、对比、饱和去贴近它的整体色调' }); ref.onclick = () => browse('ref')
   box.append(el('div', { style: 'display:flex;gap:6px;margin:10px 0 2px' }, name, save, ref))
+  // versions of this photo: directions kept side by side, each a snapshot. Clicking one makes it the edit (one undo step); the edit is what 图库 shows and what is checked and exported
+  const vName = el('input', { type: 'text', placeholder: S.L ? '版本名，例如 自然、低调、黑白' : '先做出一个效果', style: 'flex:1;min-width:0', disabled: !S.L, ariaLabel: '版本名' }), keep = el('button', { className: 'btn', textContent: '存为版本', disabled: !S.L, title: '把现在的效果留一份在这张照片上。名字和已有的版本一样，就更新那个版本' })
+  const vdo = async body => { await flush(); await call('/api/version', { id: S.cur, ...body }); carry(); drawFilms() }
+  keep.onclick = () => vdo({ save: vName.value }); vName.onkeydown = e => { if (e.key === 'Enter') keep.click() }
+  box.append(el('h2', { textContent: '这张的版本' }), el('div', { style: 'display:flex;gap:6px;margin:0 0 6px' }, vName, keep))
+  if (a.versions.length) {
+    const grid = el('div', { className: 'grid2' }), now = v => !!S.L && JSON.stringify(v.look) === JSON.stringify(S.L)
+    a.versions.forEach((v, n) => {
+      const del = el('button', { className: 'x', textContent: '×', title: '删除这个版本', ariaLabel: '删除版本 ' + v.name }); del.onclick = e => { e.stopPropagation(); vdo({ delete: n }) }
+      const c = card(v.look, v.name, now(v) ? '现在用的就是它' : stock(v.look), now(v), () => now(v) || edit(() => { S.L = structuredClone(v.look) }, true), del); c.firstChild.style.objectViewBox = viewBox(v.look.crop); grid.append(c)
+    })
+    box.append(grid, el('p', { className: 'dim', style: 'margin:6px 2px 0;font-size:12px', textContent: (a.versions.some(now) ? '' : '现在的效果还没存成版本。') + '点一个版本就换成它（⌘Z 撤回）；图库、检查和导出用的始终是现在的效果。版本存下后不会自己变，要更新就用同一个名字再存一次。' }))
+  } else box.append(el('p', { className: 'dim', style: 'margin:0 2px;font-size:12px', textContent: '同一张照片可以留几个方向（自然、低调、黑白），随时切换；图库、检查和导出用的是切到的那个。' }))
   if (S.st.lightcraft) box.append(el('p', { className: 'dim warn', textContent: S.st.lightcraft }))
   if (S.st.presets.length) {
     const grid = el('div', { className: 'grid2' })

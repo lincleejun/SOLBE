@@ -34,6 +34,10 @@ def db():
                 rating INTEGER DEFAULT 0, flag INTEGER DEFAULT 0, edit TEXT, ai TEXT, added REAL, UNIQUE(project_id, path));
             CREATE TABLE IF NOT EXISTS preset(id INTEGER PRIMARY KEY, name TEXT NOT NULL, look TEXT NOT NULL, created REAL);
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);''')
+        # versions: looks kept for a photo, [{name, look}]: snapshots beside the edit, which stays the one that is shown, checked and exported
+        if 'versions' not in {r[1] for r in c.execute('PRAGMA table_info(asset)')}:
+            try: c.execute('ALTER TABLE asset ADD COLUMN versions TEXT'); c.commit()
+            except sqlite3.OperationalError: pass                          # another thread added them first
     return c
 
 
@@ -57,7 +61,7 @@ def asset(i):
 
 
 def row(r): return dict(id=r['id'], name=r['name'], path=r['path'], meta=json.loads(r['meta'] or '{}'), rating=r['rating'], flag=r['flag'],
-                        edit=json.loads(r['edit']) if r['edit'] else None, ai=json.loads(r['ai']) if r['ai'] else None,
+                        edit=json.loads(r['edit']) if r['edit'] else None, versions=json.loads(r['versions'] or '[]'), ai=json.loads(r['ai']) if r['ai'] else None,
                         raw=Path(r['path']).suffix.lower() in RAW,
                         # goes into image URLs: row ids are reused after a removal, and browsers cache images by URL
                         key=hashlib.sha1(f"{r['path']}|{r['added']}".encode()).hexdigest()[:10])
