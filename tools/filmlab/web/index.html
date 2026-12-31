@@ -241,7 +241,8 @@ const V = { z: 1, x: 0, y: 0, split: 0, ar: 1.5 }
 
 const film = id => st.films.find(f => f.id === id), byId = id => st.assets.find(a => a.id === id)
 const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
-const img = (id, look, size = 'sm') => `/img?id=${id}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
+// k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
+const img = (id, look, size = 'sm') => `/img?id=${id}&k=${byId(id).key}&size=${size}&look=${look ? encodeURIComponent(JSON.stringify(strip(look))) : 'orig'}`
 const angleOf = l => l && l.p['finish.angle'] || 0
 const orig = (id, size, l) => img(id, null, size) + (angleOf(l) ? '&angle=' + angleOf(l) : '')      // turned like the edit, so the two line up
 const viewBox = c => c ? `inset(${c[1] * 100}% ${(1 - c[0] - c[2]) * 100}% ${(1 - c[1] - c[3]) * 100}% ${c[0] * 100}%)` : 'none'

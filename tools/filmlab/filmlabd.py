@@ -152,7 +152,9 @@ def asset(i):
 
 def row(r): return dict(id=r['id'], name=r['name'], path=r['path'], meta=json.loads(r['meta'] or '{}'), rating=r['rating'], flag=r['flag'],
                         edit=json.loads(r['edit']) if r['edit'] else None, ai=json.loads(r['ai']) if r['ai'] else None,
-                        raw=Path(r['path']).suffix.lower() in RAW)
+                        raw=Path(r['path']).suffix.lower() in RAW,
+                        # goes into image URLs: row ids are reused after a removal, and browsers cache images by URL
+                        key=hashlib.sha1(f"{r['path']}|{r['added']}".encode()).hexdigest()[:10])
 
 
 def export_settings(): return {**dict(format='jpg', quality=0.94, long_edge=0, p3=False, border=0, out=str(Path.home() / 'Pictures/filmlab')), **(kv('export') or {})}
