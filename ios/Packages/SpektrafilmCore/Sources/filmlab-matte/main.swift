@@ -202,7 +202,7 @@ func macOSBuild() -> String {
 var report: [String: Any] = [
     "kind": kind, "algorithm": algorithm, "macos_build": macOSBuild(),
     "input": ["path": input, "width": W, "height": H], "pass1_long_edge": max(w1, h1),
-    "instances": found.instances.map { ["index": $0.index, "box": $0.box.map(r4), "area": r4($0.area), "score": r4($0.score), "touches_edge": $0.touchesEdge, "point": $0.point.map(r4)] as [String: Any] },
+    "instances": found.instances.map { ["index": $0.index, "box": $0.box.map(r4), "area": r4($0.area), "score": r4($0.score), "touches_edge": $0.touchesEdge, "point": $0.point.map(r4)].merging($0.look.map { ["look": $0.map(r4)] } ?? [:]) { a, _ in a } as [String: Any] },
     "chosen": found.chosen, "choke": r4(choke), "feather": r4(feather), "invert": invert,
     "seconds": r4(Date().timeIntervalSince(started)), "timings": timings.mapValues(r4), "warnings": warnings + found.warnings,
 ]

@@ -12,6 +12,8 @@ struct Instance {
     var area: Double           // share of the frame
     var score: Double          // share of the frame's attention saliency that falls on it (its area when saliency fails)
     var touchesEdge: Bool
+    var look: [Double]?        // where attention saliency peaks when only this instance (its box and a tenth more) is shown: x, y in the frame, and the peak's value.
+                               // On a bird the peak sits on the head when the face shows and is lower when the head is turned away or hidden (filmlab's culling uses it)
     var point = [0.5, 0.5]     // a point that is on the instance, the one nearest the middle of its box: what --pick takes to choose it (the middle itself can be off a flying bird)
 }
 struct Found {
@@ -123,6 +125,14 @@ func instances(person: Bool) -> Found {
                                         touchesEdge: x0[i] <= 1 || y0[i] <= 1 || x1[i] >= labels.w - 2 || y1[i] >= labels.h - 2))
     }
     if sal == nil { found.warnings.append("no saliency from Vision: scores are area shares") }
+    if !person { timed("look") { for k in found.instances.indices {
+        let b = found.instances[k].box, m = 0.1 * max(b[2] - b[0], b[3] - b[1]), sw = Double(small.image.width), sh = Double(small.image.height)
+        let r = CGRect(x: (max(b[0] - m, 0) * sw).rounded(.down), y: (max(b[1] - m, 0) * sh).rounded(.down), width: 0, height: 0).union(CGRect(x: (min(b[2] + m, 1) * sw).rounded(.down), y: (min(b[3] + m, 1) * sh).rounded(.down), width: 0, height: 0))
+        guard r.width >= 8, r.height >= 8, let crop = small.image.cropping(to: r), let s = saliency(VNImageRequestHandler(cgImage: crop, options: [:])) else { continue }
+        var top = -1.0, tx = 0.5, ty = 0.5; let n = 68                      // the saliency map is 68 x 68
+        for y in 0..<n { for x in 0..<n { let fx = (Double(x) + 0.5) / Double(n), fy = (Double(y) + 0.5) / Double(n), v = s(fx, fy); if v > top { top = v; tx = fx; ty = fy } } }
+        found.instances[k].look = [(Double(r.minX) + tx * Double(r.width)) / sw, (Double(r.minY) + ty * Double(r.height)) / sh, top]
+    } } }
     guard !found.instances.isEmpty else { found.warnings.append(person ? "no person found" : "no subject found"); return found }
     var best = [Double](repeating: .infinity, count: 256)
     let at = Dictionary(uniqueKeysWithValues: found.instances.indices.map { (found.instances[$0].index, $0) })
