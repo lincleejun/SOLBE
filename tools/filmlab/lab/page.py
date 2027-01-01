@@ -4,7 +4,7 @@ Each photo: the picture with a before and after slider, its title and note when 
 was done in a line (lab/entry.py words), the checks' verdict, whether it was 一键出图 or finished by hand, and what was removed.
 The before picture is the photo's default develop through the same export path, turned and cropped like the edit, so the two line up.
 Nothing is uploaded; JOB['page'] follows the work."""
-import csv, html, io, json, subprocess, time
+import csv, html, io, json, re, subprocess, time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -63,7 +63,7 @@ def make(ids, out, title=None):
 def page(title, made, items):
     e = html.escape; fig = []
     for x in items:
-        short = '，'.join(x['adjustments'][:6]) + (f' 等 {len(x["adjustments"])} 项' if len(x['adjustments']) > 6 else '') if x['adjustments'] else '默认显影，没有调整'
+        short = '，'.join(re.sub(r' \d+ 个点 .*', '', w) for w in x['adjustments'][:6]) + (f' 等 {len(x["adjustments"])} 项' if len(x['adjustments']) > 6 else '') if x['adjustments'] else '默认显影，没有调整'
         tags = [f'<span class="t {"w" if "提醒" in x["check"] else "b" if "问题" in x["check"] or "没查" in x["check"] else ""}" title="{e("；".join(x["check_why"]))}">{e(x["check"])}</span>', f'<span class="t">{e(x["how"])}</span>']
         if x['denoised']: tags.append('<span class="t">DxO 降噪</span>')
         if x['removed']: tags.append(f'<span class="t w">去除：脏点 {x["removed"]} 处</span>')

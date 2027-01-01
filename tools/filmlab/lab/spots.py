@@ -16,7 +16,7 @@ from pathlib import Path
 from . import masks
 from .store import CACHE
 
-VERSION = 1                    # part of the cache key: raise it when find() changes
+VERSION = 3                    # part of the cache key: raise it when find() changes
 MOST = 80, 30                  # candidates per photo, small dots and soft dust; more than that is texture, not dust
 TILE, COLS = 96, 10            # the sheet of zoomed candidates: one square each
 # name; blur lo, hi (px at a 7000 px long edge); least depth (8-bit levels; measured on the spots the owner's pipeline healed: insects go down to 3,
@@ -81,7 +81,8 @@ def detect(grey, where=None, framed=False, most=MOST):
             deep = np.abs(d[y0:y + z + 1, x0:x + z + 1]) > abs(d[y, x]) / 2; yy, xx = np.ogrid[y0 - y:y0 - y + deep.shape[0], x0 - x:x0 - x + deep.shape[1]]
             r = (float((win > abs(d[y, x]) / 2).sum()) / np.pi) ** .5
             # a blob stands alone: a ridge, a branch or a cloud's edge goes on beyond it   ponytail: a count of strong pixels outside the blob; two insects closer than the window can hide each other
-            if (deep & (xx * xx + yy * yy > (2 * r + 3) ** 2)).sum() > 1.5 * z: continue
+            # ... or runs on as a line (a blade of grass, a wire): something as deep much farther out than a blob of this area reaches
+            if (deep & (xx * xx + yy * yy > (2 * r + 3) ** 2)).sum() > 1.5 * z or pool == 1 and (deep & (xx * xx + yy * yy > (2.5 * r + 3) ** 2) & (np.abs(xx) + np.abs(yy) > .8 * z)).any(): continue
             r *= pool
             u, v = (x + .5) * pool / W, (y + .5) * pool / H
             if any(abs(u - s['x']) * W < s['r'] * long and abs(v - s['y']) * H < s['r'] * long for s in out): continue         # the same blob at the other scale

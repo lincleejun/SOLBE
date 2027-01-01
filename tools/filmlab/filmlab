@@ -426,7 +426,7 @@ def main():
         if opt(rest, '--find', flag=True) or use:
             r = api(f"/api/spots?id={a['id']}" + (f'&region={region}' if region else '')); S = r['spots']
             if use:
-                ns = range(1, len(S) + 1) if use == 'all' else [int(n) for n in use.split(',')]
+                ns = range(1, len(S) + 1) if use == 'all' else [int(n) for n in use.split(',') if n.strip()]
                 if any(not 1 <= n <= len(S) for n in ns): die(f'只有 {len(S)} 个候选')
                 have = have + [[S[n - 1][k] for k in 'xyr'] for n in ns if not any(abs(S[n - 1]['x'] - h[0]) < 1e-4 and abs(S[n - 1]['y'] - h[1]) < 1e-4 for h in have)]
                 a = next(x for x in api('/api/edit', dict(ids=[a['id']], patch=dict(spots=have)))['assets'] if x['id'] == a['id'])
