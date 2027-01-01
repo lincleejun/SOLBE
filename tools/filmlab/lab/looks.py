@@ -4,7 +4,7 @@ look ("v": 2) is two stages: solbe-film decodes, through a film or not (stage1),
 import hashlib, json, subprocess, sys, threading
 from pathlib import Path
 
-from . import engine, masks
+from . import engine, masks, spots
 from .masks import mask_of
 from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
 from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, PAPERS, RAW, RENDERS, SIZES, asset, busy, db, gpu, lock
@@ -63,6 +63,7 @@ def look_of(q):
         return w != 'v1' and (w in (None, 'v2') or bool(L['film'])) if v2 else w != 'v2'
     L['p'] = {k: clamp(ITEMS[k], v) for k, v in sorted(p.items()) if k in ITEMS and k not in LOOK_KEYS and v is not None and own(ITEMS[k])}
     if v2 and q.get('masks'): L['masks'] = [mask_of(m) for m in q['masks'][:12]]
+    if v2 and q.get('spots'): L['spots'] = spots.canon(q['spots'])          # what was removed from this photo (lab/spots.py)
     c = q.get('crop')
     if c and len(c) == 4:
         x, y = min(max(float(c[0]), 0), .98), min(max(float(c[1]), 0), .98)
@@ -167,7 +168,7 @@ def stage1(a, L, size, p3=False):
     """what LightCraft develops for a version 2 look, cached: the film's result when the look has a film, else Apple's
     decode (a RAW as scene light in a float TIFF at filmlab's tonal baseline: engine.BASE_EV, engine.TOE; any other file as the picture it is)"""
     src = Path(a['path']); st = src.stat(); raw = src.suffix.lower() in RAW; au = auto(a)
-    if L['film']: F = {**{k: v for k, v in L.items() if k not in ('v', 'masks', 'crop')}, 'p': {k: v for k, v in L['p'].items() if k.split('.')[0] not in engine.SECTIONS and k != ANGLE}}
+    if L['film']: F = {**{k: v for k, v in L.items() if k not in ('v', 'masks', 'crop', 'spots')}, 'p': {k: v for k, v in L['p'].items() if k.split('.')[0] not in engine.SECTIONS and k != ANGLE}}
     else: F = {k: v for k, v in L['p'].items() if k.split('.')[0] in ('wb', 'raw')}
     name = hashlib.sha1(f'1|{src}|{st.st_mtime_ns}|{st.st_size}|{json.dumps([F, au], sort_keys=True)}|{raw and (engine.BASE_EV, engine.TOE)}|{p3}|{size}'.encode()).hexdigest()[:20] + '.tiff'
     out = CACHE / 'stage1' / size / name

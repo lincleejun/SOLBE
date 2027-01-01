@@ -12,10 +12,10 @@ Real material: `/Volumes/Media/bird-todo/` (14,135 frames in dated folders; `202
 | S4 | **One look across a series.** Twelve frames of one scene: grade one, sync to the rest, each keeping its own crop and getting its own exposure nudge so the set matches. | not tried |
 | S5 | **Reframe for delivery.** A small bird in a big frame: subject-aware crops at 3:2, 16:9, 4:5 and 1:1 in one go, each checked for a cut subject. | not tried |
 | S6 | **A black-and-white set.** Pick frames with strong shapes, high-key and low-key versions with a full range of tones, channel mix to separate the bird from the ground. | not tried |
-| S7 | **Competition entry.** Global adjustments only, nothing removed, sRGB, long edge 4000, EXIF kept, and a written record of every adjustment per file. | not tried |
-| S8 | **Clean a sky.** Find sensor dust and insects in a clear sky, show them, remove the chosen ones, say what was removed. | not tried |
+| S7 | **Competition entry.** Global adjustments only, nothing removed, sRGB, long edge 4000, EXIF kept, and a written record of every adjustment per file. | built 2026-12-31 (rule sets, 投稿 in the export dialog, a .txt record per file); not yet run by the lead |
+| S8 | **Clean a sky.** Find sensor dust and insects in a clear sky, show them, remove the chosen ones, say what was removed. | built 2026-12-31 (去脏点 tab, LightCraft's fill); clouds are offered when no sky is recognised; not yet run by the lead |
 | S9 | **Three directions, pick one.** For a hero frame: natural, low-key and black and white side by side, keep one, without losing the others. | built 2026-12-31 (versions on a photo, side by side); not yet run by the lead |
-| S10 | **A delivery page.** The finished set as a local page: before and after, titles, species from the photographer's own tools, ready to send. | not tried |
+| S10 | **A delivery page.** The finished set as a local page: before and after, titles, species from the photographer's own tools, ready to send. | built 2026-12-31 (交付页: a folder that opens from disk, before and after slider, manifest); titles are typed by hand; not yet run by the lead |
 
 ## S1 tried on `2026-12-12` (2,248 ARW)
 
