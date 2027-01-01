@@ -269,6 +269,7 @@ def preview(a, L, size, angle=0, show=None):
     if v2: L = resolved(a, L, show)             # the mattes' names carry what made them, so the look now names this picture
     if v2: au = dict(au, mattes=[Path(m['matte']).stat().st_mtime_ns for m in L.get('masks', []) if m['kind'] == 'object' and Path(m['matte']).is_file()])     # a matte made again is another picture
     if v2 and not L['film'] and src.suffix.lower() in RAW: au['base'] = [engine.BASE_EV, engine.TOE]             # a preview made at an earlier baseline is another picture
+    if v2 and L['film'] and dodges(L)[0]: au['dodge'] = 1        # a mask's exposure went onto the finished picture in previews made before it was given before the film
     name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name
     with lock: one = busy.setdefault(out, threading.Lock())

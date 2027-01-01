@@ -1226,6 +1226,9 @@ def mask_exposure_with_a_film_is_given_before_the_film():
     g = std(left(masked)) / max(std(left(up)), 1e-6); ok(std(left(plain)) > .001 and .8 < g < 1.2, f'grain on the masked side is {g:.2f} times the film\'s own at that exposure (film alone {std(left(plain)):.4f})')
     ell = shot(a, dict(L, masks=[dict(kind='radial', center=[.25, .5], rx=.15, ry=.3, feather=0, adjust=dict(exposure=1))]))
     ok(abs(mean(box(ell, 24, 30, 12, 20)) - mean(box(up, 24, 30, 12, 20))) < .03 and abs(mean(right(ell)) - mean(right(plain))) < .005, 'an ellipse with a film is not lifted where it lies, or moved the rest')
+    d = disc_photo(); dp, du, dm = shot(d, L), shot(d, dict(L, ev=1)), shot(d, dict(L, masks=[dict(kind='subject', adjust=dict(exposure=1))]))          # a found mask: the matte's way into solbe-film
+    mid, corner = (lambda p: mean(p.crop(round(.5 * p.w), round(.4 * p.h), 30, 30).luma())), (lambda p: mean(p.crop(8, 8, 40, 40).luma()))
+    ok(abs(mid(dm) - mid(du)) < .02 and mid(du) - mid(dp) > .03 and abs(corner(dm) - corner(dp)) < .005, f'a subject lifted with a film: the disc {mid(dp):.3f} -> {mid(dm):.3f} (film +1: {mid(du):.3f}), the corner {corner(dp):.3f} -> {corner(dm):.3f}')
     lab = __import__('lab.looks', fromlist=['x']); m = T.dir / 'shots' / 'dodge.pgm'; m.write_bytes(b'P5\n2 2\n255\n' + bytes([255] * 4))
     R = dict(v=2, film=FILM, p={}, masks=[dict(kind='object', matte=str(m), rect=[.1, .1, .5, .5], invert=True, feather=0, choke=0, adjust=dict(exposure=.5, saturation=-10)), dict(kind='object', matte=str(m), feather=20, choke=0, adjust=dict(exposure=.5)),
                                           dict(kind='luminance', lo=0, hi=.5, feather=10, adjust=dict(exposure=.3)), dict(gr, show=True), dict(gr, adjust=dict(exposure=-.3)), dict(gr, adjust=dict(contrast=10))])
