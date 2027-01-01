@@ -41,12 +41,16 @@ def export(ids, o):
     out = Path(o['out']).expanduser(); out.mkdir(parents=True, exist_ok=True)
     ids = list(dict.fromkeys(ids))                                     # a photo named twice is exported once
     job = JOB['export'] = dict(total=len(ids), done=0, failed=[], out=str(out), running=True, files=[])
-    rows = [asset(i) for i in ids]; twins = {}
+    rows, twins = [], {}
+    for i in ids:                       # a photo removed from the project since the page was drawn: it fails alone, the job must still end
+        try: rows.append(asset(i))
+        except ValueError as e: job['failed'].append(str(e)); job['done'] += 1
     # a.ARW beside a.JPG: both carry their extension, whether or not the other one is in this export, so a name always says which file it came from
     for p in {a['project_id'] for a in rows}:
         for r in db().execute('SELECT path FROM asset WHERE project_id=?', (p,)): twins.setdefault(Path(r['path']).stem.lower(), set()).add(Path(r['path']).suffix.lower())
     for seq, a in enumerate(rows, 1):
         try:
+            if not Path(a['path']).is_file(): raise ValueError(f'找不到文件（移走了，或者硬盘没接上）：{a["path"]}')
             L = json.loads(a['edit'] or 'null')
             if not L and Path(a['path']).suffix.lower() in RAW and engine.available(): L = dict(v=2, film=None, p={})        # an unedited RAW goes out as the page shows it: the default develop
             f = export_name(a, L, o['format'], out, twins, o.get('name'), seq)
@@ -62,7 +66,7 @@ def export(ids, o):
             job['files'].append(str(f))
         except Exception as e: job['failed'].append(f'{a["name"]}: {e}')
         job['done'] += 1; bump()
-    job['running'] = False; bump()
+    job['running'] = False; bump()          # ponytail: an exception outside the loops would leave running set; there is no code there that can raise now
 
 
 def reveal(path):

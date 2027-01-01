@@ -113,7 +113,7 @@ class H(BaseHTTPRequestHandler):
                         project = c.execute('INSERT INTO project(name, created) VALUES(?,?)', ((Path(paths[0]) if Path(paths[0]).is_dir() else Path(paths[0]).parent).name or '照片', time.time())).lastrowid
                         c.commit(); kv('project', project)
                     extra['imported'], extra['found'] = import_(project, paths, b.get('recursive', True))
-                    if Path(paths[0]).is_dir(): kv('lastdir', str(Path(paths[0]).parent))
+                    kv('lastdir', str(Path(paths[0]).parent))              # the next import opens beside this one: the shoot's sibling folders, or the folder the files were picked in
                     cull.start()
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
             elif p == '/api/edit':                  # k: the key the client knew the photo by; when its source has changed since, the look is in the other frame

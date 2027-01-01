@@ -447,6 +447,20 @@ def export_long_edge_and_border():
 
 
 @check
+def export_with_a_photo_that_is_gone():
+    d = T.dir / 'export-gone'; d.mkdir(); out = T.dir / 'out-gone'
+    for n in ('stay.png', 'leave.png'): write_png(d / n, 30, 20, bytes([110]) * (30 * 20 * 3))
+    s = call('/api/import', dict(paths=[str(d)])); stay, leave = (next(x['id'] for x in s['assets'] if x['name'] == n) for n in ('stay.png', 'leave.png'))
+    try:
+        (d / 'leave.png').rename(d / 'moved.bak')
+        call('/api/export', dict(ids=[leave, stay, 987654], out=str(out), format='png', long_edge=0, border=0, p3=False)); j = job('export', 30)
+        ok(j and (j['total'], j['done'], len(j['files'])) == (3, 3, 1) and len(j['failed']) == 2, f'a missing file and a photo that is no longer in the project should each fail alone and the job end: {j}')
+        ok(any('找不到文件' in f for f in j['failed']) and any('没有这张照片' in f for f in j['failed']), f'the failures should say what is missing: {j["failed"]}')
+        call('/api/export', dict(ids=[stay], out=str(out), format='png', long_edge=0, border=0, p3=False)); ok(not job('export', 30)['failed'], 'the next export should start: the job must not be left running')
+    finally: call('/api/remove', dict(ids=[stay, leave]))
+
+
+@check
 def export_names_say_which_file():
     a = T.ids['chart.png']; d = T.dir / 'twins'; d.mkdir(); out = T.dir / 'out-names'            # chart.png has no look by now
     def names(ids):

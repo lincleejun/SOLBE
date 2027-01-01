@@ -101,3 +101,11 @@ The first pass was fitted and judged on the same 24 photos, so the rules were ru
 | R13 | An owl that fills the frame and touches its lower edge is read as a landscape (DSC00963): exposure -0.59, the bird's lightness 27 to 11. The check flags it, the rule cannot tell it from a rock. This is the place for the small model. | open |
 | R14 | Water turns a deeper blue than the default develop (chroma 22 to 24, lightness 48 to 41), and rocks under an owl go nearly black. It follows the accepted finals' contrast, but on these frames it is the owner's call; the colour check warns on 2 of 41. | open, owner to judge |
 | R15 | The busy-background rule rests on one photo and never fired on the unseen 41, so it is unproven either way; no selftest covers it. | open |
+
+### Round 3, third pass: the small tool faults (2026-12-31)
+
+| # | Was | Now (redone in the page or by selftest) |
+|---|---|---|
+| R16 | An export that named a photo no longer in the project never ended: the job stayed "running" and every later export was refused. A file that had been moved failed with a raw errno. | Each such photo fails alone with a plain sentence, the rest are written, the job ends; selftest `export_with_a_photo_that_is_gone`. |
+| R17 | Every step of a slider drag was its own undo entry. | Steps less than 0.7 s apart are one entry. Redone in the page: an 8-step drag is one entry, a later move its own, ⌘Z goes back drag by drag. |
+| R18 | Import ticked "include subfolders" everywhere. | Ticked only where the folder has no photos of its own (redone: the shoot folder with 2,248 frames opens unticked, its parent ticked). The dialog reopens beside the last import also after picking single files. |
