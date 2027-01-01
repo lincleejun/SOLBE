@@ -7,7 +7,9 @@ The light, cast, colour density and subject rules and their limits are the owner
 studio/calibrate_checks.py replays all of them on his fast-24c job: 0 of 24 accepted versions flagged, 10 of 23 dropped ones
 (the accepted ones add up to 7.8 points of blocked shadow, so black_warn is 9).
 They catch clear failures and miss taste: a pass does not mean the picture is good.
-Not here: horizon tilt (no line detector we trust; a wrong warning is worse than none) and skin (needs a face box)."""
+Skin (ours): with a person mask in the look, the skin-coloured part of the subject's box is watched for a channel that hits the top: a lift
+through the mask blows the red channel of light skin long before the frame's highlights say so (_DSC5416: 35% of the face at +1 stop).
+Not here: horizon tilt (no line detector we trust; a wrong warning is worse than none)."""
 import hashlib, json
 from pathlib import Path
 
@@ -16,13 +18,14 @@ from .looks import preview, reference, trim_of
 from .masks import subject_box, turned
 from .store import CACHE, RAW, asset
 
-VERSION = 9                                    # part of the cache key: raise it when a rule or a limit changes
+VERSION = 10                                   # part of the cache key: raise it when a rule or a limit changes
 NOTE = '机器只能拦明显的问题，判断不了好不好看；全部通过不等于这张好。'
 ORDER = dict(bad=0, err=1, warn=2, ok=3)       # worst first
 # owner's limits (preference.md 一.1, 二.4, 三.8; measure.py LIMITS and judge)
 LIMITS = dict(light_fail=.35, light_warn=.50, cast_fail=7, cast_warn=5, dense_warn=1.9, blue_warn=.20, sep_look=1.5, cut_sep=2.4, cut_light=.45, cut_fail=2.8, sub_hot=66,
               # ours, warnings only: points of the frame newly crushed, blown, or blocked near black; noise in 8-bit levels; detail kept; stops the subject lost
-              black_warn=9, white_warn=2, lost_warn=2, noise_warn=4.5, noise_x=2, soft_warn=.5, sub_dark=-1)
+              black_warn=9, white_warn=2, lost_warn=2, noise_warn=4.5, noise_x=2, soft_warn=.5, sub_dark=-1,
+              skin_warn=.03)                   # ours: this share of the subject's skin newly at the top of a channel
 
 
 def lab(a, np):
@@ -44,7 +47,7 @@ def ends(y, np, film=False):
     return max(8, lo + 4) if lo <= 20 else 8, min(247, hi - 4) if hi >= 200 else 247
 
 
-def measure(O, R, box=None, film=False):
+def measure(O, R, box=None, film=False, person=False):
     """O: the reference (the default develop), R: the result (film: it went through a film), two PIL images of the same part of the frame (the crop already applied);
     box: the subject as [left, top, right, bottom] in fractions of that part, or None.
     black, white = percent of the picture piled up at its darkest and brightest tone (ends), as the page's histogram counts them (0 is the reference's)
@@ -55,7 +58,8 @@ def measure(O, R, box=None, film=False):
     cast  = colour added outside the subject, in Lab units: how far the mean colour moved, less of the same hue not counted (measure.py)
     dense = colour density against the reference; blue = share of the frame that turned blue
     noise = luma spread (8-bit levels) in the reference's flattest 5% of blocks; sharp = edge strength in its busiest 5%, result / reference
-    sub_* and sep (stops the subject gained over its surroundings) only with a box"""
+    sub_* and sep (stops the subject gained over its surroundings) only with a box
+    skin0, skin = with person and a box: the share of the subject's skin (told by its colour in the reference) where a channel is at the top, before and after"""
     import numpy as np
     from PIL import Image
     O, R = O.convert('RGB'), R.convert('RGB'); m = dict(film=float(bool(film)))
@@ -84,6 +88,9 @@ def measure(O, R, box=None, film=False):
         if S.sum() > 30 and Q.sum() > 300:
             B = Q; wo, wr = O[S].min(1) > 250, R[S].min(1) > 250
             m |= dict(sub_L0=np.median(Lo[S]), sub_L=np.median(Lr[S]), sub_up=g(Yr, S) - g(Yo, S), sub_clip=wr.mean() - wo.mean(), sep=(g(Yr, S) - g(Yo, S)) - (g(Yr, B) - g(Yo, B)))
+            # ponytail: skin is told by colour inside the box's ellipse (warm, between red and yellow, not dark), so a tan coat counts too; use the person matte if that ever misleads
+            K = S & (Lo > 35) & (ao > 4) & (bo > 4) & (bo < 3 * ao + 6) & (np.hypot(ao, bo) < 45)
+            if person and K.sum() > 30: m |= dict(person=1, skin0=(O[K].max(1) >= 249).mean(), skin=(R[K].max(1) >= 249).mean())
     Co, Cr = np.hypot(ao, bo), np.hypot(ar, br); p0 = np.percentile(Lo[B], 95)
     p, q = np.array([ao[B].mean(), bo[B].mean()]), np.array([ar[B].mean(), br[B].mean()]); k = min(max(p @ q / max(p @ p, 1e-6), 0), 1)
     d = lambda C, L: np.average(C / np.maximum(L, 12)); blue = lambda a, b, C: ((a < 8) & (b < -14) & (C > 16)).mean()
@@ -122,10 +129,13 @@ def judge(m, ref='默认显影'):
     else:
         hot = m['sub_L'] > L['sub_hot'] and m['sub_L'] > m['sub_L0'] + 4 or m['sub_clip'] > .02; dark = m['sub_up'] < L['sub_dark'] and m['sub_L'] < 30
         add('subject', '主体亮度', lv(0, hot or dark), f"主体亮度 {m['sub_L0']:.0f} 变成 {m['sub_L']:.0f}"
-            + (f"：太亮了，接受过的鸟兽多在 40–63，再亮羽毛会发白。把曝光降一点" if hot else f'：主体比{ref}暗了一档以上，看不清了。加曝光，或提“阴影”' if dark else ''))
+            + (('：太亮了，再亮皮肤和浅色衣服会发白。把曝光降一点' if m.get('person') else '：太亮了，接受过的鸟兽多在 40–63，再亮羽毛会发白。把曝光降一点') if hot else f'：主体比{ref}暗了一档以上，看不清了。加曝光，或提“阴影”' if dark else ''))
         cut = m['p95_0'] > 25 and (m['sep'] > L['cut_fail'] or m['sep'] > L['cut_sep'] and m['light'] < L['cut_light'])
         add('cutout', '抠图感', lv(cut, m['sep'] > L['sep_look']), f"主体比周围多亮了 {m['sep']:.1f} 档"
             + ('：主体像贴上去的。少提主体、少压背景' if cut else f"：超过 {L['sep_look']} 档要看图，轮廓有没有亮边、光的方向对不对；数值小也不代表没有抠图感" if m['sep'] > L['sep_look'] else ''))
+    if 'skin' in m:
+        blown = m['skin'] - m['skin0'] > L['skin_warn']
+        add('skin', '皮肤', lv(0, blown), f"皮肤有 {m['skin']:.0%} 亮到了头（{ref} {m['skin0']:.0%}）" + ('：那里发白、没有纹理了。把人物蒙版的“白色”往左拉（−60 上下），或少提一点曝光' if blown else ''))
     return o
 
 
@@ -150,7 +160,7 @@ def check(i, L='edit', box=None):
         try: from PIL import Image; import numpy
         except ImportError: raise ValueError('检查用不了：需要 numpy 和 Pillow（pip3 install numpy pillow）')
         cut = lambda p: (lambda im: im.crop((round(c[0] * im.width), round(c[1] * im.height), round((c[0] + c[2]) * im.width), round((c[1] + c[3]) * im.height))))(Image.open(p))
-        m = measure(cut(org), cut(ren), [(box[k] - c[k % 2]) / c[2 + k % 2] for k in range(4)] if box else None, bool(L['film'])); rules = judge(m, ref)
+        m = measure(cut(org), cut(ren), [(box[k] - c[k % 2]) / c[2 + k % 2] for k in range(4)] if box else None, bool(L['film']), any(k['kind'] == 'person' and k.get('on') is not False for k in L.get('masks') or [])); rules = judge(m, ref)
         r = dict(level=worst(rules), rules=rules, m=m, box=box); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(r, ensure_ascii=False))
         return dict(out, **r)
     except Exception as e: return dict(out, level='err', rules=[], say=str(e))

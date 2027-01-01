@@ -17,7 +17,10 @@ lock = threading.RLock()
 gpu = threading.Semaphore(4)            # solbe-film processes at once
 busy = {}                               # cache file -> Lock, so one image is rendered once
 JOB = dict(export=None, ai=None, auto=None, denoise=None)      # background work the page follows
-FILMS, PAPERS, DEFAULTS, RENDERS, REV = [], [], {}, [0, 0], [0]          # RENDERS: previews made, stage 1 pictures made
+FILMS, PAPERS, DEFAULTS, RENDERS = [], [], {}, [0, 0]          # RENDERS: previews made, stage 1 pictures made
+# REV counts changes; clients reload when it rises (/api/events). It starts at the clock, in milliseconds, and not at 0: a page that was open before
+# the daemon restarted holds the old daemon's number, and would take every event of a counter that began again for old news
+REV = [int(time.time() * 1000)]
 
 
 def bump(): REV[0] += 1          # something changed: clients on /api/events reload

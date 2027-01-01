@@ -1,10 +1,13 @@
-"""filmlab selftest: the regression gate. Run it as `filmlab selftest [--swift] [--keep]`.
+"""filmlab selftest: the regression gate. Run it as `filmlab selftest [--swift] [--keep] [--only NAME[,NAME]]`.
 
 It starts a private daemon in a temporary FILMLAB_HOME and FILMLAB_CACHE (never the owner's), makes a few
 small PNG fixtures, runs every function marked @check from top to bottom and prints one line each. Exit code 1
 when any check fails. Checks share the daemon and the library, so the order matters: add new ones at the end
 of their section. --swift also runs the Swift package tests (about six minutes). --keep leaves the temporary
-folder; it is also left when a check fails. The AI endpoints are never called.
+folder; it is also left when a check fails, and its path is printed. A run that is interrupted (Ctrl-C, kill, a closed
+terminal) stops its daemon and removes the folder. --only runs the checks whose names contain one of the given words
+(a word that matches none is a failure; a check that builds on an earlier one fails without it). The AI endpoints are
+never called.
 """
 import http.client, itertools, json, math, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from pathlib import Path
@@ -628,6 +631,11 @@ def check_rules_on_made_up_frames():
     box = [.4, .55, .6, .9]; lit = base.copy(); lit[132:216, 144:216] *= 8                   # the subject lifted three stops, nothing else
     v, _, m = levels(lit, box); ok(v['cutout'] == 'bad' and abs(m['sep'] - 3) < .4, f'a subject lifted three stops: {v}, sep {m.get("sep")}')
     v, _, m = levels(base * 1.04, box); ok(v['cutout'] == v['subject'] == 'ok' and v['worst'] == 'ok', f'a clean frame with a subject box: {v}')
+    # skin under a person mask: a face lifted until its red channel is at the top is a warning that names the mask's whites; only with a person mask
+    face = base.copy(); face[132:216, 144:216] = np.array([200, 160, 135]) + rng.normal(0, 5, (84, 72, 1)); F = pic(face); up = face.copy(); up[132:216, 144:216] *= 1.32
+    rule = lambda a, person: {k['id']: k for k in judge(measure(F, pic(a), box, person=person))}
+    s = rule(up, True); ok(s['skin']['level'] == 'warn' and '白色' in s['skin']['text'] and '羽毛' not in s['subject']['text'], f'skin lifted to the top of the red channel: {s.get("skin")}, {s["subject"]["text"]}')
+    ok('skin' not in rule(up, False) and rule(face * 1.1, True)['skin']['level'] == 'ok', 'the skin rule fired without a person mask, or on a small lift')
 
 
 @check
@@ -1031,8 +1039,19 @@ def raw_develops_without_a_film():
         for k in range(1, 6): t = time.time(); call(url(dev({'light.shadows': 10 * k, 'mixer.blue.sat': -5 * k, 'curve.master': [[0, 0], [.5, .5 + .02 * k], [1, 1]]})), raw=True); times.append(time.time() - t)
         ok(max(times) < .5, f'a tool change at 1800 px took {max(times):.2f} s; it should be well under half a second')
         t = time.time(); call(url(dict(v=2, film=FILM, p={'light.shadows': 10})), raw=True); film_s = time.time() - t
+        # white balance is the decoder's: a solbe-film kept alive by the daemon decodes it, the same file as a fresh process writes, and is started again when it is gone
+        kept = lambda: subprocess.run(['pgrep', '-P', str(json.loads((T.dir / 'home' / 'daemon.json').read_text())['pid']), '-f', 'solbe-film --serve'], capture_output=True, text=True).stdout.split()
+        wb = []
+        for k in range(1, 6): t = time.time(); call(url(dev({'wb.temp': 40 * k})), raw=True); wb.append(time.time() - t)
+        was = kept(); ok(len(was) == 1, f'the daemon should keep one solbe-film --serve alive for RAW decodes, found {was}')
+        os.kill(int(was[0]), signal.SIGKILL); time.sleep(.2); call(url(dev({'wb.temp': 777})), raw=True); ok(len(kept()) == 1 and kept() != was, f'after the kept decoder was killed the next decode should start a new one: {was} -> {kept()}')
+        one, two, patch = T.dir / 'shots' / 'one.tiff', T.dir / 'shots' / 'two.tiff', T.dir / 'shots' / 'wb.json'; patch.write_text(json.dumps(dict(wb=dict(temp=250, tint=-4), raw=dict(shadowBias=0, luminanceNoiseReduction=.2))))
+        film(files[0], '-o', one, '--no-film', '--no-auto-exposure', '--long-edge', 700, '--float', '--ev', .85, '--toe', .009, '--params', patch)
+        r = subprocess.run([str(BIN), '--serve'], input=json.dumps(dict(input=files[0], output=str(two), ev=.85, longEdge=700, toe=.009, params=str(patch))) + '\n{"input": "/nothing.ARW", "output": "/dev/null"}\n', capture_output=True, text=True)
+        ans = [json.loads(l) for l in r.stdout.splitlines()]; ok(len(ans) == 2 and ans[0].get('ok') and 'error' in ans[1], f'solbe-film --serve answered {r.stdout!r} {r.stderr[-200:]!r}')
+        ok(one.read_bytes() == two.read_bytes(), 'the hand-off the kept decoder writes is not the file a fresh solbe-film writes')
     finally: call('/api/project', dict(id=T.project))
-    return f'1800 px: first {cold:.2f} s, tool change {sorted(times)[2] * 1000:.0f} ms, film change {film_s:.2f} s'
+    return f'1800 px: first {cold:.2f} s, tool change {sorted(times)[2] * 1000:.0f} ms, white balance change {sorted(wb)[2] * 1000:.0f} ms, film change {film_s:.2f} s'
 
 
 @check
@@ -1053,6 +1072,36 @@ def daemon_runs_without_lightcraft():
         p = shot(i, look({'finish.contrast': 1.2})); ok((p.w, p.h) == (300, 200), 'a version 1 look did not render without LightCraft')
         q = urllib.parse.urlencode(dict(id=i, size='sm', look=json.dumps(dev())))
         ok('没有找到 LightCraft' in refused('/img?' + q), 'a version 2 look without LightCraft should fail with the reason')
+    finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
+
+
+@check
+def a_restarted_daemon_is_heard():
+    """a page that stays open across a restart compares the new daemon's rev with the one it holds (web/main.js): the new one must be the higher"""
+    home = T.dir / 'again'; env = {**os.environ, 'FILMLAB_HOME': str(home / 'home'), 'FILMLAB_CACHE': str(home / 'cache'), 'SOLBE_FILM': str(BIN)}
+    def run():
+        proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8860', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'again.log', 'a'), stderr=subprocess.STDOUT)
+        for _ in range(100):
+            time.sleep(.1)
+            try:
+                d = json.loads((home / 'home' / 'daemon.json').read_text())
+                if d['pid'] == proc.pid: urllib.request.urlopen(d['url'] + 'api/describe', timeout=2); return proc, d['url'].rstrip('/'), d['port']
+            except (OSError, ValueError, KeyError): pass
+        proc.kill(); raise AssertionError('a second daemon did not start: ' + (T.dir / 'again.log').read_text()[-300:])
+    def heard(port):                            # the first event of the stream, as the page's EventSource gets it on connecting
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=10); c.request('GET', '/api/events'); r = c.getresponse()
+        try:
+            while True:
+                line = r.readline(); ok(line, 'the event stream closed')
+                if line.startswith(b'data: '): return json.loads(line[6:])['rev']
+        finally: c.close()
+    mine = T.url, T.port; proc, T.url, T.port = run()
+    try:
+        for k in range(30): held = call('/api/project', dict(name=f'p{k}'))['rev']           # the page's number after some work
+        ok(heard(T.port) == held, 'the stream and the state do not carry the same rev')
+        proc.terminate(); proc.wait(10); proc, T.url, T.port = run(); now = heard(T.port)
+        ok(now > held, f'after a restart the daemon says rev {now}, an open page holds {held}: it would ignore every event')
+        ok('m.rev <= S.st.rev' in (HERE / 'web' / 'main.js').read_text(), 'web/main.js no longer compares revs this way: look at this check again')
     finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
 
 
@@ -1141,6 +1190,55 @@ def mask_adjustments_move_their_part():
 
 
 @check
+def mask_handles_sit_on_the_mask():
+    """web/maskgeo.js, run in node: the points a gradient or an ellipse is held by are where LightCraft puts the mask, a drag of one changes
+    the one thing it stands for, and picture-to-photo is undone by photo-to-picture under a crop and a straighten"""
+    if not shutil.which('node'): raise Skip('node is not installed')
+    lightcraft(); a = T.ids['weave.png']; m = dict(kind='radial', center=[.45, .55], rx=.3, ry=.1, angle=30, feather=0); lin = dict(kind='linear', start=[.2, .3], end=[.7, .6])
+    js = f"""import {{ grips, moved, outline, toPhoto, toShown }} from '{(HERE / 'web' / 'maskgeo.js').as_uri()}'
+const m = {json.dumps(m)}, ar = 1.5, g = grips(m, ar), far = k => [m.center[0] + (g[k][0] - m.center[0]) * 2, m.center[1] + (g[k][1] - m.center[1]) * 2]
+const crop = [.1, .2, .7, .6], trip = [[.3, .4], [.9, .1], [0, 1]].map(p => toPhoto(toShown(p, crop, 3.5, ar), crop, 3.5, ar).map((v, i) => Math.abs(v - p[i])))
+console.log(JSON.stringify({{ g, lin: grips({json.dumps(lin)}, ar), same: moved(m, 'rx', g.rx, ar), twice: moved(m, 'rx', far('rx'), ar), tall: moved(m, 'ry', far('ry'), ar), to: moved(m, 'center', [.2, .9], ar),
+  end: moved({json.dumps(lin)}, 'end', [1.4, -.2], ar), ring: outline(m, ar, 4), trip: Math.max(...trip.flat()), plain: toShown([.3, .4], null, 0, ar) }}))"""
+    r = subprocess.run(['node', '--input-type=module'], input=js, capture_output=True, text=True); ok(r.returncode == 0, f'maskgeo.js in node: {r.stderr.strip()[:300]}'); j = json.loads(r.stdout)
+    ok(j['same'] == dict(rx=.3) and j['twice'] == dict(rx=.6) and j['tall'] == dict(ry=.2) and j['to'] == dict(center=[.2, .9]) and j['end'] == dict(end=[1.4, -.2]), f'a dragged point: {j}')
+    ok(j['lin'] == dict(start=lin['start'], end=lin['end']) and j['trip'] < 1e-9 and j['plain'] == [.3, .4], f'a gradient is held by its two ends; picture to photo and back is off by {j["trip"]}')
+    ok(all(abs(x - y) < 1e-9 for p, q in zip(j['ring'][:2], (j['g']['rx'], j['g']['ry'])) for x, y in zip(p, q)), f'the outline does not pass through the radius points: {j["ring"]}, {j["g"]}')
+    # against the engine: inside the radius points the ellipse lifts the picture, just outside them it does not, and the ellipse is not turned the other way
+    base = shot(a, dev()); p = shot(a, dev(masks=[dict(m, adjust=dict(exposure=2))])); c = m['center']
+    def lift(q): x, y = round(q[0] * p.w), round(q[1] * p.h); return mean(p.crop(x - 2, y - 2, 5, 5).luma()) - mean(base.crop(x - 2, y - 2, 5, 5).luma())
+    along = lambda k, t: [c[0] + (j['g'][k][0] - c[0]) * t, c[1] + (j['g'][k][1] - c[1]) * t]; mirror = [along('rx', .8)[0], c[1] - (along('rx', .8)[1] - c[1])]
+    got = dict(rx_in=lift(along('rx', .8)), rx_out=lift(along('rx', 1.2)), ry_in=lift(along('ry', .7)), ry_out=lift(along('ry', 1.4)), mirror=lift(mirror))
+    ok(got['rx_in'] > .05 and got['ry_in'] > .05 and abs(got['rx_out']) < .01 and abs(got['ry_out']) < .01 and abs(got['mirror']) < .01, f'the ellipse LightCraft renders is not where the handles are: {got}')
+    page = (HERE / 'web' / 'index.html').read_text(); ok('id="maskHandles"' in page and 'drawHandles()' in (HERE / 'web' / 'stage.js').read_text(), 'the page has no layer for the handles, or the stage does not redraw them')
+    return f'lift inside {got["rx_in"]:.2f}, {got["ry_in"]:.2f}; outside {got["rx_out"]:.3f}, {got["ry_out"]:.3f}'
+
+
+@check
+def mask_exposure_with_a_film_is_given_before_the_film():
+    """a mask's exposure on a look with a film: the masked side is the film exposed that much more (level and grain), the other side is untouched;
+    what solbe-film cannot lay out stays with LightCraft"""
+    lightcraft(); f = T.dir / 'flat.png'; write_png(f, 600, 400, bytes([110]) * (600 * 400 * 3))          # large enough for the grain to show
+    a = next(x['id'] for x in call('/api/import', dict(paths=[str(f)]))['assets'] if x['name'] == 'flat.png'); T.ids['flat.png'] = a; L = dict(v=2, film=FILM, p={}); gr = dict(kind='linear', start=[.45, .5], end=[.55, .5], adjust=dict(exposure=1))
+    plain, up, masked = shot(a, L), shot(a, dict(L, ev=1)), shot(a, dict(L, masks=[gr])); k = plain.w / 120; box = lambda p, x, y, w, h: p.crop(round(x * k), round(y * k), round(w * k), round(h * k)).luma(); left, right = (lambda p: box(p, 6, 10, 36, 60)), (lambda p: box(p, 78, 10, 36, 60))
+    ok(abs(mean(left(masked)) - mean(left(up))) < .02 and mean(left(up)) - mean(left(plain)) > .08, f'the masked side should be the film one stop up: {mean(left(masked)):.3f}, film +1 {mean(left(up)):.3f}, film {mean(left(plain)):.3f}')
+    ok(abs(mean(right(masked)) - mean(right(plain))) < .005, f'the other side moved: {mean(right(masked)):.3f} against {mean(right(plain)):.3f}')
+    g = std(left(masked)) / max(std(left(up)), 1e-6); ok(std(left(plain)) > .001 and .8 < g < 1.2, f'grain on the masked side is {g:.2f} times the film\'s own at that exposure (film alone {std(left(plain)):.4f})')
+    ell = shot(a, dict(L, masks=[dict(kind='radial', center=[.25, .5], rx=.15, ry=.3, feather=0, adjust=dict(exposure=1))]))
+    ok(abs(mean(box(ell, 24, 30, 12, 20)) - mean(box(up, 24, 30, 12, 20))) < .03 and abs(mean(right(ell)) - mean(right(plain))) < .005, 'an ellipse with a film is not lifted where it lies, or moved the rest')
+    d = disc_photo(); dp, du, dm = shot(d, L), shot(d, dict(L, ev=1)), shot(d, dict(L, masks=[dict(kind='subject', adjust=dict(exposure=1))]))          # a found mask: the matte's way into solbe-film
+    mid, corner = (lambda p: mean(p.crop(round(.5 * p.w), round(.4 * p.h), 30, 30).luma())), (lambda p: mean(p.crop(8, 8, 40, 40).luma()))
+    ok(abs(mid(dm) - mid(du)) < .02 and mid(du) - mid(dp) > .03 and abs(corner(dm) - corner(dp)) < .005, f'a subject lifted with a film: the disc {mid(dp):.3f} -> {mid(dm):.3f} (film +1: {mid(du):.3f}), the corner {corner(dp):.3f} -> {corner(dm):.3f}')
+    lab = __import__('lab.looks', fromlist=['x']); m = T.dir / 'shots' / 'dodge.pgm'; m.write_bytes(b'P5\n2 2\n255\n' + bytes([255] * 4))
+    R = dict(v=2, film=FILM, p={}, masks=[dict(kind='object', matte=str(m), rect=[.1, .1, .5, .5], invert=True, feather=0, choke=0, adjust=dict(exposure=.5, saturation=-10)), dict(kind='object', matte=str(m), feather=20, choke=0, adjust=dict(exposure=.5)),
+                                          dict(kind='luminance', lo=0, hi=.5, feather=10, adjust=dict(exposure=.3)), dict(gr, show=True), dict(gr, adjust=dict(exposure=-.3)), dict(gr, adjust=dict(contrast=10))])
+    d, rest = lab.dodges(R)
+    ok([(x['ev'], x['invert'], 'matte' in x, 'start' in x) for x in d] == [(.5, True, True, False), (-.3, False, False, True)] and d[0]['rect'] == [.1, .1, .5, .5], f'what goes before the film: {d}')
+    ok([x['adjust'] for x in rest['masks']] == [dict(saturation=-10), dict(exposure=.5), dict(exposure=.3), dict(exposure=1), dict(contrast=10)], f'what stays with LightCraft: {[x["adjust"] for x in rest["masks"]]}')
+    return f'level {mean(left(masked)):.3f} (film +1: {mean(left(up)):.3f}), grain x{g:.2f}'
+
+
+@check
 def found_masks_follow_the_photo():
     lightcraft(); w, h, cx, cy, r = 600, 400, 330, 180, 90; a = disc_photo(); box = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
     centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); near = lambda p, q, by=.02: abs(p[0] - q[0]) < by and abs(p[1] - q[1]) < by
@@ -1176,6 +1274,34 @@ def found_masks_follow_the_photo():
 
 
 @check
+def twigs_leave_a_crossing_branch_out():
+    """lab/twigs.py on made-up pictures: a bar that crosses a disc and carries on at both sides leaves the matte; nothing else does"""
+    try: import numpy as np
+    except ImportError: raise Skip('numpy is not installed')
+    daemon_code(); tw = __import__('lab.twigs', fromlist=['x']); n, c, r = 400, 200, 110; yy, xx = np.mgrid[0:n, 0:n]; rr = np.hypot(xx - c, yy - c)
+    M = np.clip((r - rr) / 3 + .5, 0, 1).astype(np.float32); tex = ((xx * 7 + yy * 13) % 11 - 5) / 255
+    def picture(x0=0, x1=n, bar=(.12, .10, .09)):
+        A = np.empty((n, n, 3), np.float32); A[:] = (.35, .5, .85); A[rr < r] = (.8, .8, .78); A += tex[..., None]
+        k = np.clip((14 - np.abs(yy - 225)) / 4, 0, 1) * ((xx >= x0) & (xx < x1)); return A * (1 - k[..., None]) + np.array(bar, np.float32) * k[..., None]
+    on_bar = (np.abs(yy - 225) < 10) & (rr < r - 6); off_bar = (np.abs(yy - 225) > 24) & (rr < r)
+    B = tw.bands(picture(), M); ok(B[on_bar].mean() > .85 and B[off_bar].max() < .05, f'a bar across the disc: {B[on_bar].mean():.2f} of it found, {B[off_bar].max():.2f} beside it')
+    ok(tw.bands(picture(0, 0), M).max() == 0, 'a disc with nothing in front lost part of its matte')
+    ok(tw.bands(picture(0, c), M).max() == 0, 'a bar that ends on the disc is not a branch crossing in front of it')
+    ok(tw.bands(picture(c - r + 12, c + r - 12), M).max() == 0, 'a stripe that stays inside the disc (a marking of the subject) was taken for a branch')
+    f = T.dir / 'shots' / 'twigs.pgm'; p = f.with_suffix('.ppm'); f.write_bytes(b'P5\n%d %d\n255\n' % (n, n) + (M * 255).astype(np.uint8).tobytes())
+    p.write_bytes(b'P6\n%d %d\n255\n' % (n, n) + (np.clip(picture(), 0, 1) * 255).astype(np.uint8).tobytes()); share = tw.leave_out(f, p)
+    ok(.08 < share < .2 and tw.netpbm(f)[225, c] < 20 and tw.netpbm(f)[150, c] > 235, f'leave_out() on the files: {share} of the matte taken')
+    # the recipe keeps the wish, a sky has none; the daemon makes another matte for it and says how much was taken (nothing, on a bare disc)
+    a = disc_photo(); call('/api/edit', dict(ids=[a], look=dev(masks=[dict(kind='subject', twigs=1, adjust=dict(exposure=.3)), dict(kind='sky', twigs=1, adjust={}), dict(kind='background', adjust={})])))
+    m = asset(a)['edit']['masks']; ok(m[0].get('twigs') is True and 'twigs' not in m[1] and 'twigs' not in m[2], f'twigs in the recipes: {m}')
+    plain, cut = call(f'/api/matte?id={a}&kind=subject'), call(f'/api/matte?id={a}&kind=subject&twigs=1')
+    ok('twigs' not in plain and cut['found'] and cut['twigs'] == 0 and cut['file'] != plain['file'] and cut['box'] == plain['box'], f'the matte with twigs=1: {cut}')
+    shot(a, asset(a)['edit']); r = cli('mask', a, 'list'); ok(r.returncode == 0 and '没有找到横在前面的枝条' in r.stdout, f'filmlab mask list: {r.stdout} {r.stderr}')
+    r = cli('mask', a, 'set', 1, '--no-twigs'); ok(r.returncode == 0 and 'twigs' not in asset(a)['edit']['masks'][0], f'--no-twigs: {r.stderr}')
+    call('/api/edit', dict(ids=[a], look=None))
+
+
+@check
 def matte_patch_is_the_part_round_the_subject():
     w, h, cx, cy, r = 600, 400, 330, 180, 90; disc_photo(); out = T.dir / 'shots' / 'patch.pgm'
     code, j, err = matte('subject', T.fix / 'disc.png', '-o', out, '--patch', 64); ok(code == 0, f'--patch: exit {code} {err}')
@@ -1208,7 +1334,7 @@ def dxo_matte_lines_up_with_the_trimmed_frame():
 @check
 def checks_and_command_line_use_the_masks():
     try: checks_and_command_line()
-    finally: call('/api/remove', dict(ids=[T.ids.pop(n) for n in ('disc.png', 'weave.png', 'dusk.png') if n in T.ids]))          # the photos the mask checks added
+    finally: call('/api/remove', dict(ids=[T.ids.pop(n) for n in ('disc.png', 'weave.png', 'dusk.png', 'flat.png') if n in T.ids]))          # the photos the mask checks added
 
 
 def checks_and_command_line():
@@ -1881,6 +2007,26 @@ def removal():
     s = call('/api/project', dict(id=T.project, delete=True)); ok(all(p['id'] != T.project for p in s['projects']), 'the project was not removed')
 
 
+@check
+def an_interrupted_run_leaves_nothing():
+    """the selftest itself, run again in a folder of its own: killed part way it removes its temporary folder and stops its daemon;
+    with a failure it keeps the folder and prints where it is"""
+    if os.environ.get('FILMLAB_SELFTEST_NESTED'): raise Skip('this is the run being tested')
+    tmp = T.dir / 'nested'; tmp.mkdir(); env = {**os.environ, 'TMPDIR': str(tmp), 'FILMLAB_SELFTEST_NESTED': '1'}; me = [sys.executable, str(HERE / 'filmlab'), 'selftest']
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        p = subprocess.Popen(me, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); first = p.stdout.readline()        # the first line comes once the daemon is up
+        made = list(tmp.iterdir()); ok(first.startswith('ok') and len(made) == 1, f'the nested run did not start: {first!r} {made}')
+        pid = json.loads((made[0] / 'home' / 'daemon.json').read_text())['pid']; p.send_signal(sig); rest = p.stdout.read(); code = p.wait(30)
+        ok(code != 0 and not list(tmp.iterdir()), f'after {sig.name} (exit {code}) the folder is still there: {list(tmp.iterdir())}')
+        ok('removed' in rest.splitlines()[-1], f'after {sig.name} the last line does not say what happened: {rest[-200:]!r}')
+        for _ in range(50):
+            try: os.kill(pid, 0); time.sleep(.1)
+            except OSError: break
+        else: raise AssertionError(f'after {sig.name} the nested daemon {pid} is still running')
+    r = subprocess.run(me + ['--only', 'no_such_check'], env=env, capture_output=True, text=True); made = list(tmp.iterdir()); last = r.stdout.strip().splitlines()[-1]
+    ok(r.returncode == 1 and len(made) == 1 and str(made[0]) in last and (made[0] / 'daemon.log').exists(), f'a failed run should keep its folder and say where: exit {r.returncode}, {made}, {last!r}')
+
+
 # ---- run ----------------------------------------------------------------------------------------
 
 def fixtures():
@@ -1918,8 +2064,9 @@ def swift_tests():
 def main(argv):
     if not BIN.exists(): print(f'FAIL  renderer: {BIN} is missing; build it first (see README)'); return 1
     T.dir = Path(tempfile.mkdtemp(prefix='filmlab-selftest-')); T.fix, T.out, T.shots = T.dir / 'fixtures', T.dir / 'out', itertools.count(1)
-    failed, start, proc = 0, time.time(), None
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))             # so the private daemon is stopped when the selftest is
+    failed, start, proc, stopped = 0, time.time(), None, None
+    for sig in (signal.SIGTERM, signal.SIGHUP): signal.signal(sig, lambda *_: sys.exit(1))       # so the private daemon is stopped and the folder removed when the selftest is
+    only = [w for w in (argv[argv.index('--only') + 1] if '--only' in argv[:-1] else '').split(',') if w]
     def run(name, fn):
         nonlocal failed
         t = time.time()
@@ -1928,11 +2075,20 @@ def main(argv):
         except Exception as e: failed += 1; print(f'FAIL  {name}: {e if isinstance(e, AssertionError) else repr(e)}', flush=True)
     try:
         fixtures(); proc = daemon()
-        for fn in CHECKS: run(fn.__name__, fn)
+        for fn in CHECKS:
+            if not only or any(w in fn.__name__ for w in only): run(fn.__name__, fn)
+        for w in only:
+            if not any(w in fn.__name__ for fn in CHECKS): failed += 1; print(f'FAIL  --only {w}: no check has that in its name', flush=True)
         if '--swift' in argv: run('swift_package_tests', swift_tests)
+    except (KeyboardInterrupt, SystemExit) as e: stopped = e
     finally:
         if proc: proc.terminate(); proc.wait(10)
     took = f'{time.time() - start:.0f} s'
+    if stopped is not None:                     # interrupted: nothing to look at, so nothing is left (unless --keep)
+        if isinstance(stopped, SystemExit) and isinstance(stopped.code, str): print(stopped.code)          # the daemon that did not start: why
+        if '--keep' in argv: print(f'interrupted after {took}; files are in {T.dir}')
+        else: shutil.rmtree(T.dir, ignore_errors=True); print(f'interrupted after {took}; the temporary folder is removed')
+        return 130 if isinstance(stopped, KeyboardInterrupt) else 1
     if failed or '--keep' in argv: print(f'{failed} failed, {took}; files are in {T.dir}')
     else: shutil.rmtree(T.dir, ignore_errors=True); print(f'all passed, {took}')
     return 1 if failed else 0

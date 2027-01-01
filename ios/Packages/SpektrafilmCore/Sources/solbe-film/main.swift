@@ -2,10 +2,11 @@
 //   solbe-film in.ARW -o out.tiff [--film kodak_portra_400] [--print kodak_portra_endura | --scan] [--scanner hs1800|sp3000|flextight_x5|drum]
 //              [--ev 0.3] [--no-auto-exposure] [--no-grain] [--film-mm 60] [--long-edge 3000] [--p3] [--quality 0.94]
 //              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film [--float [--toe 0.008]]]
-//              [--params patch.json] [--trim 18] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
+//              [--params patch.json] [--trim 18] [--dodge masks.json] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
 //   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
 //   solbe-film in.ARW --neutral-at x,y      the white balance that makes that spot neutral, as JSON; x,y are fractions of the upright frame from the top left
+//   solbe-film --serve                       the --no-film --float decode kept alive: one JSON request per line on stdin (Serve.swift)
 //   solbe-film --list
 // Output format follows the extension of -o: .tiff/.tif (16-bit), .png (16-bit), .jpg, .heic.
 import CoreImage
@@ -24,6 +25,8 @@ if args.flag("--list") {
     for s in repo.printSummaries { print("  \(s.stock)\t\(s.name)") }
     exit(0)
 }
+
+if args.flag("--serve") { do { try serve() } catch { die("\(error.localizedDescription)") } }
 
 let film = args.value("--film") ?? "kodak_portra_400"
 let paper = args.value("--print") ?? "kodak_portra_endura"
@@ -48,6 +51,7 @@ let metaFrom = args.value("--meta")      // with --finish: the file whose EXIF t
 let quality = args.number("--quality") ?? 0.94
 let paramsFile = args.value("--params")   // JSON {"params": {"film_render": {...}, ...}, "raw": {...}, "wb": {"temp": 300, "tint": 5}} merged onto the defaults
 let trim = args.number("--trim") ?? 0     // pixels of the full-size frame to cut from every edge right after decode (DxO DNGs fade to black there)
+let dodgeFile = args.value("--dodge")    // local exposure before the film: a JSON list of masks (Dodge.swift)
 let cropArg = args.value("--crop")        // x,y,w,h as fractions of the output, applied after the film stage
 let outLongEdge = args.number("--out-long-edge").map { Int($0) }   // resize the result; unlike --long-edge the film still sees every pixel
 let dump = args.flag("--dump-params")
@@ -132,7 +136,8 @@ do {
         meteredEV = AutoExposure.measureAutoExposureEV(image: image, params: meter)
     }
     let clock = Date()
-    let (decoded, buffer) = try decode(ev: meteredEV + ev, maxLongEdge: longEdge, forMetering: false)
+    var (decoded, buffer) = try decode(ev: meteredEV + ev, maxLongEdge: longEdge, forMetering: false)
+    if let dodgeFile { buffer = dodged(buffer, dodgeFile) }
     let tDecode = Date().timeIntervalSince(clock)
     params.io.inputColorSpace = decoded.inputColorSpace
     params.io.inputCCTFDecoding = decoded.inputCCTFDecoding

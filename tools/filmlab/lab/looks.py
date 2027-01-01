@@ -147,6 +147,36 @@ def run(c):
     if r.returncode: raise RuntimeError((r.stderr or r.stdout).strip() or 'solbe-film 失败')
 
 
+class Decoder:
+    """`solbe-film --serve` kept alive: the hand-off decode of a RAW without a film (stage1). A fresh solbe-film spends about
+    half of its 0.55 s starting Core Image before it decodes; kept alive, a white balance or noise reduction change is the
+    decode alone (0.25 to 0.33 s), and the file it writes is the same bit for bit. One decode at a time goes through it; a
+    second one at the same moment, and anything that goes wrong, takes a process of its own as before."""
+    def __init__(self): self.lock, self.p, self.built = threading.Lock(), None, None
+
+    def decode(self, c, **req):
+        """write the hand-off req describes; c is the one-shot command that does the same"""
+        if self.lock.acquire(blocking=False):
+            try:
+                if not self.p or self.p.poll() is not None or self.built != BIN.stat().st_mtime_ns:          # not started, died, or solbe-film was built again
+                    self.stop(); self.built = BIN.stat().st_mtime_ns
+                    self.p = subprocess.Popen([str(BIN), '--serve'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                with gpu: self.p.stdin.write(json.dumps(req) + '\n'); self.p.stdin.flush(); r = json.loads(self.p.stdout.readline() or 'null')
+                if r and r.get('ok'): return
+                if r: raise RuntimeError(r.get('error') or 'solbe-film 失败')
+                self.stop()                                 # it went away: the one-shot command says why, or does the work
+            except (OSError, ValueError): self.stop()
+            finally: self.lock.release()
+        run(c)
+
+    def stop(self):
+        if self.p and self.p.poll() is None: self.p.terminate()
+        self.p = None
+
+
+DECODER = Decoder()
+
+
 def defaults(L, a=None):
     """what each schema path is when the look does not set it; depends on film, paper or scanner, and for
     noise reduction on the photo (None without one, and for a file that is not RAW)"""
@@ -164,10 +194,31 @@ def defaults(L, a=None):
     return {**DEFAULTS[k], **mine}
 
 
-def stage1(a, L, size, p3=False):
+def dodges(R):
+    """(the masks' exposures that go before the film, the look without them) for a look with a film whose masks are resolved.
+    A lift of the film's finished picture enlarges its grain (+30% at one stop on the eagle's head); given to solbe-film (--dodge)
+    the masked area is exposed more or less instead, and its grain is the film's own. Every mask solbe-film can lay out goes:
+    a matte (a PGM, with the edge as the matte tool made it), a gradient, an ellipse. A brightness range, a matte whose edge
+    slider was moved, a PNG matte and the mask being shown keep their exposure in LightCraft, on the finished picture."""
+    d, rest = [], []
+    for m in R.get('masks') or []:
+        ev = m['adjust'].get('exposure'); k = m['kind']; e = None
+        if ev and not m.get('show'):
+            if k == 'object' and not m.get('feather') and not m.get('choke') and str(m['matte']).endswith('.pgm'): e = dict(matte=m['matte'], rect=m.get('rect') or [0, 0, 1, 1], at=Path(m['matte']).stat().st_mtime_ns)
+            elif k == 'linear': e = dict(start=m['start'], end=m['end'])
+            elif k == 'radial': e = dict(center=m['center'], rx=m['rx'], ry=m['ry'], angle=m.get('angle', 0), feather=m.get('feather', 0))
+        if e is None: rest.append(m); continue
+        d.append(dict(e, ev=ev, invert=bool(m.get('invert')))); adj = {k: v for k, v in m['adjust'].items() if k != 'exposure'}
+        if adj: rest.append({**m, 'adjust': adj})
+    return d, {**R, 'masks': rest}
+
+
+def stage1(a, L, size, p3=False, dodge=None):
     """what LightCraft develops for a version 2 look, cached: the film's result when the look has a film, else Apple's
-    decode (a RAW as scene light in a float TIFF at filmlab's tonal baseline: engine.BASE_EV, engine.TOE; any other file as the picture it is)"""
+    decode (a RAW as scene light in a float TIFF at filmlab's tonal baseline: engine.BASE_EV, engine.TOE; any other file as the picture it is).
+    dodge: mask exposures applied before the film (dodges())"""
     src = Path(a['path']); st = src.stat(); raw = src.suffix.lower() in RAW; au = auto(a)
+    if dodge: au = dict(au, dodge=dodge)
     if L['film']: F = {**{k: v for k, v in L.items() if k not in ('v', 'masks', 'crop', 'spots')}, 'p': {k: v for k, v in L['p'].items() if k.split('.')[0] not in engine.SECTIONS and k != ANGLE}}
     else: F = {k: v for k, v in L['p'].items() if k.split('.')[0] in ('wb', 'raw')}
     name = hashlib.sha1(f'1|{src}|{st.st_mtime_ns}|{st.st_size}|{json.dumps([F, au], sort_keys=True)}|{raw and (engine.BASE_EV, engine.TOE)}|{p3}|{size}'.encode()).hexdigest()[:20] + '.tiff'
@@ -177,10 +228,13 @@ def stage1(a, L, size, p3=False):
         if out.exists(): out.touch()
         else:
             out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.tiff'); edge = ['--long-edge', str(SIZES[size])] if SIZES[size] else []
-            if L['film']: run(command(src, tmp, F, SIZES[size], crop=False, extra=['--p3'] if p3 else [], auto=au))
-            else: run([str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--trim', str(au['trim'])] if au.get('trim') else [])
-                      # scene light for LightCraft: the decoder's shadow bias off (it cuts the deepest shadows to exact black), the same black point as a toe
-                      + (['--float', '--ev', str(round(engine.BASE_EV + au.get('ev', 0), 3)), '--toe', str(engine.TOE), '--params', str(patch_file(dict(p=F), {**au.get('raw', {}), 'shadowBias': 0}))] if raw else []))
+            if L['film']: run(command(src, tmp, F, SIZES[size], crop=False, extra=(['--p3'] if p3 else []) + (['--dodge', str(json_file(dodge))] if dodge else []), auto=au))
+            else:
+                c = [str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--trim', str(au['trim'])] if au.get('trim') else [])
+                if raw:   # scene light for LightCraft: the decoder's shadow bias off (it cuts the deepest shadows to exact black), the same black point as a toe
+                    ev = round(engine.BASE_EV + au.get('ev', 0), 3); patch = str(patch_file(dict(p=F), {**au.get('raw', {}), 'shadowBias': 0}))
+                    DECODER.decode(c + ['--float', '--ev', str(ev), '--toe', str(engine.TOE), '--params', patch], input=str(src), output=str(tmp), ev=ev, longEdge=SIZES[size] or 0, trim=au.get('trim', 0), toe=engine.TOE, params=patch)
+                else: run(c)
             tmp.replace(out); RENDERS[1] += 1
             if size == 'full' or RENDERS[1] % 50 == 0: prune1()
     with lock: busy.pop(out, None)
@@ -205,7 +259,8 @@ def resolved(a, L, show=None):
 
 def develop(a, L, out, size='full', p3=False, **export):
     """render a version 2 look: stage 1, then LightCraft; uncropped, straightened"""
-    engine.ENGINE.render(stage1(a, L, size, p3), resolved(a, L), out, **{'longEdge': SIZES[size] or 0, **export})
+    R = resolved(a, L); d, R = dodges(R) if L['film'] else (None, R)
+    engine.ENGINE.render(stage1(a, L, size, p3, d), R, out, **{'longEdge': SIZES[size] or 0, **export})
 
 
 def preview(a, L, size, angle=0, show=None):
@@ -215,6 +270,7 @@ def preview(a, L, size, angle=0, show=None):
     if v2: L = resolved(a, L, show)             # the mattes' names carry what made them, so the look now names this picture
     if v2: au = dict(au, mattes=[Path(m['matte']).stat().st_mtime_ns for m in L.get('masks', []) if m['kind'] == 'object' and Path(m['matte']).is_file()])     # a matte made again is another picture
     if v2 and not L['film'] and src.suffix.lower() in RAW: au['base'] = [engine.BASE_EV, engine.TOE]             # a preview made at an earlier baseline is another picture
+    if v2 and L['film'] and dodges(L)[0]: au['dodge'] = 1        # a mask's exposure went onto the finished picture in previews made before it was given before the film
     name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name
     with lock: one = busy.setdefault(out, threading.Lock())
