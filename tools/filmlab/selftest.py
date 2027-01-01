@@ -1149,6 +1149,31 @@ def mask_adjustments_move_their_part():
 
 
 @check
+def mask_handles_sit_on_the_mask():
+    """web/maskgeo.js, run in node: the points a gradient or an ellipse is held by are where LightCraft puts the mask, a drag of one changes
+    the one thing it stands for, and picture-to-photo is undone by photo-to-picture under a crop and a straighten"""
+    if not shutil.which('node'): raise Skip('node is not installed')
+    lightcraft(); a = T.ids['weave.png']; m = dict(kind='radial', center=[.45, .55], rx=.3, ry=.1, angle=30, feather=0); lin = dict(kind='linear', start=[.2, .3], end=[.7, .6])
+    js = f"""import {{ grips, moved, outline, toPhoto, toShown }} from '{(HERE / 'web' / 'maskgeo.js').as_uri()}'
+const m = {json.dumps(m)}, ar = 1.5, g = grips(m, ar), far = k => [m.center[0] + (g[k][0] - m.center[0]) * 2, m.center[1] + (g[k][1] - m.center[1]) * 2]
+const crop = [.1, .2, .7, .6], trip = [[.3, .4], [.9, .1], [0, 1]].map(p => toPhoto(toShown(p, crop, 3.5, ar), crop, 3.5, ar).map((v, i) => Math.abs(v - p[i])))
+console.log(JSON.stringify({{ g, lin: grips({json.dumps(lin)}, ar), same: moved(m, 'rx', g.rx, ar), twice: moved(m, 'rx', far('rx'), ar), tall: moved(m, 'ry', far('ry'), ar), to: moved(m, 'center', [.2, .9], ar),
+  end: moved({json.dumps(lin)}, 'end', [1.4, -.2], ar), ring: outline(m, ar, 4), trip: Math.max(...trip.flat()), plain: toShown([.3, .4], null, 0, ar) }}))"""
+    r = subprocess.run(['node', '--input-type=module'], input=js, capture_output=True, text=True); ok(r.returncode == 0, f'maskgeo.js in node: {r.stderr.strip()[:300]}'); j = json.loads(r.stdout)
+    ok(j['same'] == dict(rx=.3) and j['twice'] == dict(rx=.6) and j['tall'] == dict(ry=.2) and j['to'] == dict(center=[.2, .9]) and j['end'] == dict(end=[1.4, -.2]), f'a dragged point: {j}')
+    ok(j['lin'] == dict(start=lin['start'], end=lin['end']) and j['trip'] < 1e-9 and j['plain'] == [.3, .4], f'a gradient is held by its two ends; picture to photo and back is off by {j["trip"]}')
+    ok(all(abs(x - y) < 1e-9 for p, q in zip(j['ring'][:2], (j['g']['rx'], j['g']['ry'])) for x, y in zip(p, q)), f'the outline does not pass through the radius points: {j["ring"]}, {j["g"]}')
+    # against the engine: inside the radius points the ellipse lifts the picture, just outside them it does not, and the ellipse is not turned the other way
+    base = shot(a, dev()); p = shot(a, dev(masks=[dict(m, adjust=dict(exposure=2))])); c = m['center']
+    def lift(q): x, y = round(q[0] * p.w), round(q[1] * p.h); return mean(p.crop(x - 2, y - 2, 5, 5).luma()) - mean(base.crop(x - 2, y - 2, 5, 5).luma())
+    along = lambda k, t: [c[0] + (j['g'][k][0] - c[0]) * t, c[1] + (j['g'][k][1] - c[1]) * t]; mirror = [along('rx', .8)[0], c[1] - (along('rx', .8)[1] - c[1])]
+    got = dict(rx_in=lift(along('rx', .8)), rx_out=lift(along('rx', 1.2)), ry_in=lift(along('ry', .7)), ry_out=lift(along('ry', 1.4)), mirror=lift(mirror))
+    ok(got['rx_in'] > .05 and got['ry_in'] > .05 and abs(got['rx_out']) < .01 and abs(got['ry_out']) < .01 and abs(got['mirror']) < .01, f'the ellipse LightCraft renders is not where the handles are: {got}')
+    page = (HERE / 'web' / 'index.html').read_text(); ok('id="maskHandles"' in page and 'drawHandles()' in (HERE / 'web' / 'stage.js').read_text(), 'the page has no layer for the handles, or the stage does not redraw them')
+    return f'lift inside {got["rx_in"]:.2f}, {got["ry_in"]:.2f}; outside {got["rx_out"]:.3f}, {got["ry_out"]:.3f}'
+
+
+@check
 def found_masks_follow_the_photo():
     lightcraft(); w, h, cx, cy, r = 600, 400, 330, 180, 90; a = disc_photo(); box = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
     centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); near = lambda p, q, by=.02: abs(p[0] - q[0]) < by and abs(p[1] - q[1]) < by

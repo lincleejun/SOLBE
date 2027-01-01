@@ -4,7 +4,7 @@ import { carry, edit } from './develop.js'
 import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
 import { drawDn } from './denoise.js'
-import { maskDown, showQ } from './tab-masks.js'
+import { drawHandles, maskDown, showQ } from './tab-masks.js'
 
 export function layout() {
   const full = $('#stage').getBoundingClientRect(), side = V.side && !S.cropping, s = { width: side ? full.width / 2 : full.width, height: full.height }          // side by side: each picture has half the stage
@@ -21,6 +21,7 @@ export function layout() {
   $('#tagL').hidden = S.cropping || V.split < .12; $('#tagR').hidden = S.cropping || V.split > .88 || !S.L
   $('#z100').textContent = Math.round(scale() * 100) + '%'
   if (!S.cropping && V.z > 1.25 && zw * devicePixelRatio / (c ? c[2] : 1) > 1800 * 1.15) wantFull()      // zoomed in past what the 1800 px preview holds
+  drawHandles()
 }
 // screen pixels per photo pixel; the photo's width comes from the full render when we have it, else EXIF
 const fullW = () => $('#after').dataset.full ? $('#after').naturalWidth : (byId(S.cur).meta.w || 6000)
