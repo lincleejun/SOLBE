@@ -158,7 +158,7 @@ $M sky     in.ARW -o m.png                         # read "confidence" and "warn
 
 ## API
 
-`GET /api/describe` returns the endpoints, a sample look and the slider schema as JSON. `GET /api/events` is a server-sent event stream of `{rev, job}`; a client reloads the state when `rev` moves. POST needs `Content-Type: application/json` and returns the new state. Other front ends on `localhost` or `127.0.0.1` may call it across ports.
+`GET /api/describe` returns the endpoints, a sample look and the slider schema as JSON. `GET /api/events` is a server-sent event stream of `{rev, job}`; a client reloads the state when `rev` rises. `rev` starts at the clock (milliseconds) when the daemon starts, so a page that stayed open across a restart sees a higher number and follows again; it used to start at 0, and such a page ignored every event until the new count passed the old one. POST needs `Content-Type: application/json` and returns the new state. Other front ends on `localhost` or `127.0.0.1` may call it across ports.
 
 A look (the stored edit, one small JSON per photo), version 2:
 

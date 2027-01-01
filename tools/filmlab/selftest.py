@@ -1075,6 +1075,36 @@ def daemon_runs_without_lightcraft():
     finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
 
 
+@check
+def a_restarted_daemon_is_heard():
+    """a page that stays open across a restart compares the new daemon's rev with the one it holds (web/main.js): the new one must be the higher"""
+    home = T.dir / 'again'; env = {**os.environ, 'FILMLAB_HOME': str(home / 'home'), 'FILMLAB_CACHE': str(home / 'cache'), 'SOLBE_FILM': str(BIN)}
+    def run():
+        proc = subprocess.Popen([sys.executable, str(HERE / 'filmlabd.py'), '--port', '8860', '--with-parent', str(os.getpid())], env=env, stdout=open(T.dir / 'again.log', 'a'), stderr=subprocess.STDOUT)
+        for _ in range(100):
+            time.sleep(.1)
+            try:
+                d = json.loads((home / 'home' / 'daemon.json').read_text())
+                if d['pid'] == proc.pid: urllib.request.urlopen(d['url'] + 'api/describe', timeout=2); return proc, d['url'].rstrip('/'), d['port']
+            except (OSError, ValueError, KeyError): pass
+        proc.kill(); raise AssertionError('a second daemon did not start: ' + (T.dir / 'again.log').read_text()[-300:])
+    def heard(port):                            # the first event of the stream, as the page's EventSource gets it on connecting
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=10); c.request('GET', '/api/events'); r = c.getresponse()
+        try:
+            while True:
+                line = r.readline(); ok(line, 'the event stream closed')
+                if line.startswith(b'data: '): return json.loads(line[6:])['rev']
+        finally: c.close()
+    mine = T.url, T.port; proc, T.url, T.port = run()
+    try:
+        for k in range(30): held = call('/api/project', dict(name=f'p{k}'))['rev']           # the page's number after some work
+        ok(heard(T.port) == held, 'the stream and the state do not carry the same rev')
+        proc.terminate(); proc.wait(10); proc, T.url, T.port = run(); now = heard(T.port)
+        ok(now > held, f'after a restart the daemon says rev {now}, an open page holds {held}: it would ignore every event')
+        ok('m.rev <= S.st.rev' in (HERE / 'web' / 'main.js').read_text(), 'web/main.js no longer compares revs this way: look at this check again')
+    finally: T.url, T.port = mine; proc.terminate(); proc.wait(10)
+
+
 # ---- 9. masks: recipes, mattes made by the daemon, the page's table, the command line --------------
 
 def daemon_code():
