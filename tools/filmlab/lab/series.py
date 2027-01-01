@@ -29,10 +29,12 @@ def series(i, gap=None):
     """the frames shot with this one, in time order: outward from it while the next frame is at most `gap` seconds away and
     shows the same view (cull.differ under SAME on the levelled signatures). Needs the culling job's pass over the project."""
     a = asset(i); gap = gap or GAP
+    # found by the lead on 1,570 eagles: asked right after an import, half the frames had no time or signature yet, every one of them read as "the same view" and 516 frames were synced
+    if JOB.get('cull') and JOB['cull']['running']: raise ValueError('导入后的连拍分析还没跑完，现在还分不出哪些是同一组：等它跑完，或者直接点名要同步的照片')
     F = sorted((json.loads(r['data']).get('t', 0), r['name'], r['id'], r['sig']) for r in db().execute('SELECT a.id, a.name, c.data, c.sig FROM asset a JOIN cull c ON c.asset_id=a.id WHERE a.project_id=?', (a['project_id'],)))
     k = next((n for n, f in enumerate(F) if f[2] == int(i)), None)
     if k is None: return [int(i)]
-    same = lambda p, q: q[0] - p[0] <= gap and (not p[3] or not q[3] or cull.differ(level(p[3]), level(q[3])) <= SAME)
+    same = lambda p, q: q[0] - p[0] <= gap and bool(p[3] and q[3]) and cull.differ(level(p[3]), level(q[3])) <= SAME          # a frame without a signature is not known to be the same view
     lo = hi = k
     while lo > 0 and same(F[lo - 1], F[lo]): lo -= 1
     while hi < len(F) - 1 and same(F[hi], F[hi + 1]): hi += 1

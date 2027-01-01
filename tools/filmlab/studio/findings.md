@@ -125,3 +125,12 @@ The 24 again (`oneclick_fit.py --ratio 16:9 --also bw`): ΔE 5.40 (was 5.43), cr
 Also: a colour warning (not a problem) no longer makes the second try strip the colour work; on DSC09857 that took the result away from accepted (ΔE 4.8 to 5.4).
 
 Notes for whoever merges: R13 needs the Swift package built again (`filmlab-matte` without `animal` in its JSON gives the old behaviour without a word). The classifier adds 15 to 19 ms to every `filmlab-matte subject` call (0.21 to 0.23 s on an embedded preview), culling included. Evidence: `round3-kind-r13.jpg` (the 26 large or edge-touching subjects as one-click leaves them), `round3-busy-grass.jpg` (default, without the busy rule, with it as it was), `round3-unseen-40b.jpg` (the 40 unseen frames). Checked in the page with real clicks: one-click on DSC06277, the amber line in the report, 黑白under 风格, switching to it, 全部撤销 taking it away. R14 was not touched: it is the owner's call.
+
+### Round 4 (2026-12-31): the lead runs wave 4's pieces on `/Volumes/Media/bird/Bald Eagle` (1,570 frames)
+
+| # | Finding | State |
+|---|---|---|
+| R19 | `filmlab sync DSC00176.ARW` right after the import took 516 frames for one series, 508 failed, 477 s: the culling pass was not done, and a frame without a signature read as "the same view". | fixed: the series is refused while the pass runs, and an unknown frame is not the same view. Redone after the pass: 430 frames, which is right (one sitting of 10 minutes, 418 within the limit of the reference itself), 10 s. |
+| R20 | Of those 429 synced frames 143 are flagged; not yet looked at why. A sync of hundreds from the command line starts without saying how many. | open |
+| R21 | 黑白三版 on the eagle: none of the three versions reaches a real white (54, 77, 37), as its report says. | open |
+| R22 | 交付裁切 on DSC00172 gives all four shapes; 4:5 and 1:1 sit on the 2000 px floor. Not yet looked at as pictures. | open |
