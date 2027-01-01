@@ -10,9 +10,10 @@
     filmlab edit PHOTOS [--film ID | --film none] [--ev N] [--set path=value]... [--preset NAME] [--print ID | --scan [--scanner ID]] [--crop x,y,w,h]
                         [--masks '<JSON list>'] [--clear]      a new edit needs no film; --set takes every path of `filmlab knobs`, a curve as [[x,y],...]
     filmlab mask PHOTOS add subject|person|background|sky|linear|radial|luminance [--set exposure=0.3]... [--pick x,y | --all] [--invert] [--feather N]
-                        [--choke F] [--start x,y --end x,y] [--center x,y --rx N --ry N --angle N] [--lo N --hi N] [--name TEXT] [--force]
-    filmlab mask PHOTOS list | remove N | clear | set N [--set key=value]... [--on | --off] [--invert | --no-invert] [--feather N] [--force]
-                                              local adjustments; N counts from 1; --force uses a sky the tool is not sure of
+                        [--choke F] [--twigs] [--start x,y --end x,y] [--center x,y --rx N --ry N --angle N] [--lo N --hi N] [--name TEXT] [--force]
+    filmlab mask PHOTOS list | remove N | clear | set N [--set key=value]... [--on | --off] [--invert | --no-invert] [--twigs | --no-twigs] [--feather N] [--force]
+                                              local adjustments; N counts from 1; --force uses a sky the tool is not sure of;
+                                              --twigs leaves branches that cross in front of a subject out of its mask
     filmlab matte PHOTO [subject|person|sky] [--pick x,y | --all]     what filmlab-matte finds: instances, boxes, warnings
     filmlab rate PHOTOS [--stars 0-5] [--flag keep|reject|none]
     filmlab bursts [--gap SECONDS]            the shoot as bursts: frames, time, span, the proposed best frame and what is flagged in it
@@ -32,7 +33,8 @@
     filmlab denoise PHOTOS --original | --dxo render from the original again, or from the denoised DNG again (crop and masks follow)
     filmlab render <photo> -o file.jpg [--size sm|lg|full] [--orig]
     filmlab api GET|POST <path> [json]        anything else in the API
-    filmlab selftest [--swift] [--keep]       regression checks on a private daemon and a temporary library; --swift adds the Swift tests
+    filmlab selftest [--swift] [--keep] [--only NAME]   regression checks on a private daemon and a temporary library; --swift adds the Swift tests;
+                                              a failed run keeps its folder and prints the path, an interrupted one removes it
 
 PHOTOS: ids, file names or globs, or all | edited | unedited | keep | rejected | stars>=N | iso>=N | denoised, separated by commas.
 Add --json to any command for the raw answer.
@@ -273,15 +275,18 @@ def main():
             if opt(rest, '--off', flag=True): m['on'] = False
             if opt(rest, '--on', flag=True): m.pop('on', None)
             if opt(rest, '--force', flag=True): m['confirmed'] = True
+            if opt(rest, '--twigs', flag=True): m['twigs'] = True
+            if opt(rest, '--no-twigs', flag=True): m.pop('twigs', None)
             name = opt(rest, '--name')
             if name: m['name'] = name
             if rest: die(f'不认识的参数：{" ".join(rest)}')
             return m
         def found(a, m):                                # what the matte tool says about a found mask, in one line
             if not kinds[m['kind']].get('tool'): return ''
-            q = dict(id=a['id'], kind=m['kind'], **({'pick': ','.join(map(str, m['pick']))} if m.get('pick') else {'all': 1} if m.get('all') else {}), **({'choke': m['choke']} if 'choke' in m else {}))
+            q = dict(id=a['id'], kind=m['kind'], **({'pick': ','.join(map(str, m['pick']))} if m.get('pick') else {'all': 1} if m.get('all') else {}), **({'choke': m['choke']} if 'choke' in m else {}), **({'twigs': 1} if m.get('twigs') else {}))
             i = api('/api/matte?' + urllib.parse.urlencode(q)); sky = m['kind'] == 'sky'
             state = '没有找到，不起作用' if not i['found'] else f"把握 {i['confidence']:.0%}，没有启用（看过蒙版觉得对，就用 mask … set N --force）" if sky and not i['sure'] and not m.get('confirmed') else (f"把握 {i['confidence']:.0%}" if sky else f"占画面 {i['coverage']:.1%}")
+            if i['found'] and m.get('twigs'): state += f"，去掉了前面的枝条（蒙版的 {i['twigs']:.0%}）" if i.get('twigs') else '，没有找到横在前面的枝条'
             return '  ' + state + ''.join('\n          ' + w for w in i['warnings'])
         def show(a):
             ms = (a['edit'] or {}).get('masks') or []

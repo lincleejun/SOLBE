@@ -78,7 +78,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == '/api/matte':             # what filmlab-matte finds in a photo: kind=subject|person|background|sky, pick=x,y or all=1, choke=
                 a = asset(q['id']); pick = [float(v) for v in q['pick'].split(',')] if q.get('pick') else None
                 return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
-                                                  float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
+                                                  float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}')), bool(q.get('twigs'))))
             if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
                 return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every')), q.get('second') != '0'))
             if u.path == '/img':
@@ -192,7 +192,7 @@ def describe():
             E('GET', '/api/job', None, 'the background jobs alone: {export, ai, cull: {running, stage, done, total, took}}'),
             E('GET', '/api/events', None, 'server-sent events: {rev, job} whenever something changes'),
             E('GET', '/img?id=&size=sm|lg|full&look=edit|default|orig|emb|<JSON look>&angle=&show=', None, 'JPEG preview, rendered on first request; default = the default develop without a film (also what edit gives for an unedited photo), orig = the plain decode, emb = the camera\'s embedded JPEG; show=N paints mask N (from 0) red over the picture instead of applying it'),
-            E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=', None, 'what filmlab-matte finds, cached: {found, box, instances: [{index, box, point, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
+            E('GET', '/api/matte?id=&kind=subject|person|background|sky&pick=x,y&all=1&choke=&twigs=1', None, 'what filmlab-matte finds, cached (twigs=1: without the branches that cross in front of it): {found, box, instances: [{index, box, point, area, score}], chosen, coverage, confidence, sure, warnings}; boxes and pick are fractions of the uncropped photo as shown. A sky is applied only when sure, or when its recipe says "confirmed": true'),
             E('GET', '/api/check?id=|ids=1,2&look=edit|<JSON look>&box=l,t,r,b', None, 'the result measured against the default develop of the photo (no film, no adjustments), inside the crop: {checks: [{id, name, level: ok|warn|bad|err, rules: [{id, name, level: ok|warn|bad|na, text}], m}], note}, worst first; box is the subject in full-frame fractions; without it the look\'s subject mask, or what filmlab-matte finds, gives the box'),
             E('GET', '/api/defaults?look=<JSON>&id=', None, 'default of every schema path for that film and paper or scanner; with id, that photo\'s noise reduction by ISO'),
             E('GET', '/api/wbpick?id=&x=&y=&angle=', None, 'the white-balance shift {wb.temp, wb.tint} that makes the spot at x, y neutral (RAW only); x, y are fractions of the uncropped picture as shown, angle the edit\'s finish.angle'),

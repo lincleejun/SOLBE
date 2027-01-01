@@ -1,6 +1,6 @@
 // filmlab-matte: one photo in, one greyscale matte out (white where the mask applies), a JSON description on stdout.
 //   filmlab-matte subject|person|sky in.ARW [-o matte.png] [--pick x,y] [--all] [--invert]
-//                 [--choke f] [--feather f] [--long-edge 2048 | --patch N] [--bits 8|16]
+//                 [--choke f] [--feather f] [--long-edge 2048 | --patch N] [--bits 8|16] [--picture part.ppm]
 // Without -o nothing is written: the JSON still lists the instances, so a caller can offer a choice.
 // Coordinates are fractions of the upright, uncropped frame, origin top left; boxes are [x0, y0, x1, y1].
 // --choke and --feather are fractions of the long edge. Exit 0 with a matte, 2 when nothing was found, 1 on errors.
@@ -8,7 +8,8 @@
 // pass 1 always runs on a 2048 px copy, pass 2 on a full-resolution crop; --long-edge only resamples the result.
 // --patch N writes only the part of the frame round what was found (its box and a margin), stretched to N x N, and
 // says which part in output.rect: a small subject keeps its full-resolution outline in a small file. -o x.pgm writes
-// a binary PGM (8 bit), which a program reads without a PNG decoder.
+// a binary PGM (8 bit), which a program reads without a PNG decoder. --picture writes the photo itself over the same
+// part at the same size (binary PPM, sRGB values): what lab/twigs.py needs to see what crosses the outline.
 // Vision.swift finds subjects and people, Sky.swift is the sky heuristic, this file is the run from input to output.
 #if os(macOS)
 import CoreImage
@@ -29,7 +30,7 @@ let pass1LongEdge = 2048
 
 // ---- command line -------------------------------------------------------------------------------
 var kind = "", input = "", outPath: String?, pick: (x: Double, y: Double)?, all = false, invert = false
-var chokeArg: Double?, feather = 0.0, longEdge = 2048, bits = 8, patch = 0
+var chokeArg: Double?, feather = 0.0, longEdge = 2048, bits = 8, patch = 0, picturePath: String?
 var argv = Array(CommandLine.arguments.dropFirst())
 func value(_ name: String) -> String { if argv.isEmpty { die("\(name) needs a value") }; return argv.removeFirst() }
 func number(_ name: String) -> Double { let s = value(name); guard let v = Double(s), v.isFinite else { die("\(name) needs a number, got \(s)") }; return v }
@@ -49,6 +50,7 @@ while !argv.isEmpty {
     case "--long-edge": longEdge = Int(number(a))
     case "--bits": bits = Int(number(a))
     case "--patch": patch = Int(number(a))
+    case "--picture": picturePath = value(a)
     case "-h", "--help": print(usage); exit(0)
     default: if a.hasPrefix("-") { die("unknown option \(a)\n" + usage) }; positional.append(a)
     }
@@ -164,6 +166,16 @@ if var matte = found.matte {
         coverage = sum / Double(ow * oh) * ww * wh
         if invert { for i in v.indices { v[i] = 1 - v[i] }; coverage = 1 - coverage }
         out = (ow, oh, v)
+        if let pp = picturePath {                       // the same part of the photo, the same size
+            let x0 = window[0] * Double(W), y0 = Double(H) - window[1] * Double(H) - sh
+            let pic = CIImage(cgImage: full, options: [.colorSpace: NSNull()]).cropped(to: CGRect(x: x0, y: y0, width: sw, height: sh))
+                .transformed(by: CGAffineTransform(scaleX: Double(ow) / sw, y: Double(oh) / sh).translatedBy(x: -x0, y: -y0))
+            var px = [UInt8](repeating: 0, count: ow * oh * 4)
+            px.withUnsafeMutableBytes { plain.render(pic, toBitmap: $0.baseAddress!, rowBytes: ow * 4, bounds: CGRect(x: 0, y: 0, width: ow, height: oh), format: .RGBA8, colorSpace: nil) }
+            var rgb = Data("P6\n\(ow) \(oh)\n255\n".utf8); rgb.reserveCapacity(rgb.count + ow * oh * 3)
+            for i in 0..<(ow * oh) { rgb.append(contentsOf: px[(i * 4)..<(i * 4 + 3)]) }
+            do { try rgb.write(to: URL(fileURLWithPath: pp)) } catch { die("cannot write \(pp)") }
+        }
     }
     if box == nil { out = nil; warnings.append("the matte is empty after --choke \(choke): nothing is left of the outline") }
 }

@@ -50,7 +50,7 @@ export function maskDown(e) {
 }
 
 function info(m) {
-  const a = byId(S.cur), q = `id=${a.id}&kind=${m.kind}` + (m.pick ? '&pick=' + m.pick.join(',') : m.all ? '&all=1' : '') + (m.choke != null ? '&choke=' + m.choke : ''), k = a.key + '|' + q
+  const a = byId(S.cur), q = `id=${a.id}&kind=${m.kind}` + (m.pick ? '&pick=' + m.pick.join(',') : m.all ? '&all=1' : '') + (m.choke != null ? '&choke=' + m.choke : '') + (m.twigs ? '&twigs=1' : ''), k = a.key + '|' + q
   if (!infos.has(k)) { const p = api('/api/matte?' + q).then(i => { p.got = i; return i }, e => { p.got = { found: false, warnings: [e.message], instances: [] }; return p.got }); infos.set(k, p) }
   return infos.get(k)
 }
@@ -95,6 +95,7 @@ export function drawMasks() {
       btn('显示蒙版', '把这个蒙版盖住的地方涂成红色，看清它的范围和边缘', () => { show = shown ? null : { id: S.cur, n }; drawStage(); drawMasks() }, shown),
       btn('反相', '作用在蒙版以外的地方', () => change(n, x => { x.invert = !x.invert }), m.invert),
       k.tool && m.kind !== 'sky' ? btn('点选', '在画面上点要选的那一个', () => { mode = mode && mode.n === n ? null : { n, what: 'pick' }; aim(); drawMasks() }, mode && mode.n === n) : null,
+      k.tool && m.kind !== 'sky' ? btn('去枝条', '把横在主体前面的树枝从蒙版里去掉：要两头都伸出主体、粗细均匀的才认得出；太虚的认不出', () => change(n, x => { if (x.twigs) delete x.twigs; else x.twigs = true }), m.twigs) : null,
       m.kind === 'linear' || m.kind === 'radial' ? btn('重新放置', '在画面上重新拖一次', () => { mode = mode && mode.n === n ? null : { n, what: 'place' }; aim(); drawMasks() }, mode && mode.n === n) : null,
       btn('删除', '删除这个蒙版', () => { edit(() => { S.L.masks.splice(n, 1); if (!S.L.masks.length) delete S.L.masks }); show = mode = null; openN = Math.min(n, masks().length - 1); aim(); drawStage(); drawMasks() }))
     d.append(tools)
@@ -107,7 +108,7 @@ export function drawMasks() {
         else if (m.kind === 'sky') {
           line(`天空占画面 ${(i.coverage * 100).toFixed(0)}%，识别的把握 ${(i.confidence * 100).toFixed(0)}%。天空是按“顶上平滑的一片”猜的，多云、有雾时会错，用之前看一眼“显示蒙版”。`, i.sure ? 'dim' : 'warn')
           if (!i.sure && !m.confirmed) { const ok = el('button', { className: 'btn', textContent: '范围是对的，启用' }); ok.onclick = () => change(n, x => { x.confirmed = true }); note.append(el('p', { className: 'warn' }, '把握不够，还没有启用。 ', ok)) }
-        } else line(`${m.kind === 'background' ? '主体' : k.label}占画面 ${(i.coverage * 100).toFixed(1)}%。` + (m.kind === 'person' ? '' : '主体前面的枝叶可能被一起选中，放大看一下边缘。'))
+        } else line(`${m.kind === 'background' ? '主体' : k.label}占画面 ${(i.coverage * 100).toFixed(1)}%。` + (m.twigs ? (i.twigs ? `去掉了横在前面的枝条，占蒙版的 ${(i.twigs * 100).toFixed(0)}%；打开“显示蒙版”看一下。` : '没有找到横在前面的枝条：要两头都伸出主体、粗细均匀的才认得出。') : m.kind === 'person' ? '' : '主体前面的枝叶可能被一起选中，放大看一下边缘；横过去的树枝可以用“去枝条”去掉。'))
         for (const w of i.found ? i.warnings : i.warnings.slice(1)) line(w, 'warn')
         if (i.found && m.algo && i.algorithm && m.algo !== i.algorithm) line('识别方法更新过，轮廓可能和上次不完全一样。', 'warn')
         if (m.kind !== 'sky' && i.instances.length > 1) note.append(el('div', { className: 'maskbar' }, ...i.instances.map(x => btn('第 ' + x.index + ' 个', `占画面 ${(x.area * 100).toFixed(1)}%`, () => change(n, y => { y.pick = x.point; delete y.all }), !m.all && i.chosen.length === 1 && i.chosen[0] === x.index)),

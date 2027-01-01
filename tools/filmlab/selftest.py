@@ -1,10 +1,13 @@
-"""filmlab selftest: the regression gate. Run it as `filmlab selftest [--swift] [--keep]`.
+"""filmlab selftest: the regression gate. Run it as `filmlab selftest [--swift] [--keep] [--only NAME[,NAME]]`.
 
 It starts a private daemon in a temporary FILMLAB_HOME and FILMLAB_CACHE (never the owner's), makes a few
 small PNG fixtures, runs every function marked @check from top to bottom and prints one line each. Exit code 1
 when any check fails. Checks share the daemon and the library, so the order matters: add new ones at the end
 of their section. --swift also runs the Swift package tests (about six minutes). --keep leaves the temporary
-folder; it is also left when a check fails. The AI endpoints are never called.
+folder; it is also left when a check fails, and its path is printed. A run that is interrupted (Ctrl-C, kill, a closed
+terminal) stops its daemon and removes the folder. --only runs the checks whose names contain one of the given words
+(a word that matches none is a failure; a check that builds on an earlier one fails without it). The AI endpoints are
+never called.
 """
 import http.client, itertools, json, math, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from pathlib import Path
@@ -1176,6 +1179,34 @@ def found_masks_follow_the_photo():
 
 
 @check
+def twigs_leave_a_crossing_branch_out():
+    """lab/twigs.py on made-up pictures: a bar that crosses a disc and carries on at both sides leaves the matte; nothing else does"""
+    try: import numpy as np
+    except ImportError: raise Skip('numpy is not installed')
+    daemon_code(); tw = __import__('lab.twigs', fromlist=['x']); n, c, r = 400, 200, 110; yy, xx = np.mgrid[0:n, 0:n]; rr = np.hypot(xx - c, yy - c)
+    M = np.clip((r - rr) / 3 + .5, 0, 1).astype(np.float32); tex = ((xx * 7 + yy * 13) % 11 - 5) / 255
+    def picture(x0=0, x1=n, bar=(.12, .10, .09)):
+        A = np.empty((n, n, 3), np.float32); A[:] = (.35, .5, .85); A[rr < r] = (.8, .8, .78); A += tex[..., None]
+        k = np.clip((14 - np.abs(yy - 225)) / 4, 0, 1) * ((xx >= x0) & (xx < x1)); return A * (1 - k[..., None]) + np.array(bar, np.float32) * k[..., None]
+    on_bar = (np.abs(yy - 225) < 10) & (rr < r - 6); off_bar = (np.abs(yy - 225) > 24) & (rr < r)
+    B = tw.bands(picture(), M); ok(B[on_bar].mean() > .85 and B[off_bar].max() < .05, f'a bar across the disc: {B[on_bar].mean():.2f} of it found, {B[off_bar].max():.2f} beside it')
+    ok(tw.bands(picture(0, 0), M).max() == 0, 'a disc with nothing in front lost part of its matte')
+    ok(tw.bands(picture(0, c), M).max() == 0, 'a bar that ends on the disc is not a branch crossing in front of it')
+    ok(tw.bands(picture(c - r + 12, c + r - 12), M).max() == 0, 'a stripe that stays inside the disc (a marking of the subject) was taken for a branch')
+    f = T.dir / 'shots' / 'twigs.pgm'; p = f.with_suffix('.ppm'); f.write_bytes(b'P5\n%d %d\n255\n' % (n, n) + (M * 255).astype(np.uint8).tobytes())
+    p.write_bytes(b'P6\n%d %d\n255\n' % (n, n) + (np.clip(picture(), 0, 1) * 255).astype(np.uint8).tobytes()); share = tw.leave_out(f, p)
+    ok(.08 < share < .2 and tw.netpbm(f)[225, c] < 20 and tw.netpbm(f)[150, c] > 235, f'leave_out() on the files: {share} of the matte taken')
+    # the recipe keeps the wish, a sky has none; the daemon makes another matte for it and says how much was taken (nothing, on a bare disc)
+    a = disc_photo(); call('/api/edit', dict(ids=[a], look=dev(masks=[dict(kind='subject', twigs=1, adjust=dict(exposure=.3)), dict(kind='sky', twigs=1, adjust={}), dict(kind='background', adjust={})])))
+    m = asset(a)['edit']['masks']; ok(m[0].get('twigs') is True and 'twigs' not in m[1] and 'twigs' not in m[2], f'twigs in the recipes: {m}')
+    plain, cut = call(f'/api/matte?id={a}&kind=subject'), call(f'/api/matte?id={a}&kind=subject&twigs=1')
+    ok('twigs' not in plain and cut['found'] and cut['twigs'] == 0 and cut['file'] != plain['file'] and cut['box'] == plain['box'], f'the matte with twigs=1: {cut}')
+    shot(a, asset(a)['edit']); r = cli('mask', a, 'list'); ok(r.returncode == 0 and '没有找到横在前面的枝条' in r.stdout, f'filmlab mask list: {r.stdout} {r.stderr}')
+    r = cli('mask', a, 'set', 1, '--no-twigs'); ok(r.returncode == 0 and 'twigs' not in asset(a)['edit']['masks'][0], f'--no-twigs: {r.stderr}')
+    call('/api/edit', dict(ids=[a], look=None))
+
+
+@check
 def matte_patch_is_the_part_round_the_subject():
     w, h, cx, cy, r = 600, 400, 330, 180, 90; disc_photo(); out = T.dir / 'shots' / 'patch.pgm'
     code, j, err = matte('subject', T.fix / 'disc.png', '-o', out, '--patch', 64); ok(code == 0, f'--patch: exit {code} {err}')
@@ -1587,6 +1618,26 @@ def removal():
     s = call('/api/project', dict(id=T.project, delete=True)); ok(all(p['id'] != T.project for p in s['projects']), 'the project was not removed')
 
 
+@check
+def an_interrupted_run_leaves_nothing():
+    """the selftest itself, run again in a folder of its own: killed part way it removes its temporary folder and stops its daemon;
+    with a failure it keeps the folder and prints where it is"""
+    if os.environ.get('FILMLAB_SELFTEST_NESTED'): raise Skip('this is the run being tested')
+    tmp = T.dir / 'nested'; tmp.mkdir(); env = {**os.environ, 'TMPDIR': str(tmp), 'FILMLAB_SELFTEST_NESTED': '1'}; me = [sys.executable, str(HERE / 'filmlab'), 'selftest']
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        p = subprocess.Popen(me, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); first = p.stdout.readline()        # the first line comes once the daemon is up
+        made = list(tmp.iterdir()); ok(first.startswith('ok') and len(made) == 1, f'the nested run did not start: {first!r} {made}')
+        pid = json.loads((made[0] / 'home' / 'daemon.json').read_text())['pid']; p.send_signal(sig); rest = p.stdout.read(); code = p.wait(30)
+        ok(code != 0 and not list(tmp.iterdir()), f'after {sig.name} (exit {code}) the folder is still there: {list(tmp.iterdir())}')
+        ok('removed' in rest.splitlines()[-1], f'after {sig.name} the last line does not say what happened: {rest[-200:]!r}')
+        for _ in range(50):
+            try: os.kill(pid, 0); time.sleep(.1)
+            except OSError: break
+        else: raise AssertionError(f'after {sig.name} the nested daemon {pid} is still running')
+    r = subprocess.run(me + ['--only', 'no_such_check'], env=env, capture_output=True, text=True); made = list(tmp.iterdir()); last = r.stdout.strip().splitlines()[-1]
+    ok(r.returncode == 1 and len(made) == 1 and str(made[0]) in last and (made[0] / 'daemon.log').exists(), f'a failed run should keep its folder and say where: exit {r.returncode}, {made}, {last!r}')
+
+
 # ---- run ----------------------------------------------------------------------------------------
 
 def fixtures():
@@ -1624,8 +1675,9 @@ def swift_tests():
 def main(argv):
     if not BIN.exists(): print(f'FAIL  renderer: {BIN} is missing; build it first (see README)'); return 1
     T.dir = Path(tempfile.mkdtemp(prefix='filmlab-selftest-')); T.fix, T.out, T.shots = T.dir / 'fixtures', T.dir / 'out', itertools.count(1)
-    failed, start, proc = 0, time.time(), None
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))             # so the private daemon is stopped when the selftest is
+    failed, start, proc, stopped = 0, time.time(), None, None
+    for sig in (signal.SIGTERM, signal.SIGHUP): signal.signal(sig, lambda *_: sys.exit(1))       # so the private daemon is stopped and the folder removed when the selftest is
+    only = [w for w in (argv[argv.index('--only') + 1] if '--only' in argv[:-1] else '').split(',') if w]
     def run(name, fn):
         nonlocal failed
         t = time.time()
@@ -1634,11 +1686,20 @@ def main(argv):
         except Exception as e: failed += 1; print(f'FAIL  {name}: {e if isinstance(e, AssertionError) else repr(e)}', flush=True)
     try:
         fixtures(); proc = daemon()
-        for fn in CHECKS: run(fn.__name__, fn)
+        for fn in CHECKS:
+            if not only or any(w in fn.__name__ for w in only): run(fn.__name__, fn)
+        for w in only:
+            if not any(w in fn.__name__ for fn in CHECKS): failed += 1; print(f'FAIL  --only {w}: no check has that in its name', flush=True)
         if '--swift' in argv: run('swift_package_tests', swift_tests)
+    except (KeyboardInterrupt, SystemExit) as e: stopped = e
     finally:
         if proc: proc.terminate(); proc.wait(10)
     took = f'{time.time() - start:.0f} s'
+    if stopped is not None:                     # interrupted: nothing to look at, so nothing is left (unless --keep)
+        if isinstance(stopped, SystemExit) and isinstance(stopped.code, str): print(stopped.code)          # the daemon that did not start: why
+        if '--keep' in argv: print(f'interrupted after {took}; files are in {T.dir}')
+        else: shutil.rmtree(T.dir, ignore_errors=True); print(f'interrupted after {took}; the temporary folder is removed')
+        return 130 if isinstance(stopped, KeyboardInterrupt) else 1
     if failed or '--keep' in argv: print(f'{failed} failed, {took}; files are in {T.dir}')
     else: shutil.rmtree(T.dir, ignore_errors=True); print(f'all passed, {took}')
     return 1 if failed else 0

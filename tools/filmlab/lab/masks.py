@@ -41,6 +41,7 @@ def mask_of(m):
             if k != 'sky' and m.get('pick'): out['pick'] = pt(m['pick'], 0, 1)
             elif k != 'sky' and m.get('all', k == 'background'): out['all'] = True          # the background is what no subject covers
             if k == 'sky' and m.get('confirmed'): out['confirmed'] = True                   # the photographer looked at this sky on this photo
+            if k != 'sky' and m.get('twigs'): out['twigs'] = True                           # leave out branches that cross in front (lab/twigs.py)
         elif k == 'linear': out.update(start=pt(m['start']), end=pt(m['end']))
         elif k == 'radial': out.update(center=pt(m['center']), rx=num(m['rx'], .005, 3), ry=num(m['ry'], .005, 3), angle=num(m.get('angle', 0), -180, 180))
         elif k == 'luminance': out.update(lo=num(min(m['lo'], m['hi']), 0, 1), hi=num(max(m['lo'], m['hi']), 0, 1))
@@ -103,6 +104,7 @@ SAY = [  # filmlab-matte's warnings in plain words; one it does not know is show
     (r'of the frame is smooth; this is probably', '平滑区域占了大半个画面，多半是虚化的背景，不是天空'),
     (r'darker than the rest of the frame', '这一片比画面其他地方暗，多半是暗背景而不是天空（夜空也会这样提示）'),
     (r'empty after --choke', '收边太多，蒙版里什么都不剩了'),
+    (r'twigs need numpy', '去掉前面的枝条要用 numpy 和 Pillow（pip3 install numpy pillow），这次没有去'),
     (r'no saliency from Vision', None),
 ]
 
@@ -114,42 +116,54 @@ def plain(w):
     return w
 
 
-def raw_matte(path, kind, pick=None, all_=False, choke=None):
+def raw_matte(path, kind, pick=None, all_=False, choke=None, twigs=False):
     """filmlab-matte's JSON for one matte of the file at `path`, and the PGM it wrote (None when nothing was found), both cached.
-    pick is in the decoded frame."""
+    pick is in the decoded frame. twigs: branches that cross in front of the subject are taken out of the matte (lab/twigs.py;
+    the JSON then says which share under "twigs", or why not under "warnings")."""
+    if twigs:
+        try: from . import twigs as tw
+        except ImportError: tw = None                       # no numpy or Pillow: the matte as Vision made it, and a warning
     if not MATTE.is_file(): raise ValueError(f'没有找到 filmlab-matte：{MATTE}。先编译：cd {BIN.parents[2]} && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release')
     src = Path(path); st = src.stat(); choke = KINDS[kind]['choke'] if choke is None else choke
-    key = [str(src), st.st_size, st.st_mtime_ns, kind, [round(v, 4) for v in pick] if pick else 'all' if all_ else None, choke, PATCH, KINDS[kind]['algo'], macos_build(), MATTE.stat().st_mtime_ns]
+    key = [str(src), st.st_size, st.st_mtime_ns, kind, [round(v, 4) for v in pick] if pick else 'all' if all_ else None, choke, PATCH, KINDS[kind]['algo'], macos_build(), MATTE.stat().st_mtime_ns] + ([tw.VERSION if tw else 'twigs/none'] if twigs else [])
     f = CACHE / 'mattes' / (hashlib.sha1(json.dumps(key).encode()).hexdigest()[:20] + '.pgm'); js = f.with_suffix('.json')
     with lock: one = busy.setdefault(f, threading.Lock())
     with one:
         if not js.exists():
             f.parent.mkdir(parents=True, exist_ok=True); tmp = f.with_suffix('.tmp.pgm')
             c = [str(MATTE), kind, str(src), '-o', str(tmp), '--patch', str(PATCH), '--choke', str(choke)] + (['--pick', f'{pick[0]:.4f},{pick[1]:.4f}'] if pick else ['--all'] if all_ else [])
-            with gpu: r = subprocess.run(c, capture_output=True, text=True)
+            pic = f.with_suffix('.tmp.ppm')
+            with gpu: r = subprocess.run(c + (['--picture', str(pic)] if twigs and tw else []), capture_output=True, text=True)
             if r.returncode not in (0, 2): raise RuntimeError((r.stderr or r.stdout).strip() or 'filmlab-matte 失败')
+            out = r.stdout
+            if twigs:
+                j = json.loads(out)
+                if not tw: j.setdefault('warnings', []).append('twigs need numpy and Pillow')
+                elif r.returncode == 0: j['twigs'] = tw.leave_out(tmp, pic)
+                pic.unlink(missing_ok=True); out = json.dumps(j)
             if r.returncode == 0: tmp.replace(f)
-            js.write_text(r.stdout)
+            js.write_text(out)
     with lock: busy.pop(f, None)
     j = json.loads(js.read_text())
     return j, (f if j.get('output') and f.exists() else None)
 
 
-def matte(path, kind, pick=None, all_=False, choke=None, trim=0):
-    """one matte, in the frame filmlab shows: {found, file, rect, box, instances (each with a point that picks it), chosen, coverage, confidence, sure, warnings, seconds}.
+def matte(path, kind, pick=None, all_=False, choke=None, trim=0, twigs=False):
+    """one matte, in the frame filmlab shows: {found, file, rect, box, instances (each with a point that picks it), chosen, coverage, confidence, sure, warnings, seconds,
+    twigs (the share of the matte that branches in front took, when asked for)}.
     kind is subject, person or sky (a background is the subject's matte, inverted by the engine); pick is in the shown frame."""
     kind = KINDS[kind]['tool']
     if pick and trim:                                   # the tool wants the point in its own frame, whose size only its answer tells
         size = raw_matte(path, kind)[0]['input']; pick = [decoded(pick[0], size['width'], trim), decoded(pick[1], size['height'], trim)]
-    j, f = raw_matte(path, kind, pick, all_, choke); w, h = j['input']['width'], j['input']['height']; box = lambda b: shown_box(b, w, h, trim)
+    j, f = raw_matte(path, kind, pick, all_, choke, twigs and kind != 'sky'); w, h = j['input']['width'], j['input']['height']; box = lambda b: shown_box(b, w, h, trim)
     warn = [s for s in map(plain, j.get('warnings', [])) if s]; conf = j.get('confidence')
     return dict(kind=kind, found=f is not None, file=str(f) if f else None, rect=box(j['output']['rect']) if f else None, box=box(j['box']) if f else None,
                 instances=[dict(index=i['index'], box=box(i['box']), point=[round(shown(i['point'][0], w, trim), 4), round(shown(i['point'][1], h, trim), 4)], area=i['area'], score=i['score']) for i in j.get('instances', [])], chosen=j.get('chosen', []),
                 coverage=j.get('coverage'), confidence=conf, sure=f is not None and (kind != 'sky' or (conf or 0) >= SURE and not warn), warnings=warn,
-                algorithm=j.get('algorithm'), seconds=j.get('seconds'))
+                algorithm=j.get('algorithm'), seconds=j.get('seconds'), **({'twigs': j.get('twigs', 0)} if twigs else {}))
 
 
-def of_mask(path, m, trim=0): return matte(path, m['kind'], m.get('pick'), bool(m.get('all')), m.get('choke'), trim)
+def of_mask(path, m, trim=0): return matte(path, m['kind'], m.get('pick'), bool(m.get('all')), m.get('choke'), trim, bool(m.get('twigs')))
 
 
 def applies(m, info):
