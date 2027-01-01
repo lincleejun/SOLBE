@@ -76,12 +76,13 @@ RULES = dict(
     radial=(.66, .90, 3),                                 # (v) 四周收光: an ellipse of this share of the frame, or 3x the subject, centred on it
     size=(.38, .56), min_px=2000,                         # (fit) crop height = 0.38 + 0.56 x the subject's size: within 0.04 on 8 of the 10 accepted animal crops; (v) never under 2000 px
     even=(10, .40),                                       # (fit) ... but on open water or an empty sky (spread() under 10) the subject fills 0.40 of the crop: accepted 0.27 for the puffin where the rule above says 0.44, 0.37 for the pair of ibis (0.46);
-                                                          # the hummingbird with its arc of drops (19) and the bird on a twig (36) keep the rule above. Of 41 unseen frames 2 small birds on water come closer
-    # landscapes: (v DSC06053) a vertical frame's dark foreground (the bottom 17%, a shadowed rock) was cut and the sky kept: see foreground() and crop_for
+                                                          # the hummingbird with its arc of drops (19) and the bird on a twig (36) keep the rule above. It only bites under a size of 0.2: of 81 unseen frames 3 come closer, by 0.02 to 0.05
     # another direction, kept as a second version and never instead of the natural one. Black and white (p 9: "完整的黑、灰、白"; not chosen: flat grey, too dark, colour is the point):
     # a landscape whose colour carries little (mean chroma under 10), with a full range (2% to 98% of its lightness 60 apart) that is not mostly dark (under 40% below L 15).
-    # (fit) of the nine accepted landscapes this offers two, the two whose accepted final is black and white (DSC06277: 8.8 / 73 / 27%, R0010329: 3.3 / 66 / 4%); the nearest others
-    # are DSC7179 (a silver sea at dusk, 42% dark) and DSC01121 (alpenglow, chroma 10.7, range 59). The margins are thin: two photos.
+    # (fit) fast-24c: offered on two of nine landscapes, the two accepted as black and white (DSC06277 8.8 / 73 / 27%, R0010329 3.3 / 66 / 4%). scale-93, 22 landscapes the rule
+    # never saw: offered on all three accepted as black and white (DSC03615, DSC05463, R0010329) and on four accepted in colour (DSC05123, DSC04065, _DSC7047, and R0010020,
+    # whose final is golden). So it finds the ones he took and is right about half the time: an offer. A limit of 9 would drop three of the four at 16:9 but loses
+    # DSC03615 and DSC06277 at 3:2 (the number moves by 0.5 with the crop), so it stays 10. DSC06277 was accepted natural in one batch and black and white in the other.
     bw=dict(at=(10, 60, 40), p={'treatment': 'bw', 'light.contrast': 22, 'light.whites': 24, 'light.blacks': -22, 'effects.clarity': 8, 'curve.master': C(0, 0, 50, 32, 122, 118, 198, 220, 255, 255)}),     # (r) bw-shape
     headroom=.13,                                         # (v) the three accepted people: crop top sits 0.13 of the frame above the person's box
     nr_iso=1600,                                          # (v) every accepted high-ISO animal was denoised first
@@ -489,9 +490,12 @@ def run(ids, ratio=1.5, model=False, style=None, out=None, also=()):
         a = asset(i); item = dict(id=i, name=a['name'])
         try:
             r = plan(a, ratio, model, style, also=also); prev = json.loads(a['edit'] or 'null'); set_edit([i], look=r['look'])
-            for v in r['also']: version(i, save=v['name'], look=v['look'])
-            item |= dict(also=[v['name'] for v in r['also']], state=r['state'], why=r['why'], line=r['line'], seconds=r['seconds'], calls=r['calls'], kind=r['u']['kind'])
+            item |= dict(state=r['state'], why=r['why'], line=r['line'], seconds=r['seconds'], calls=r['calls'], kind=r['u']['kind'])
             kept[str(i)] = dict(item, prev=prev, look=json.loads(asset(i)['edit']), path=a['orig'], at=time.time())
+            try:                                        # after the undo record: a photo that already has twelve versions keeps its new edit and says why it got no second one
+                for v in r['also']: version(i, save=v['name'], look=v['look'])
+                item['also'] = kept[str(i)]['also'] = [v['name'] for v in r['also']]
+            except ValueError as e: item['line'] += f' · 没能另存版本：{e}'
         except Exception as e: item |= dict(state='failed', why=[str(e)], line='没做成')
         with lock:
             job['items'].append(item); job['done'] += 1; job['look'] += item['state'] == 'look'; job['failed'] += item['state'] == 'failed'; job['calls'] += item.get('calls', 0)
