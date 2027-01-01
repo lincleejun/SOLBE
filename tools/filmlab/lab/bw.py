@@ -4,8 +4,8 @@ curve and masks. For each photo:
 
   mix     the eight bw_mix bands are tried both ways on the render and kept where they pull the subject's grey away from
           the ground round it (the way lab/match.py fits its knobs); never more than LIMIT, and never through zero
-  tone    the owner's bw-shape recipe for 黑白; 高调 raises the ground to GROUND and leaves the subject dark (his bw-highkey);
-          低调 takes the frame down to DEEP and keeps light on the subject (my own numbers, to be judged by eye)
+  tone    the owner's bw-shape recipe for 黑白; 高调 raises the ground to L 90 and leaves the subject dark (his bw-highkey);
+          低调 bends the curve until the frame's median is L 20, its ends pinned, and keeps light on the subject (my own numbers, to be judged by eye)
   range   each version is measured and its whites and blacks moved until the darkest and brightest half percent are
           black and white; a version that cannot get there says so
 
@@ -30,7 +30,7 @@ RULES = dict(
        'curve.master': auto.over(C(0, 0, 50, 32, 122, 118, 198, 220, 255, 255))},
     subject=dict(exposure=.25, shadows=16, texture=15, clarity=8),                                                                            # (r) bw-shape: subject_ev 0.25, sh 16, tex 15, cla 8
     high=dict(ground=90, ev=(0, 1.8), light=75),       # (r) bw-highkey "+0.8 到 +1.8。背景到 90 以上，主体保持黑": no lift through the subject mask; mine: a subject lighter than its ground is not high-key material, the frame's median goes to 75 and the version says so
-    low=dict(median=20, ev=(-1.5, 0), subject=dict(exposure=.4, shadows=16, texture=15)),       # mine: the frame's median down to L 20, the subject keeps its light
+    low=dict(median=20, subject=dict(exposure=.4, shadows=16, texture=15)),       # mine: the frame's median down to L 20 with the curve, ends pinned; the subject keeps its light
     hold=6,                                     # ... while the median stays within this of where the tone put it (mine)
     black=4, white=95,                          # "有真正的黑和白" (r bw-shape): the darkest and the brightest half percent inside the crop
     limit=60,                                   # a band is never pushed further: past it skies band and noise shows (mine)
@@ -81,18 +81,31 @@ def toned(a, L, u, now, want, lim):
     if not L['p']['light.exposure']: L['p'].pop('light.exposure')
 
 
-def ranged(a, L):
-    """whites and blacks moved until the picture has a real black and a real white, as long as its middle stays where it is: a flat frame
-    (a grey sky, open water) is not stretched into a white one. Returns what it still lacks, in words ('' when it has both)."""
-    R, p = RULES, L['p']; read = lambda: ends(preview(a, look_of(L), 'lg'), L.get('crop')); lo, hi, mid = read(); open_ = dict(whites=hi < R['white'], blacks=lo > R['black'])
+def deepened(a, L, u, want):
+    """低调: the middle of the picture taken down to `want` with the curve, both ends pinned, so the white the picture has stays white.
+    The recipe's curve is bent by a power found on the render (five renders). Returns what is missing, in words: a light scene does not go that deep."""
+    base = L['p']['curve.master']; lo, hi = 1.0, 4.0
     for _ in range(5):
-        if not any(open_.values()): break
-        was = dict(p)
-        if open_['whites']: p['light.whites'] = min(100, p.get('light.whites', 0) + max(8, (R['white'] - hi) * 3))
-        if open_['blacks']: p['light.blacks'] = max(-100, p.get('light.blacks', 0) - max(8, (lo - R['black']) * 3))
-        l2, h2, m2 = read()
-        if abs(m2 - mid) > R['hold']: p.clear(); p.update(was); break            # the whole picture moved, not its ends: the step is taken back
-        lo, hi = l2, h2; open_ = dict(whites=hi < R['white'] and p['light.whites'] < 100, blacks=lo > R['black'] and p['light.blacks'] > -100)
+        g = (lo + hi) / 2; L['p']['curve.master'] = [[x, round(y ** 6 * y + (1 - y ** 6) * y ** g, 3)] for x, y in base]          # the power fades out toward the top: light tones keep most of their light
+        med = measure(a, L, u, 'lg')['med']
+        if med > want: lo = g
+        else: hi = g
+    return f'画面本来就亮，中间调只压到 {med:.0f}，算不上低调' if med > want + 25 else ''
+
+
+def ranged(a, L):
+    """whites, then blacks, moved until the picture has a real white and a real black, as long as its middle stays where it is: a flat frame
+    (a grey sky, open water) is not stretched into a white one. A step that moves the middle is taken back and tried at half the size.
+    Returns what the picture still lacks, in words ('' when it has both)."""
+    R, p = RULES, L['p']; read = lambda: ends(preview(a, look_of(L), 'lg'), L.get('crop')); lo, hi, mid = read()
+    for key, sign in (('light.whites', 1), ('light.blacks', -1)):
+        step = 24.0
+        for _ in range(6):
+            short = R['white'] - hi if sign > 0 else lo - R['black']; was = p.get(key, 0)
+            if short <= 0 or abs(was) >= 100 or step < 3: break
+            p[key] = max(-100, min(100, was + sign * min(step, max(6, short * 3)))); l2, h2, m2 = read()
+            if abs(m2 - mid) > R['hold']: p[key] = was; step /= 2
+            else: lo, hi = l2, h2
     return '、'.join(w for w in (f'最暗处只到 {lo:.0f}，没有真正的黑' if lo > R['black'] + 2 else '', f'最亮处只到 {hi:.0f}，没有真正的白' if hi < R['white'] - 2 else '') if w)
 
 
@@ -107,9 +120,9 @@ def hint(g):
 
 def plan(a, rank=False):
     """the set for one photo, nothing saved: {hint, say, gap: [before the mix, after], mix, looks: {黑白, 黑白 高调, 黑白 低调}, lacks: {name: words}}.
-    The photo's own crop, straighten, white balance and (for 黑白) exposure stay. rank: only the hint, from the unmixed grey render (two small renders)."""
+    The photo's own crop, straighten, white balance and (but for 高调) exposure stay. rank: only the hint, from the unmixed grey render (two small renders)."""
     R = RULES; u = auto.understand(a); E = json.loads(a['edit'] or 'null') or {}; kind = u['kind']
-    own = {k: v for k, v in (E.get('p') or {}).items() if k in (ANGLE, 'light.exposure') or k.startswith('wb.')}          # the exposure of the edit is a judgement about the frame, not its colour: 黑白 keeps it, 高调 and 低调 set their own
+    own = {k: v for k, v in (E.get('p') or {}).items() if k in (ANGLE, 'light.exposure') or k.startswith('wb.')}          # the exposure of the edit is a judgement about the frame, not its colour: 黑白 and 低调 keep it, 高调 sets its own
     def look(adj, **p):
         m = [dict(kind='object', matte=u['matte'], rect=u['rect'], name='主体', adjust=adj) if u['moved'] else dict(kind='person' if kind == 'person' else 'subject', name='主体', adjust=adj)] if adj and u['matte'] else []
         return dict(v=2, film=None, p={**own, **R['p'], **p}, masks=m, **({'crop': E['crop']} if E.get('crop') else {}))
@@ -118,11 +131,12 @@ def plan(a, rank=False):
     m, g0, g1 = mix(a, B, u); mixed = {f'bw_mix.{b}': v for b, v in m.items()}; h, say = hint(g1); looks, lacks = {}, {}
     dark = g1 is not None and g1 < 0                 # the subject is the dark part
     for key in NAMES:
+        note = ''
         if key == 'bw': L = look(R['subject'], **mixed)
         elif key == 'high':                           # the ground goes up; a dark subject stays dark, a light one needs no lift
             L = look(None, **mixed); up = dark or g1 is None; toned(a, L, u, (lambda s: s.get('out', s['med'])) if up else (lambda s: s['med']), R['high']['ground' if up else 'light'], R['high']['ev'])
-        else: L = look(R['low']['subject'], **mixed); toned(a, L, u, lambda s: s['med'], R['low']['median'], R['low']['ev'])
-        lacks[NAMES[key]] = '；'.join(w for w in ('主体比背景亮，不是高调的料，只把整体提亮了' if key == 'high' and not up else '', ranged(a, L)) if w); looks[NAMES[key]] = look_of(L)
+        else: L = look(R['low']['subject'], **mixed); note = deepened(a, L, u, R['low']['median'])
+        lacks[NAMES[key]] = '；'.join(w for w in ('主体比背景亮，不是高调的料，只把整体提亮了' if key == 'high' and not up else '', note, ranged(a, L)) if w); looks[NAMES[key]] = look_of(L)
     return dict(hint=h, say=say, gap=[g0, g1], mix=m, looks=looks, lacks={k: v for k, v in lacks.items() if v})
 
 

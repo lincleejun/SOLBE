@@ -1597,11 +1597,12 @@ def series_sync_keeps_crops_and_matches_exposure():
     if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
     d = T.dir / 'series'; d.mkdir(); day = '2026:12:13 10:'; at = [(450, 300), (480, 310), (420, 290), (500, 330)]; gain = [1, .8, .9, 1.1]
     for k in range(4): frame(d / f's{k}.jpg', at=at[k], gain=gain[k], when=(day + f'0{k // 3}:{k % 3 * 20:02d}', '000'))                # 20 s apart: four bursts, one series; exposed differently
-    frame(d / 'later.jpg', when=(day + '20:00', '000')); frame(d / 'elsewhere.jpg', at=(250, 380), when=(day + '01:20', '000'))      # twenty minutes later; another view right after the series
+    frame(d / 'later.jpg', when=(day + '20:00', '000')); frame(d / 'elsewhere.jpg', at=(250, 380), when=(day + '01:40', '000'))      # twenty minutes later; another view right after the series
+    frame(d / 's4.jpg', at=at[0], gain=.3, when=(day + '01:20', '000'))                                                       # the same view, far darker than one stop can mend
     from PIL import Image
     im = Image.open(d / 'elsewhere.jpg'); im.paste((230, 230, 220), (0, 0, 450, 600)); im.save(d / 'elsewhere.jpg', exif=im.info['exif'])
-    ids = {a['name']: a['id'] for a in call('/api/import', dict(paths=[str(d)]))['assets'] if a['path'].startswith(str(d))}; ok(len(ids) == 6, f'the fixtures were not imported: {ids}'); job('cull', 60)
-    s = [ids[f's{k}.jpg'] for k in range(4)]; r = call(f'/api/series?id={s[1]}'); ok(r['names'] == [f's{k}.jpg' for k in range(4)], f'the series of s1: {r["names"]}')
+    ids = {a['name']: a['id'] for a in call('/api/import', dict(paths=[str(d)]))['assets'] if a['path'].startswith(str(d))}; ok(len(ids) == 7, f'the fixtures were not imported: {ids}'); job('cull', 60)
+    s = [ids[f's{k}.jpg'] for k in range(4)]; r = call(f'/api/series?id={s[1]}'); ok(r['names'] == [f's{k}.jpg' for k in range(5)], f'the series of s1: {r["names"]}')
     ok(call(f'/api/series?id={ids["later.jpg"]}')['ids'] == [ids['later.jpg']] and len(call(f'/api/series?id={s[0]}&gap=10')['ids']) == 1, 'a frame far off in time, or a shorter gap, should stand alone')
     ok('还没有效果' in refused('/api/sync', dict(ref=s[0], series=True)), 'a reference without an edit was accepted')
     cx, cy = at[0][0] / 900, at[0][1] / 600
@@ -1611,7 +1612,8 @@ def series_sync_keeps_crops_and_matches_exposure():
     call('/api/edit', dict(ids=[ids['later.jpg']], look=look()))
     ok('没有这一组' in refused('/api/sync', dict(ref=s[0], series=True, only=['nope'])) and '旧版' in refused('/api/sync', dict(ref=ids['later.jpg'], ids=[s[2]])), 'a group that is not one, or a version 1 reference, was accepted')
     n = call('/api/sync', dict(ref=s[0], series=True))['syncing']; j = job('auto'); E = [asset(i)['edit'] for i in s]
-    ok(n == 3 and j['title'] == '同步' and j['done'] == 3 and not j['failed'] and all('同步自 s0.jpg' in x['line'] for x in j['items']), f'the job: {j}')
+    ok(n == 4 and j['title'] == '同步' and j['done'] == 4 and not j['failed'] and all('同步自 s0.jpg' in x['line'] for x in j['items']), f'the job: {j}')
+    far = j['items'][0]; ok(far['name'] == 's4.jpg' and far['state'] == 'look' and '上限' in far['why'][0] and abs(asset(ids['s4.jpg'])['edit']['p']['light.exposure'] - 1.2) < .01 and j['look'] == 1, f'a frame one stop cannot mend gets the stop, is listed first and says what is missing: {far}')
     ok(E[0] == ref, 'the reference itself was changed')
     ok(E[1]['crop'] == own['crop'] and E[1]['p']['finish.angle'] == 1 and 'crop' not in E[2] and 'finish.angle' not in E[2]['p'], f'each frame keeps its own crop and straighten: {E[1]} {E[2]}')
     ok(all(e['p']['light.contrast'] == 20 and e['p']['color.saturation'] == -10 for e in E[1:]), f'the look was not carried: {[e["p"] for e in E[1:]]}')
@@ -1623,13 +1625,13 @@ def series_sync_keeps_crops_and_matches_exposure():
     med = [median_in(shot(i, e, 'lg'), e.get('crop')) for i, e in zip(s, E)]; whole = median_in(shot(s[0], ref, 'lg')); flat = median_in(shot(s[1], {**E[1], 'p': {**E[1]['p'], 'light.exposure': ev[0]}}, 'lg'), E[1]['crop'])
     # like with like: s1 has a crop, so it matches the reference inside its crop; s2 and s3 have none and match the whole reference
     ok(abs(med[1] - med[0]) < .02 and abs(med[2] - whole) < .02 and abs(med[3] - whole) < .02 and abs(flat - med[0]) > .04, f'the set should match after the nudge: medians {[round(m, 3) for m in med]}, the whole reference {whole:.3f}, s1 without its nudge {flat:.3f}')
-    back = call('/api/auto/undo', dict(ids=s)); ok(back['undone'] == 3 and asset(s[1])['edit'] == own and asset(s[2])['edit'] is None and asset(s[0])['edit'] == ref, f'undo should bring each frame\'s own edit back: {back["undone"]}')
+    back = call('/api/auto/undo', dict(ids=s + [ids['s4.jpg']])); ok(back['undone'] == 4 and asset(s[1])['edit'] == own and asset(s[2])['edit'] is None and asset(s[0])['edit'] == ref, f'undo should bring each frame\'s own edit back: {back["undone"]}')
     call('/api/sync', dict(ref=s[0], ids=[s[1], s[2]], only=['颜色'], match=False)); job('auto'); a, b = asset(s[1])['edit'], asset(s[2])['edit']
     ok(a['p'] == {**own['p'], 'color.saturation': -10} and not a.get('masks') and a['crop'] == own['crop'] and b['p'] == {'color.saturation': -10}, f'only 颜色, no match: {a} {b}')
     env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; r = subprocess.run([sys.executable, str(HERE / 'filmlab'), 'sync', 's0.jpg', 's3.jpg', '--only', '光影,蒙版'], env=env, capture_output=True, text=True)
     c = asset(s[3])['edit']; ok(r.returncode == 0 and '同步自 s0.jpg' in r.stdout and '同步到了 1 张' in r.stdout and c['p']['light.contrast'] == 20 and 'color.saturation' not in c['p'] and len(c['masks']) == 3, f'filmlab sync: exit {r.returncode}\n{r.stdout}{r.stderr}')
     call('/api/remove', dict(ids=list(ids.values())))
-    return f'{j["seconds"]} s for 3 frames; exposure {", ".join(f"{v:+.2f}" for v in ev)}'
+    return f'{j["seconds"]} s for 4 frames; exposure {", ".join(f"{v:+.2f}" for v in ev)}'
 
 
 # ---- 11. 交付裁切 (lab/reframe.py): one photo in several shapes, each checked ---------------------------
@@ -1663,7 +1665,7 @@ def reframe_gives_checked_crops_in_every_shape():
             ok(abs(v['px'][0] - c[2] * w) <= 1 and abs(v['px'][1] - c[3] * h) <= 1 and '像素' in v['why'], f'{name} {n}: the size of the export should be said, and that it is small: {v}')
         a = asset(ids[name]); ok(a['edit'] is None and a['crops'] == {n: v['crop'] for n, v in p.items()}, f'the crops are kept beside the edit, which stays as it was: {a["edit"]} {a["crops"]}')
     p = R[str(ids['pair.png'])]['shapes']; ok(p['3:2']['state'] == 'ok' and p['4:5']['state'] == 'none' and '装不下' in p['4:5']['why'] and '4:5' not in asset(ids['pair.png'])['crops'], f'two subjects framed together do not fit a 4:5: {p}')
-    p = R[str(ids['plain.png'])]['shapes']; ok(all(v['state'] == 'ok' and '没有认出主体' in v['why'] for v in p.values()) and p['3:2']['crop'] == [0, 0, 1, 1], f'a frame without a subject is cut from the middle, and says so: {p}')
+    p = R[str(ids['plain.png'])]['shapes']; ok(all(v['state'] == 'ok' and '按画面正中裁' in v['why'] for v in p.values()) and p['3:2']['crop'] == [0, 0, 1, 1], f'a frame without a subject is cut from the middle, and says so: {p}')
     i = ids['small.png']; call('/api/edit', dict(ids=[i], look=dev({'light.contrast': 12}))); e = call('/api/reframe', dict(id=i, use='4:5')); a = asset(i); ok(a['edit']['crop'] == a['crops']['4:5'] and a['edit']['p']['light.contrast'] == 12, f'use: {a["edit"]}')
     call('/api/edit', dict(ids=[i], patch=dict(crop=[0, 0, .68, 1]))); v = call('/api/reframe', dict(id=i, save='mine'))['reframe'][str(i)]['shapes']['mine']
     ok(v['state'] == 'cut' and '切到了主体' in v['why'] and asset(i)['crops']['mine'] == [0, 0, .68, 1], f'a crop kept by hand is checked too, and kept: {v}')

@@ -51,7 +51,7 @@ def plan(a, shapes=SHAPES):
         c, word = auto.crop_for(u, r if r >= 1 or u['w'] >= u['h'] else 1 / r)          # crop_for turns its ratio over for a vertical photo: a tall shape is turned back
         if c is None and '没有裁切' in word: out[name] = dict(state='none', crop=None, px=None, why=word); continue
         out[name] = v = verdict(u, c or [0, 0, 1, 1], angle)
-        if not u['box']: v['why'] = '；'.join(w for w in ('没有认出主体，按画面正中裁', v['why']) if w)
+        if not u['box']: v['why'] = '；'.join(w for w in ('没有可以围着裁的主体（没认出来，或者它占满、出了画面），按画面正中裁，没有查切边', v['why']) if w)
     return out
 
 
