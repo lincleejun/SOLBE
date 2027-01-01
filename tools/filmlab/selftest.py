@@ -1503,6 +1503,8 @@ def oneclick_rules_are_pure():
     ok([A.kind_of(inst(.02, False), None), A.kind_of(None, None), A.kind_of(inst(.3, True), None), A.kind_of(inst(.26, False), dict(coverage=.006, box=[0, 0, 1, 1])), A.kind_of(inst(.3, True), person),
         A.kind_of(inst(.08, False), dict(coverage=.34, box=[0, .1, .65, 1])), A.kind_of(None, person)] == ['animal', 'landscape', 'landscape', 'animal', 'person', 'animal', 'person'],
        'kind_of: a small subject is an animal, none or one that runs off the frame is a landscape, a person is a person matte where the subject is; a "person" somewhere else (an owl day) is not')
+    owl = dict(inst(.3, True), animal=.6); ok([A.kind_of(owl, None), A.kind_of(owl, person), A.kind_of(dict(inst(.3, True), animal=.002), None)] == ['animal', 'animal', 'landscape'],
+       'kind_of: a subject that fills the frame is an animal when the classifier sees one (an owl cut by the lower edge), also where the person matte sees a "person"; a rock is still the scene')
     u = dict(w=6000, h=4000, kind='animal', box=[.36, .48, .49, .77]); inside = lambda c, b: c[0] <= b[0] and c[1] <= b[1] and c[0] + c[2] >= b[2] and c[1] + c[3] >= b[3]
     for r in (16 / 9, 1.5, 1, .8, 4 / 3):
         for v in (u, dict(u, w=4000, h=6000), dict(u, box=[.02, .5, .2, .9]), dict(u, kind='person', box=[.3, .3, .6, .95])):

@@ -77,6 +77,7 @@ RULES = dict(
     size=(.38, .56), min_px=2000,                         # (fit) crop height = 0.38 + 0.56 x the subject's size: within 0.04 on 8 of the 10 accepted animal crops; (v) never under 2000 px
     headroom=.13,                                         # (v) the three accepted people: crop top sits 0.13 of the frame above the person's box
     nr_iso=1600,                                          # (v) every accepted high-ISO animal was denoised first
+    animal_sure=.05,                                      # (fit) see kind_of
     black_subject=12,                                     # (fit) DSC00176, DSC05487, DSC05946 (0 to 7; every other accepted subject is 27 or more): a subject under this L is a black shape; said, not hidden
 )
 
@@ -102,10 +103,13 @@ def kind_of(s, p):
     The person matte alone is not believed: on a day of birds it found "people" in 24 of 150 frames (standing owls, rocks).
     A person is one the subject matte also sees in the same place."""
     def iou(a, b): i = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1])); return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
-    if p and p['coverage'] >= .02 and (not s or iou(p['box'], s['box']) >= .5): return 'person'
+    sure = bool(s) and s.get('animal', 0) >= RULES['animal_sure']          # ponytail: a person with a dog is read as an animal; ask the classifier for "people" too if that ever matters
+    if p and p['coverage'] >= .02 and (not s or iou(p['box'], s['box']) >= .5) and not sure: return 'person'
     if not s: return 'landscape'
     i = next((i for i in s['instances'] if i['index'] in s['chosen']), s['instances'][0])
-    return 'landscape' if i['area'] > .6 or i['touches_edge'] and i['area'] >= .2 else 'animal'       # a "subject" that fills the frame or runs off it is the scene itself
+    # a "subject" that fills the frame or runs off it is the scene itself, unless Vision's classifier sees an animal in it (filmlab-matte's "animal"):
+    # (fit) 0.000 to 0.002 for the three such accepted landscapes (a sequoia, Half Dome, a facade), 0.11 to 0.79 for seven such birds of 2026-12-12 (owls, a gull, grackles)
+    return 'landscape' if (i['area'] > .6 or i['touches_edge'] and i['area'] >= .2) and not sure else 'animal'
 
 
 def stats(jpg, m=None, box=None, crop=None, rect=None):

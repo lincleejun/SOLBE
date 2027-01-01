@@ -15,6 +15,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 func die(_ message: String) -> Never {
     FileHandle.standardError.write(Data(("filmlab-matte: " + message + "\n").utf8))
@@ -209,6 +210,19 @@ var report: [String: Any] = [
 if let o = out {
     report["coverage"] = r4(coverage); report["box"] = box!.map(r4)
     report["output"] = ["width": o.w, "height": o.h, "bits": bits, "path": outPath ?? NSNull(), "rect": window.map(r4)] as [String: Any]
+}
+if kind == "subject", let i = found.instances.first(where: { found.chosen.contains($0.index) }) {
+    // "animal": how sure Vision's image classifier is that an animal is in the frame or in the chosen instance's box (the larger of the two).
+    // A bird that fills the frame and a rock or a tree that does are both one large instance; this tells them apart.
+    report["animal"] = timed("classify") { () -> NSNumber in
+        func animal(_ image: CGImage?) -> Double {
+            guard let image else { return 0 }
+            let r = VNClassifyImageRequest(); try? VNImageRequestHandler(cgImage: image).perform([r])
+            return Double(r.results?.first { $0.identifier == "animal" }?.confidence ?? 0)
+        }
+        let b = i.box, w = Double(w1), h = Double(h1)
+        return r4(max(animal(small.image), animal(small.image.cropping(to: CGRect(x: b[0] * w, y: b[1] * h, width: (b[2] - b[0]) * w, height: (b[3] - b[1]) * h)))))
+    }
 }
 if let c = found.confidence { report["confidence"] = r4(c) }
 for (k, v) in found.extra { report[k] = v }
