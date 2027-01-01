@@ -99,3 +99,21 @@ Every fifteenth ARW of `/Volumes/Media/bird-todo/2026-12-12/` (2,248 files, one 
 - People's crops are not checked for joints (no pose here); the crop keeps the whole person box or, when the person leaves the frame at the bottom, the head and headroom.
 - A flagged photo has no mark on its grid cell and the export dialog does not warn about it; only the report panel and `filmlab auto` say so. `--export` puts them in their own folder.
 - An open page ignores the daemon's events after the daemon is restarted, until the new `rev` passes the old one (seen while testing; not part of this work).
+
+# Round 2 (2026-12-31, second builder)
+
+## Before any change: the fit again
+
+The same rules on the tool as it is after wave 3 (shadows hold detail, `BASE_EV` 0.85, checks against the default develop), `studio/oneclick_fit.py --ratio 16:9 --sweep`, sources the ARW files:
+
+| | n | ΔE one-click | ΔE default develop | mean abs ΔL | default | crop overlap | flagged |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| all | 24 | 7.4 | 9.5 | 3.4 | 5.2 | 0.81 | 5 |
+| 鸟兽 | 10 | 7.4 | 8.5 | 4.4 | 5.0 | 0.74 | 3 |
+| 风光 | 9 | 6.7 | 9.1 | 2.6 | 3.6 | 0.87 | 0 |
+| 人物 | 5 | 8.5 | 12.1 | 2.7 | 8.4 | 0.83 | 2 |
+| natural | 19 | 6.5 | 9.0 | 3.0 | 5.1 | 0.79 | 4 |
+
+Flagged: DSC00176, DSC05487, DSC09857 (black subject), DSC05946 (person in shade), and new: DSC5380 (the subject rule's "太亮" at L 48, a person raised +0.98). The second try fired on 3 (DSC01643, DSC7179, DSC8809), each time "阴影再提、黑色回 0".
+
+Lightness (CIE L) at 5%, 50% and 95% of the frame inside the accepted crop, mean over the 24: accepted final 10.6 / 38.4 / 72.1, Lightroom's neutral frame 13.3 / 40.0 / 68.4, filmlab's default develop 17.0 / 40.2 / 63.6, one-click 14.9 / 39.6 / 65.0. The middle is right; both ends are short. That is what "darker and flatter" is.

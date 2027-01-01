@@ -80,7 +80,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
                                                   float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
             if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
-                return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every'))))
+                return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every')), q.get('second') != '0'))
             if u.path == '/api/spots':             # candidates for 去脏点 on one photo: id=, region=l,t,r,b (lab/spots.py)
                 a = asset(q['id']); return self.send(200, spots.find(a, json.loads(a['edit'] or 'null'), [float(v) for v in q['region'].split(',')] if q.get('region') else None))
             if u.path == '/api/spots/sheet': return self.send(200, spots.sheet(q['k']), 'image/jpeg')
@@ -117,7 +117,7 @@ class H(BaseHTTPRequestHandler):
                         project = c.execute('INSERT INTO project(name, created) VALUES(?,?)', ((Path(paths[0]) if Path(paths[0]).is_dir() else Path(paths[0]).parent).name or '照片', time.time())).lastrowid
                         c.commit(); kv('project', project)
                     extra['imported'], extra['found'] = import_(project, paths, b.get('recursive', True))
-                    if Path(paths[0]).is_dir(): kv('lastdir', str(Path(paths[0]).parent))
+                    kv('lastdir', str(Path(paths[0]).parent))              # the next import opens beside this one: the shoot's sibling folders, or the folder the files were picked in
                     cull.start()
             elif p == '/api/remove': c.executemany('DELETE FROM asset WHERE id=?', [(i,) for i in ids_of(b)]); c.commit()
             elif p == '/api/edit':                  # k: the key the client knew the photo by; when its source has changed since, the look is in the other frame

@@ -447,6 +447,20 @@ def export_long_edge_and_border():
 
 
 @check
+def export_with_a_photo_that_is_gone():
+    d = T.dir / 'export-gone'; d.mkdir(); out = T.dir / 'out-gone'
+    for n in ('stay.png', 'leave.png'): write_png(d / n, 30, 20, bytes([110]) * (30 * 20 * 3))
+    s = call('/api/import', dict(paths=[str(d)])); stay, leave = (next(x['id'] for x in s['assets'] if x['name'] == n) for n in ('stay.png', 'leave.png'))
+    try:
+        (d / 'leave.png').rename(d / 'moved.bak')
+        call('/api/export', dict(ids=[leave, stay, 987654], out=str(out), format='png', long_edge=0, border=0, p3=False)); j = job('export', 30)
+        ok(j and (j['total'], j['done'], len(j['files'])) == (3, 3, 1) and len(j['failed']) == 2, f'a missing file and a photo that is no longer in the project should each fail alone and the job end: {j}')
+        ok(any('找不到文件' in f for f in j['failed']) and any('没有这张照片' in f for f in j['failed']), f'the failures should say what is missing: {j["failed"]}')
+        call('/api/export', dict(ids=[stay], out=str(out), format='png', long_edge=0, border=0, p3=False)); ok(not job('export', 30)['failed'], 'the next export should start: the job must not be left running')
+    finally: call('/api/remove', dict(ids=[stay, leave]))
+
+
+@check
 def export_names_say_which_file():
     a = T.ids['chart.png']; d = T.dir / 'twins'; d.mkdir(); out = T.dir / 'out-names'            # chart.png has no look by now
     def names(ids):
@@ -1506,9 +1520,11 @@ def oneclick_rules_are_pure():
     third = [.4, .2, .5, .36]; c0, _ = A.crop_for(u, 16 / 9); c, _ = A.crop_for(dict(u, all=[u['box'], third]), 16 / 9)
     ok(c0[1] > third[1] and inside(c, third) and inside(c, u['box']), f'another subject on the edge of the crop comes in whole: {c0} -> {c}')
     # exposure: only a dim frame is raised, a landscape is left, white feathers are pulled under the top; never chased by the subject
-    t = lambda kind, s, ev=0, **k: A.target(dict(kind=kind, **k), s, ev)
-    ok(t('animal', dict(p95=30, sub=5)) > .5 and t('animal', dict(p95=60, sub=5)) == 0 and t('landscape', dict(p95=20)) == 0 and t('person', dict(p95=50)) > .5, 'target: a dim frame goes up, a dark subject in a bright frame does not move the exposure')
-    ok(t('animal', dict(p95=30), ev=1.5) == 0 and t('animal', dict(p95=95, sub95=99), white=True) < 0, 'target: the exposure stops at its limit; white feathers come down')
+    t = lambda kind, s, ev=0, **k: A.target(dict(kind=kind, n={'med': 30, **s}, **k), {'med': 30, **s}, ev)        # n: the photo as it came, s: as it is now
+    ok(t('animal', dict(p95=30, sub=5)) > .5 and t('animal', dict(p95=70, sub=5)) == 0 and t('landscape', dict(p95=20)) == 0 and t('person', dict(p95=50)) > .5, 'target: a dim frame goes up, a dark subject in a bright frame does not move the exposure')
+    ok(t('animal', dict(p95=30), ev=1.8) == 0 and t('animal', dict(p95=95, sub95=99), white=True) < 0, 'target: the exposure stops at its limit; white feathers come down')
+    ok(0 < t('animal', dict(p95=60, sub=5)) <= .4, 'target: a bright end that fell short comes up, by at most 0.4 stops')
+    ok(t('animal', dict(med=60, p95=80, sub=50, out=55)) < 0 and t('animal', dict(med=60, p95=80, sub=20, out=60)) == 0, 'target: a bright frame comes down, but not when the subject is darker than what surrounds it')
     L = dict(p={'light.highlights': -10, 'light.whites': 10, 'vignette.amount': -8}, masks=[dict(name='主体', adjust=dict(exposure=.25, shadows=14)), dict(name='四周收光', adjust=dict(exposure=-.3))])
     did = A.second_try(L, [('white', 'warn', '', ''), ('light', 'bad', '', ''), ('cutout', 'warn', '', '')])
     ok(did and L['p']['light.highlights'] == -40 and L['p']['light.whites'] == 0 and [m['name'] for m in L['masks']] == ['主体'] and L['masks'][0]['adjust']['exposure'] < .25 and 'vignette.amount' not in L['p'],
@@ -1539,7 +1555,7 @@ def oneclick_batch():
     b = asset(ids['bird.png'])['edit']; box = plan['u']['box']; want = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
     ok(plan['u']['kind'] == 'animal' and all(abs(p - q) < .04 for p, q in zip(box, want)), f'the disc is at {want}, understood as {plan["u"]}')
     ok(b['v'] == 2 and b['film'] is None and b['p']['light.shadows'] == 14 and b['p']['curve.master'], f'the accepted base is not in the edit: {b}')
-    m = {x.get('name'): x for x in b['masks']}; ok(m['主体']['kind'] == 'object' and Path(m['主体']['matte']).is_file() and str(T.dir / 'home') in m['主体']['matte'] and m['四周收光']['invert'] and m['四周收光']['adjust']['exposure'] < 0, f'masks: {b["masks"]}')
+    m = {x.get('name'): x for x in b['masks']}; ok(m['主体']['kind'] == 'subject' and m['四周收光']['invert'] and m['四周收光']['adjust']['exposure'] < 0, f'masks: {b["masks"]}')
     c = b['crop']; ok(abs(c[2] * w / (c[3] * h) - 16 / 9) < .02 and c[0] <= box[0] and c[1] <= box[1] and c[0] + c[2] >= box[2] and c[1] + c[3] >= box[3], f'the crop {c} is not 16:9 round the subject {box}')
     mine, plain = shot(ids['bird.png'], b), shot(ids['bird.png'], dev()); ok(apart(mine, plain) > .004, 'the one-click edit renders like the default develop')
     corner, mid = (lambda p: mean(p.crop(4, 4, 30, 20).luma())), (lambda p: mean(p.crop(int(cx / w * p.w) - 8, int(cy / h * p.h) - 8, 16, 16).luma()))

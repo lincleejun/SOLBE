@@ -40,6 +40,7 @@ async function go(path) {
     $('#bList').append(b) })
   if (!$('#bList').children.length) $('#bList').append(el('p', { className: 'dim', style: 'padding:12px;margin:0', textContent: '这里是空的。' }))
   bFolder = (d.photos ? `这个文件夹里直接有 ${d.photos} 张照片` : '这个文件夹里没有直接放照片') + (d.dirs.length ? `，另有 ${d.dirs.length} 个子文件夹。` : '。') + (d.photos ? '点照片可以只选其中几张。' : '')
+  $('#recursive').checked = !d.photos && d.dirs.length > 0          // subfolders only where the folder has no photos of its own: a parent of dated shoots is 20,000 frames
   bLabel()
   $('#bList').scrollTop = 0
 }

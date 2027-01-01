@@ -6,7 +6,7 @@ Nothing is generated or added: each spot is rebuilt by LightCraft from the pixel
 no source, so the same recipe gives the same picture at preview and export size). The list is the photo's record of what was
 removed; an export for a competition reads it (lab/entry.py).
 
-Finding (find): candidates only, the photographer unticks stars, distant birds and texture. On the photo's default develop at full
+Finding (find): candidates only, the photographer unticks stars, distant birds and texture. On the photo as it is edited, at full
 size (the engine's frame; an insect is one or two pixels there and gone at 2000 px), as the owner's earlier pipeline did it
 (fineart-retouch decisions 22 and 26): a difference of two blurs at two scales, small dots and soft dust, kept where it stands
 well clear of the noise and texture round it, inside the sky when filmlab-matte is sure of one, or inside a region given."""
@@ -93,10 +93,12 @@ def detect(grey, where=None, framed=False, most=MOST):
 def find(a, L=None, region=None):
     """candidates on one photo (an asset): {spots: [{x, y, r, kind, depth}], where: sky | region | all, sheet, tile, cols, say}. Those the
     look's crop leaves out are dropped. region = [l, t, r, b] in the shown frame. Cached like the checks."""
-    from .looks import reference, trim_of
-    try: import numpy as np; from PIL import Image
+    from .looks import preview, reference, trim_of
+    try: import numpy as np; from PIL import Image, ImageFilter
     except ImportError: raise ValueError('找脏点用不了：需要 numpy 和 Pillow（pip3 install numpy pillow）')
-    pic = reference(a, None, 'full'); c = (L or {}).get('crop'); angle = ((L or {}).get('p') or {}).get('finish.angle') or 0
+    c = (L or {}).get('crop'); angle = ((L or {}).get('p') or {}).get('finish.angle') or 0
+    # the picture as it is edited (a dehazed sky shows dust the default develop hides), but whole, upright and with its spots still in it: the frame the spots live in
+    pic = preview(a, {**{k: v for k, v in L.items() if k not in ('crop', 'spots')}, 'p': {k: v for k, v in L['p'].items() if k != 'finish.angle'}}, 'full') if L and L.get('v') == 2 else reference(a, None, 'full')
     f = CACHE / 'spots' / (hashlib.sha1(f'{VERSION}|{pic.name}|{region}|{c}|{angle}'.encode()).hexdigest()[:20] + '.json')
     if f.exists(): return json.loads(f.read_text())
     Image.MAX_IMAGE_PIXELS = None; im = Image.open(pic).convert('RGB'); W, H = im.size; grey = np.asarray(im.convert('L'), np.float32); where = None; kind = 'all'
@@ -117,7 +119,8 @@ def find(a, L=None, region=None):
     sheet = Image.new('RGB', (COLS * TILE, max(-(-len(S) // COLS), 1) * TILE))
     for n, s in enumerate(S):
         z = max(round(3 * s['r'] * max(W, H)), TILE // 4); x, y = round(s['x'] * W), round(s['y'] * H)
-        q = np.asarray(im.crop((x - z, y - z, x + z, y + z)).resize((TILE, TILE), Image.BILINEAR), np.float32); q = np.clip((q - np.median(q, (0, 1))) * min(max(40 / abs(s['depth']), 3), 30) + np.median(q, (0, 1)), 0, 255)
+        t = im.crop((x - z, y - z, x + z, y + z)).resize((TILE, TILE), Image.BILINEAR); q = np.asarray(t, np.float32)
+        q = np.clip((q - np.asarray(t.filter(ImageFilter.GaussianBlur(TILE / 4)), np.float32)) * min(max(40 / abs(s['depth']), 3), 30) + np.median(q, (0, 1)), 0, 255)       # the sky's own gradient taken out
         sheet.paste(Image.fromarray(q.astype('uint8')), (n % COLS * TILE, n // COLS * TILE))
     f.parent.mkdir(parents=True, exist_ok=True); sheet.save(f.with_suffix('.jpg'), quality=88)
     words = dict(sky='在天空里找的', region='在框出的区域里找的', all='没有认出干净的天空，是在整幅画面的平滑处找的，误报会多一些')[kind]
