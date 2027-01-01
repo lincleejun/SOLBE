@@ -1437,10 +1437,28 @@ def cull_bursts_scores_and_proposals():
     ok(all(x['flag'] == 0 for x in call('/api/state')['assets']), 'filmlab cull --propose flagged something')
     r = cli('cull', '--apply-proposals', '--reject-rest'); flags = {x['name']: x['flag'] for x in call('/api/state')['assets']}
     ok(r.returncode == 0 and sum(v == 1 for v in flags.values()) == 4 and sum(v == -1 for v in flags.values()) == 6 and flags['a2.jpg'] == 1, f'--apply-proposals --reject-rest: {flags} {r.stderr}')
-    r = cli('bursts'); ok(r.returncode == 0 and r.stdout.count('\n') == 4 and '最清晰 a2.jpg' in r.stdout and '留 1' in r.stdout, f'filmlab bursts: {r.stdout}{r.stderr}')
+    r = cli('bursts'); ok(r.returncode == 0 and r.stdout.count('\n') == 4 and '建议 a2.jpg' in r.stdout and '留 1' in r.stdout, f'filmlab bursts: {r.stdout}{r.stderr}')
     ok(any(e['path'].startswith('/api/bursts') for e in call('/api/describe')['endpoints']), '/api/bursts is not described')
     call('/api/project', dict(id=T.project))
     return f'a2 {F["a2.jpg"]["rel"]}, a1 {F["a1.jpg"]["rel"]}, a4 {F["a4.jpg"]["rel"]}'
+
+
+@check
+def cull_ranks_head_and_focus_marks_soft_bursts_and_groups():
+    sys.path.insert(0, str(HERE)); from lab import cull                       # bursts() on made-up records: no picture is read
+    box = [.4, .4, .6, .6]; fr = lambda t, **k: dict(t=t, box=box, af=[.5, .5], c=[.5, .5], **k)
+    D = [fr(0, score=20, sa=20, pk=.4, crisp=.5), fr(.1, score=18, sa=18, pk=.9, crisp=.5), fr(.2, score=19, sa=9, pk=.88, crisp=.5),      # the sharpest looks away; the third is soft where the camera focused
+         fr(10, score=9, crisp=.2), fr(10.1, score=12, crisp=.25),                                                                       # a record of the older pass: no sa, no pk; nothing crisp
+         dict(fr(20, score=10, crisp=.5), box=[0, 0, .2, .2])]                                                                           # the subject is elsewhere
+    rows = [dict(id=k, name=f'f{k}', flag=0, sig=None, data=json.dumps(d)) for k, d in enumerate(D)]; db = cull.db; cull.db = lambda: type('DB', (), dict(execute=lambda self, *a: rows))()
+    try: B = cull.bursts(1, 2)
+    finally: cull.db = db
+    ok([b['ids'] for b in B] == [[0, 1, 2], [3, 4], [5]], f'bursts: {[b["ids"] for b in B]}')
+    ok(B[0]['best'] == [1, 2, 0], f'the frame with the head showing and the focus on it is not the proposal: {B[0]["best"]}')
+    ok(B[0]['frames'][0]['rel'] == 1 and not any(f['flags'] for f in B[0]['frames']), 'the pose must not change the sharpness bar or flag a frame soft')
+    ok(B[1]['best'] == [4, 3], f'records without the new measures are not ordered by their score: {B[1]["best"]}')
+    ok([b['soft'] for b in B] == [False, True, False], f'soft throughout: {[b["soft"] for b in B]}')
+    ok([b['group'] for b in B] == [1, 1, 2], f'groups: {[b["group"] for b in B]}')
 
 
 @check

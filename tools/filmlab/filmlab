@@ -365,8 +365,8 @@ def main():
         clock = lambda t: time.strftime('%H:%M:%S', time.localtime(t)); words = dict(none='没找到主体', cut='主体切边', soft='偏虚')
         for b in r['bursts']:
             best = next(f for f in b['frames'] if f['id'] == b['best'][0]); name = b['names'][b['ids'].index(best['id'])]
-            print(f"{b['n']:>4}  {clock(b['t0'])}  {b['t1'] - b['t0']:5.1f}s  {b['count']:>3} 张  " + (f"最清晰 {name}" if b['scored'] else f"还没评分 {name}")
-                  + ''.join(' ' + words[k] for k in best['flags']) + (f"  留 {b['kept']}" if b['kept'] else '') + (f"  汰 {b['rejected']}" if b['rejected'] else ''))
+            print(f"{b['n']:>4}  {clock(b['t0'])}  {b['t1'] - b['t0']:5.1f}s  {b['count']:>3} 张  " + (f"建议 {name}" if b['scored'] else f"还没评分 {name}")
+                  + ''.join(' ' + words[k] for k in best['flags']) + ('  整组偏虚' if b['soft'] else '') + f"  同姿态组 {b['group']}"  + (f"  留 {b['kept']}" if b['kept'] else '') + (f"  汰 {b['rejected']}" if b['rejected'] else ''))
         c = r['counts']; print(f"{c['photos']} 张，{c['bursts']} 组连拍；留用 {c['kept']}，淘汰 {c['rejected']}，未定 {c['undecided']}；还没定的连拍 {c['bursts_undecided']} 组", file=sys.stderr)
     elif cmd == 'cull':
         keep = int(opt(rest, '--keep', 1)); rr = opt(rest, '--reject-rest', flag=True); wait('cull', as_json)

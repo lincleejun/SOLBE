@@ -25,7 +25,7 @@ export function scoreBar(a) {
   const c = a.cull, b = burstOf(a.id); if (!c || c.rel == null || !b || !b.scored) return null
   const best = b.best[0] === a.id, bar = el('div', { className: 'score' + (best ? ' best' : '') + (c.flags.length ? ' weak' : ''), title: `清晰度：本组最好的 ${Math.round(c.rel * 100)}%` + (best ? '（建议留这张）' : '') }, el('i'))
   bar.firstChild.style.width = Math.max(c.rel * 100, 3) + '%'
-  bar.append(el('span', { textContent: [best && '最清晰', ...c.flags.map(f => WORDS[f])].filter(Boolean).join(' · ') }))
+  bar.append(el('span', { textContent: [best && '建议', ...c.flags.map(f => WORDS[f])].filter(Boolean).join(' · ') }))
   return bar
 }
 
@@ -35,7 +35,8 @@ export function drawBursts(list, g) {
   for (const b of B) {
     const ids = b.ids.filter(i => on.has(i)); if (!ids.length) continue
     const f = flags(b), k = f.filter(v => v === 1).length, x = f.filter(v => v === -1).length
-    const info = `${clock(b.t0)} · ${(b.t1 - b.t0).toFixed(1)} 秒 · ${b.ids.length} 张` + (k ? ` · 留 ${k}` : '') + (x ? ` · 汰 ${x}` : '')
+    const twin = B.some(o => o !== b && o.group === b.group)        // neighbouring bursts of the same subject in the same pose share a group
+    const info = `${clock(b.t0)} · ${(b.t1 - b.t0).toFixed(1)} 秒 · ${b.ids.length} 张` + (k ? ` · 留 ${k}` : '') + (x ? ` · 汰 ${x}` : '') + (b.soft ? ' · 整组偏虚' : '') + (twin ? ` · 同姿态组 ${b.group}` : '')
     if (!S.open.has(b.n) && !b.ids.includes(S.cur)) {                 // a stack: the burst by its best frame
       const a = assetOf(face(b, ids)), c = cell(a, list); c.classList.add('stack'); c.classList.toggle('done', decided(b))
       c.querySelector('.meta').replaceChildren(el('span', { className: 'name', textContent: `${b.n} · ${info}` }))
