@@ -125,7 +125,7 @@ def remap(edit, m, back=False):
     """the edit (JSON text) with its crop and its masks' places moved from the original's frame to the DNG's
     trimmed frame, or back, so they frame the same picture area. A crop that reaches past the other frame is cut at its edge."""
     L = json.loads(edit or 'null')
-    if not L or not (L.get('crop') or L.get('masks')): return edit
+    if not L or not (L.get('crop') or L.get('masks') or L.get('spots')): return edit
     (W0, H0), (W1, H1) = m['size0'], m['size1']; sx, tx, sy, ty = m['map']
     if back: sx, tx, sy, ty, W0, H0, W1, H1 = 1 / sx, -tx / sx, 1 / sy, -ty / sy, W1, H1, W0, H0
     c = L.get('crop')
@@ -139,6 +139,7 @@ def remap(edit, m, back=False):
         if x1 - x0 < .02 or y1 - y0 < .02 or (x0, y0, x1, y1) == (0, 0, 1, 1): L.pop('crop')
         else: L['crop'] = [round(v, 5) for v in (x0, y0, x1 - x0, y1 - y0)]
     pt = lambda p, n=4: [round((sx * p[0] * W0 + tx) / W1, n), round((sy * p[1] * H0 + ty) / H1, n)]
+    if L.get('spots'): L['spots'] = [pt(s, 5) + [round(s[2] * sx * max(W0, H0) / max(W1, H1), 5)] for s in L['spots']]          # removed spots: the centre moves, the radius is a share of the long edge
     for k in L.get('masks') or []:
         if k['kind'] == 'linear': k.update(start=pt(k['start']), end=pt(k['end']))
         elif k['kind'] == 'radial': k.update(center=pt(k['center']), rx=round(k['rx'] * sx * W0 / W1, 4), ry=round(k['ry'] * sy * H0 / H1, 4))

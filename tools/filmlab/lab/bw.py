@@ -36,7 +36,7 @@ RULES = dict(
     limit=60,                                   # a band is never pushed further: past it skies band and noise shows (mine)
     strong=30, weak=10,                         # the hint: lightness gap subject to ground in the grey render. Not fitted: see the module's first lines
 )
-NAMES = dict(bw='黑白', high='黑白 高调', low='黑白 低调')
+NAMES = dict(bw=auto.ALSO['bw'], high='黑白 高调', low='黑白 低调')          # 黑白 is also what 一键出图 calls the version it offers: one name, one version, the later one replaces
 ZH = {c: zh for c, zh, _ in COLOURS}
 
 
@@ -120,12 +120,12 @@ def hint(g):
 
 def plan(a, rank=False):
     """the set for one photo, nothing saved: {hint, say, gap: [before the mix, after], mix, looks: {黑白, 黑白 高调, 黑白 低调}, lacks: {name: words}}.
-    The photo's own crop, straighten, white balance and (but for 高调) exposure stay. rank: only the hint, from the unmixed grey render (two small renders)."""
+    The photo's own crop, removed spots, straighten, white balance and (but for 高调) exposure stay. rank: only the hint, from the unmixed grey render (two small renders)."""
     R = RULES; u = auto.understand(a); E = json.loads(a['edit'] or 'null') or {}; kind = u['kind']
     own = {k: v for k, v in (E.get('p') or {}).items() if k in (ANGLE, 'light.exposure') or k.startswith('wb.')}          # the exposure of the edit is a judgement about the frame, not its colour: 黑白 and 低调 keep it, 高调 sets its own
     def look(adj, **p):
         m = [dict(kind='object', matte=u['matte'], rect=u['rect'], name='主体', adjust=adj) if u['moved'] else dict(kind='person' if kind == 'person' else 'subject', name='主体', adjust=adj)] if adj and u['matte'] else []
-        return dict(v=2, film=None, p={**own, **R['p'], **p}, masks=m, **({'crop': E['crop']} if E.get('crop') else {}))
+        return dict(v=2, film=None, p={**own, **R['p'], **p}, masks=m, **{k: E[k] for k in ('crop', 'spots') if E.get(k)})          # what was removed from the photo stays removed
     B = look(R['subject'])
     if rank: s = measure(a, B, u); g = round(s['sub'] - s['out'], 1) if 'sub' in s else None; h, say = hint(g); return dict(hint=h, say=say, gap=[g, g], mix={}, looks={}, lacks={})
     m, g0, g1 = mix(a, B, u); mixed = {f'bw_mix.{b}': v for b, v in m.items()}; h, say = hint(g1); looks, lacks = {}, {}
@@ -152,7 +152,7 @@ def run(ids, use=None, rank=False):
     The report lists the frames with the strongest shapes first."""
     ids = list(dict.fromkeys(int(i) for i in ids)); t0 = time.time(); project = asset(ids[0])['project_id']
     job = JOB['auto'] = dict(title='黑白', total=len(ids), done=0, running=True, items=[], look=0, failed=0, calls=0, seconds=0, say='')
-    lock = threading.Lock(); kept = {}
+    lock = threading.Lock(); kept = {}; kept_by_me = []
     def one(i):
         a = asset(i); item = dict(id=i, name=a['name'], why=[], gap=-1)
         try:
@@ -163,7 +163,7 @@ def run(ids, use=None, rank=False):
             if r['hint'] == 'weak': item['why'].append(r['say'])
             item['why'] += [f'{n}：{w}' for n, w in r['lacks'].items()]
             if not rank:
-                keep(i, r['looks']); say.append('存了 3 个版本：' + '、'.join(r['looks']))
+                keep(i, r['looks']); kept_by_me.append(str(i)); say.append('存了 3 个版本：' + '、'.join(r['looks']))
                 if use:
                     prev = json.loads(a['edit'] or 'null'); set_edit([i], look=r['looks'][use]); say.append(f'现在用的是 {use}')
                     kept[str(i)] = dict(item, line=' · '.join(say), prev=prev, look=json.loads(asset(i)['edit']), path=a['orig'], at=time.time())
@@ -172,7 +172,10 @@ def run(ids, use=None, rank=False):
         with lock: job['items'].append(item); job['done'] += 1; job['look'] += item['state'] == 'look'; job['failed'] += item['state'] == 'failed'; job['seconds'] = round(time.time() - t0, 1)
         bump()
     with ThreadPoolExecutor(2) as pool: list(pool.map(one, ids))          # two photos at a time: each one already renders sixteen trials at once
-    if kept: kv(f'auto:{project}', {**(kv(f'auto:{project}') or {}), **kept})
+    rep = kv(f'auto:{project}') or {}
+    for i in kept_by_me:                                 # a 黑白 that 一键出图 had offered is now this one: its undo must leave it
+        if rep.get(i, {}).get('also'): rep[i]['also'] = [n for n in rep[i]['also'] if n not in NAMES.values()]
+    kv(f'auto:{project}', {**rep, **kept})
     job['items'].sort(key=lambda x: (x['state'] != 'failed', -x['gap'], x['name'])); n = len(ids); strong = sum(x.get('hint') == 'strong' for x in job['items'])
     job['say'] = (f'{n} 张：{strong} 张形状立得住，{job["look"]} 张主体和背景的明暗几乎一样' + (f'，{job["failed"]} 张没做成' if job['failed'] else '') + '；立得住的排在前面。'
                   + ('只看了适不适合，什么都没存。' if rank else '每张存了 黑白、黑白 高调、黑白 低调 三个版本，在修图的“风格”里切换' + (f'；现在用的是 {use}，可以全部撤销。' if use else '；现在的效果没有动。')) + f'用时 {job["seconds"]:.0f} 秒。')

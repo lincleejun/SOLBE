@@ -40,7 +40,7 @@ def db():
             CREATE TABLE IF NOT EXISTS cull(asset_id INTEGER PRIMARY KEY, src TEXT, data TEXT, sig BLOB);''')
         # dxo: a library from before the denoise job. versions: looks kept for a photo, [{name, look}]: snapshots beside the edit, which stays the one that is shown, checked and exported
         # crops: named crops for delivery (lab/reframe.py), {name: [x, y, w, h]}: geometry kept beside the edit, so they follow whatever the edit becomes
-        for col in ('dxo', 'versions', 'crops'):
+        for col in ('dxo', 'versions', 'note', 'crops'):          # note: the title and note typed for a photo, {title, note} (lab/page.py)
             if not any(r['name'] == col for r in c.execute('PRAGMA table_info(asset)')):
                 try: c.execute(f'ALTER TABLE asset ADD COLUMN {col} TEXT'); c.commit()
                 except sqlite3.OperationalError: pass                                             # another thread got there first
@@ -79,7 +79,7 @@ def crops_moved(crops, edit, fn):
 
 def row(r): return dict(id=r['id'], name=r['name'], path=dict(r).get('orig') or r['path'], meta=json.loads(r['meta'] or '{}'), rating=r['rating'], flag=r['flag'],
                         edit=json.loads(r['edit']) if r['edit'] else None, versions=json.loads(r['versions'] or '[]'), crops=json.loads(r['crops'] or '{}'), ai=json.loads(r['ai']) if r['ai'] else None,
-                        raw=Path(dict(r).get('orig') or r['path']).suffix.lower() in RAW,
+                        raw=Path(dict(r).get('orig') or r['path']).suffix.lower() in RAW, **json.loads(dict(r).get('note') or '{}'),
                         # goes into image URLs: row ids are reused after a removal, and browsers cache images by URL
                         key=hashlib.sha1(f"{dict(r).get('orig') or r['path']}|{r['added']}".encode()).hexdigest()[:10])
 

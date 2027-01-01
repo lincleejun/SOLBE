@@ -21,8 +21,8 @@ const aim = () => $('#stage').classList.toggle('aim', !!mode)
 
 // a point of the picture on screen as a point of the uncropped, unstraightened photo, which is where recipes live
 // (the other direction is turned() in lab/masks.py)
-function at(e) {
-  const r = $('#frame').getBoundingClientRect(), c = S.L.crop || [0, 0, 1, 1], X = c[0] + (e.clientX - r.left) / r.width * c[2], Y = c[1] + (e.clientY - r.top) / r.height * c[3], a = angleOf(S.L)
+export function at(e) {
+  const r = $('#frame').getBoundingClientRect(), c = S.L && S.L.crop || [0, 0, 1, 1], X = c[0] + (e.clientX - r.left) / r.width * c[2], Y = c[1] + (e.clientY - r.top) / r.height * c[3], a = angleOf(S.L)
   if (!a) return [X, Y]
   const t = -a * Math.PI / 180, ar = V.ar, z = Math.cos(Math.abs(t)) + Math.sin(Math.abs(t)) * Math.max(ar, 1 / ar), qx = (X - .5) * ar / z, qy = (Y - .5) / z
   return [(qx * Math.cos(t) + qy * Math.sin(t)) / ar + .5, -qx * Math.sin(t) + qy * Math.cos(t) + .5]

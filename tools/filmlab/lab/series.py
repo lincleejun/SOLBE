@@ -49,12 +49,13 @@ def place(m, br, bt):
 
 
 def carried(R, T, only, br, bt):
-    """the reference look R on a frame whose own edit is T: R's values (all of them, or the groups in `only`), T's crop and angle"""
+    """the reference look R on a frame whose own edit is T: R's values (all of them, or the groups in `only`), T's crop, angle and removed spots"""
     T = T or dict(v=2, film=None, p={}); take = lambda g: only is None or g in only
     p = {k: v for k, v in T['p'].items() if k == ANGLE or not take(GROUP.get(k))} | {k: v for k, v in R['p'].items() if k != ANGLE and take(GROUP.get(k))}
     q = dict(v=2, **{k: v for k, v in (R if take('胶片') else T).items() if k in STOCK}, p=p)
     q['masks'] = [m for m in (place(m, br, bt) for m in R.get('masks', [])) if m] if take('蒙版') else T.get('masks')
-    if T.get('crop'): q['crop'] = T['crop']
+    for k in ('crop', 'spots'):                 # what was removed from a photo is that photo's: the reference's spots stay behind, the frame's own stay
+        if T.get(k): q[k] = T[k]
     return look_of(q)
 
 

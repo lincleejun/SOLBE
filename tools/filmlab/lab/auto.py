@@ -16,7 +16,7 @@ from pathlib import Path
 from .check import check, lab
 from .export import export
 from . import dxo
-from .looks import look_of, preview, set_edit, trim_of
+from .looks import look_of, preview, set_edit, trim_of, version
 from .masks import SURE, raw_matte, shown_box
 from .schema import BUILTINS
 from .store import CACHE, JOB, asset, bump, db, kv
@@ -52,7 +52,7 @@ RULES = dict(
     dark=dict(subject=dict(exposure=.25, shadows=14, texture=15)),                      # (r) bird-busy, (v) DSC9128: a subject darker than what surrounds it
     # (r) bird-busy "主体周围有比它更亮或更鲜艳的东西", (v) DSC9128: greens and yellows held back, the background quieter. (fit, one photo) what surrounds the
     # subject is colourful (chroma over 20) and uneven (10% to 90% of its lightness over 40 apart): the night heron in the willow is 22.6 / 53.6, the next of the accepted ten 18.3 / 1.7
-    busy=dict(at=(20, 40), p=hsl(green=(-8, -40, -18), yellow=(-6, -25, -10)), background=dict(exposure=-.12, saturation=-18, clarity=-12)),
+    busy=dict(at=(20, 40, 15), p=hsl(green=(-8, -40, -18), yellow=(-6, -25, -10)), background=dict(exposure=-.12, saturation=-18, clarity=-12)),
     backlit=dict(subject=dict(exposure=1.2, shadows=60, texture=18, clarity=8, highlights=-30)),      # (r) bird-backlit "提亮主要靠主体的阴影": a black shape, only on a denoised source; (d 30) the checks stop a lift that shows
     white=dict(p={'light.whites': 4, 'curve.master': C(0, 0, 52, 42, 126, 122, 202, 208, 255, 251)},                                       # (r) bird-white
                subject=dict(shadows=4, texture=16, clarity=5, highlights=-10), surround=0),
@@ -75,8 +75,18 @@ RULES = dict(
     dark_gap=12,                                          # (fit) a subject this many L under its surroundings gets the stronger mask
     radial=(.66, .90, 3),                                 # (v) 四周收光: an ellipse of this share of the frame, or 3x the subject, centred on it
     size=(.38, .56), min_px=2000,                         # (fit) crop height = 0.38 + 0.56 x the subject's size: within 0.04 on 8 of the 10 accepted animal crops; (v) never under 2000 px
+    even=(10, .40),                                       # (fit) ... but on open water or an empty sky (spread() under 10) the subject fills 0.40 of the crop: accepted 0.27 for the puffin where the rule above says 0.44, 0.37 for the pair of ibis (0.46);
+                                                          # the hummingbird with its arc of drops (19) and the bird on a twig (36) keep the rule above. It only bites under a size of 0.2: of 81 unseen frames 3 come closer, by 0.02 to 0.05
+    # another direction, kept as a second version and never instead of the natural one. Black and white (p 9: "完整的黑、灰、白"; not chosen: flat grey, too dark, colour is the point):
+    # a landscape whose colour carries little (mean chroma under 10), with a full range (2% to 98% of its lightness 60 apart) that is not mostly dark (under 40% below L 15).
+    # (fit) fast-24c: offered on two of nine landscapes, the two accepted as black and white (DSC06277 8.8 / 73 / 27%, R0010329 3.3 / 66 / 4%). scale-93, 22 landscapes the rule
+    # never saw: offered on all three accepted as black and white (DSC03615, DSC05463, R0010329) and on four accepted in colour (DSC05123, DSC04065, _DSC7047, and R0010020,
+    # whose final is golden). So it finds the ones he took and is right about half the time: an offer. A limit of 9 would drop three of the four at 16:9 but loses
+    # DSC03615 and DSC06277 at 3:2 (the number moves by 0.5 with the crop), so it stays 10. DSC06277 was accepted natural in one batch and black and white in the other.
+    bw=dict(at=(10, 60, 40), p={'treatment': 'bw', 'light.contrast': 22, 'light.whites': 24, 'light.blacks': -22, 'effects.clarity': 8, 'curve.master': C(0, 0, 50, 32, 122, 118, 198, 220, 255, 255)}),     # (r) bw-shape
     headroom=.13,                                         # (v) the three accepted people: crop top sits 0.13 of the frame above the person's box
     nr_iso=1600,                                          # (v) every accepted high-ISO animal was denoised first
+    animal_sure=.05,                                      # (fit) see kind_of
     black_subject=12,                                     # (fit) DSC00176, DSC05487, DSC05946 (0 to 7; every other accepted subject is 27 or more): a subject under this L is a black shape; said, not hidden
 )
 
@@ -102,10 +112,13 @@ def kind_of(s, p):
     The person matte alone is not believed: on a day of birds it found "people" in 24 of 150 frames (standing owls, rocks).
     A person is one the subject matte also sees in the same place."""
     def iou(a, b): i = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1])); return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
-    if p and p['coverage'] >= .02 and (not s or iou(p['box'], s['box']) >= .5): return 'person'
+    sure = bool(s) and s.get('animal', 0) >= RULES['animal_sure']          # ponytail: a person with a dog is read as an animal; ask the classifier for "people" too if that ever matters
+    if p and p['coverage'] >= .02 and (not s or iou(p['box'], s['box']) >= .5) and not sure: return 'person'
     if not s: return 'landscape'
     i = next((i for i in s['instances'] if i['index'] in s['chosen']), s['instances'][0])
-    return 'landscape' if i['area'] > .6 or i['touches_edge'] and i['area'] >= .2 else 'animal'       # a "subject" that fills the frame or runs off it is the scene itself
+    # a "subject" that fills the frame or runs off it is the scene itself, unless Vision's classifier sees an animal in it (filmlab-matte's "animal"):
+    # (fit) 0.000 to 0.002 for the three such accepted landscapes (a sequoia, Half Dome, a facade), 0.11 to 0.79 for seven such birds of 2026-12-12 (owls, a gull, grackles)
+    return 'landscape' if (i['area'] > .6 or i['touches_edge'] and i['area'] >= .2) and not sure else 'animal'
 
 
 def stats(jpg, m=None, box=None, crop=None, rect=None):
@@ -114,7 +127,8 @@ def stats(jpg, m=None, box=None, crop=None, rect=None):
     from PIL import Image
     im = Image.open(jpg).convert('RGB'); im.thumbnail((600, 600)); _, L, A_, B_ = lab(np.asarray(im, float), np); H, W = L.shape; c = crop or [0, 0, 1, 1]
     F = L[round(c[1] * H):round((c[1] + c[3]) * H), round(c[0] * W):round((c[0] + c[2]) * W)]
-    o = dict(med=np.median(F), p5=np.percentile(F, 5), p95=np.percentile(F, 95))
+    y, x = slice(round(c[1] * H), round((c[1] + c[3]) * H)), slice(round(c[0] * W), round((c[0] + c[2]) * W))
+    o = dict(med=np.median(F), p5=np.percentile(F, 5), p95=np.percentile(F, 95), p2=np.percentile(F, 2), p98=np.percentile(F, 98), dark=(F < 15).mean() * 100, c=np.hypot(A_[y, x], B_[y, x]).mean())
     if m:
         r = rect or [0, 0, 1, 1]; x0, y0 = round(r[0] * W), round(r[1] * H); full = Image.new('L', (W, H))           # the matte is a patch laid over rect
         full.paste(Image.open(m).convert('L').resize((max(1, round(r[2] * W) - x0), max(1, round(r[3] * H) - y0))), (x0, y0)); S = np.asarray(full) > 127
@@ -122,8 +136,29 @@ def stats(jpg, m=None, box=None, crop=None, rect=None):
             bw, bh = box[2] - box[0], box[3] - box[1]; x0, x1, y0, y1 = (max(0, int(v)) for v in ((box[0] - bw) * W, (box[2] + bw) * W, (box[1] - bh) * H, (box[3] + bh) * H))
             near = np.zeros((H, W), bool); near[y0:y1 + 1, x0:x1 + 1] = True; near &= ~S
             O = near if near.sum() > 50 else ~S
-            o |= dict(sub=np.median(L[S]), sub95=np.percentile(L[S], 95), out=np.median(L[O]), out_c=np.median(np.hypot(A_[O], B_[O])), out_w=np.percentile(L[O], 90) - np.percentile(L[O], 10))
+            o |= dict(sub=np.median(L[S]), sub95=np.percentile(L[S], 95), out=np.median(L[O]), out_c=np.median(np.hypot(A_[O], B_[O])), out_w=np.percentile(L[O], 90) - np.percentile(L[O], 10),
+                      out_mix=100 * min((B_[O] > 8).mean(), (B_[O] < -8).mean()))           # how much of the surroundings is on the lesser side of warm (greens, yellows) against cold (sky, water), in percent
     return {k: round(float(v), 1) for k, v in o.items()}
+
+
+def spread(jpg, box):
+    """how uneven the frame is away from the subject: the 10% to 90% spread of the median lightness of the blocks of a 12 x 8 grid
+    that do not touch the subject's box. Open water or an empty sky is under 10; a perch, a shore or points of light are well over."""
+    import numpy as np
+    from PIL import Image
+    L = lab(np.asarray(Image.open(jpg).convert('RGB').resize((240, 160)), float), np)[1]
+    v = [np.median(L[y * 20:y * 20 + 20, x * 20:x * 20 + 20]) for y in range(8) for x in range(12) if not ((x + 1) / 12 > box[0] - .02 and x / 12 < box[2] + .02 and (y + 1) / 8 > box[1] - .02 and y / 8 < box[3] + .02)]
+    return round(float(np.percentile(v, 90) - np.percentile(v, 10)), 1) if len(v) >= 12 else 99
+
+
+def foreground(jpg):
+    """a dark band along the bottom of a landscape (a shadowed rock, a black slope): (its height as a fraction of the frame, whether it ends
+    in a hard step), or None. Rows count while their median lightness is under 12 and under a quarter of the frame's; 5% to 30% is a band."""
+    import numpy as np
+    from PIL import Image
+    im = Image.open(jpg).convert('RGB'); im.thumbnail((300, 300)); L = lab(np.asarray(im, float), np)[1]; rows = np.median(L, 1)[::-1]; H = len(rows); lim = min(12, .25 * np.median(L))
+    n = next((k for k, v in enumerate(rows) if v >= lim), H)
+    return (round(n / H, 3), bool(rows[min(n + H // 33, H - 1)] - rows[max(n - 1, 0)] > 40)) if .05 * H <= n <= .3 * H else None
 
 
 def horizon(sky):
@@ -169,6 +204,8 @@ def understand(a):
     u = dict(kind=kind, w=w, h=h, iso=m.get('iso'), box=sub and sub['box'], matte=sub and sub['file'], rect=sub and sub.get('rect'), moved=bool(sub and sub.get('moved')), sky=sky, err=got.get('err'),
              frame=[min(b[0] for b in near), min(b[1] for b in near), max(b[2] for b in near), max(b[3] for b in near)] if len(near) > 1 else None,
              touches=bool(inst and inst['touches_edge']), score=inst and inst.get('score'), others=len(sub['instances']) - 1 if sub else 0, all=[i['box'] for i in sub['instances'] if i is not inst] if sub else [])
+    if kind == 'animal': u['even'] = spread(preview(a, LRN, 'lg'), u['frame'] or u['box'])
+    if kind == 'landscape': u['fore'] = foreground(preview(a, LRN, 'lg'))
     return u
 
 
@@ -181,7 +218,7 @@ def tone(a, u):
     white = kind == 'animal' and n.get('sub', 0) > 68 and n['sub95'] > 85; u['white'] = white; g = R['grey']
     u['grey'] = kind == 'animal' and not white and 'sub' in n and n['out'] > g[0] and n['out_c'] < g[1] and n['sub'] < n['out'] - R['dark_gap']
     r = dict(R['white' if white else kind]); p = {**R['base'], **(R[kind]['p'] if white else {}), **r['p']}; masks = []
-    busy = kind == 'animal' and not white and n.get('out_c', 0) > R['busy']['at'][0] and n['out_w'] > R['busy']['at'][1]
+    busy = kind == 'animal' and not white and n.get('out_c', 0) > R['busy']['at'][0] and n['out_w'] > R['busy']['at'][1] and n['out_mix'] > R['busy']['at'][2]
     if busy: p.update(R['busy']['p']); say.append('背景杂乱：压住绿和黄，背景收一点')
     if white: say.append('白色主体：保住高光')
     if u['grey']: say.append('灰白的天或水衬着暗的主体：整体提亮，不让它发闷')
@@ -250,7 +287,12 @@ def crop_for(u, ratio):
     ar = ratio if W >= H else 1 / ratio; fw, fh = min(1, ar * H / W), min(1, W / (ar * H))       # the largest crop of this shape, in frame fractions
     k = fw / fh; said = f'裁成 {name(ratio, W, H)}'                                                  # k: w / h of any crop of this shape, in frame fractions
     place = lambda c, size: min(max(c - size / 2, 0), 1 - size)
-    if not b or kind == 'landscape': return (None, '') if fw > .995 and fh > .995 else ([place(.5, fw), place(.5, fh), fw, fh], said)
+    if not b or kind == 'landscape':
+        band, hard = u.get('fore') or (0, False)
+        # a dark foreground that ends in a hard step, where the crop spans the frame's height (a vertical 9:16): the crop ends at the step. Moving a wider crop
+        # up off a soft dark slope was tried and dropped: it took DSC01121 further from its accepted crop (0.92 to 0.87)
+        if band and hard and fh > 1 - band and min_side(u, k) <= 1 - band: h = 1 - band; return [round(v, 4) for v in (place(.5, h * k), 0, h * k, h)], said + '，去掉底下的暗前景'
+        return (None, '') if fw > .995 and fh > .995 else ([place(.5, fw), place(.5, fh), fw, fh], said)
     low = min_side(u, k)
     for _ in range(4):
         bw, bh, cx, cy = b[2] - b[0], b[3] - b[1], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
@@ -258,7 +300,9 @@ def crop_for(u, ratio):
             if kind == 'person' and bw <= fw and b[3] > .97:        # a person who already leaves the frame at the bottom: keep the head and the headroom
                 return [round(place(cx, fw), 4), round(min(max(b[1] - R['headroom'], 0), 1 - fh), 4), fw, fh], said + '，人在下沿出画（原片也是）'
             return None, f'{name(ratio, W, H)} 装不下主体，没有裁切'
-        h = fh if kind == 'person' else min(max(R['size'][0] + R['size'][1] * max(bh, bw / k), bh * 1.12, bw / k * 1.12, low), fh); w = h * k
+        size = max(bh, bw / k); loose = R['size'][0] + R['size'][1] * size
+        if u.get('even', 99) < R['even'][0]: loose = min(loose, size / R['even'][1])                 # nothing else in the frame to keep: closer
+        h = fh if kind == 'person' else min(max(loose, bh * 1.12, bw / k * 1.12, low), fh); w = h * k
         x = place(cx, w); y = min(max(b[1] - R['headroom'], 0), 1 - h) if kind == 'person' else place(cy, h)
         if kind == 'person' and y + h < b[3]: y = min(b[3] - h, b[1])                          # the feet matter more than the headroom
         cut = [i for i in u.get('all') or [] if min(i[2], x + w) > max(i[0], x) and min(i[3], y + h) > max(i[1], y) and (i[0] < x - .002 or i[1] < y - .002 or i[2] > x + w + .002 or i[3] > y + h + .002)]
@@ -315,7 +359,8 @@ def second_try(L, fired):
         L['masks'] = masks = [m for m in masks if m.get('name') not in ('四周收光', '背景')]; p.pop('vignette.amount', None); move('light.exposure', .25, -1, 2); did.append('去掉四周收光、曝光 +0.25')
     if 'cutout' in ids and sub:
         sub['adjust'] = {k: round(v / 2, 2) for k, v in sub['adjust'].items()}; L['masks'] = [m for m in masks if m.get('name') != '背景']; did.append('主体提亮减半、背景不压')
-    if ids & {'cast', 'dense'}:
+    # a colour warning (not a problem) is left alone: on a blue sky it is the base's own blue (RULES base), and taking the colour work out moved DSC09857 away from its accepted final (dE 4.8 to 5.4)
+    if 'dense' in ids or ('cast', 'bad') in {f[:2] for f in fired}:
         for k in [k for k in p if k.startswith(('grading.', 'mixer.'))] + ['color.vibrance']: p.pop(k, None)
         did.append('去掉调色')
     return '、'.join(did)
@@ -362,7 +407,7 @@ def unsure(a, L, u):
     return fired, s, dark
 
 
-def plan(a, ratio=1.5, model=False, style=None, every=False, second=True):
+def plan(a, ratio=1.5, model=False, style=None, every=False, second=True, also=()):
     """everything for one photo, nothing saved: {look, state: done | look, why: [...], line, u, seconds, calls}.
     model: False, or 'haiku' / 'sonnet' to let it choose between two candidates of an unsure photo (every: of every photo)"""
     t0 = time.time(); u = understand(a); crop, word = crop_for(u, ratio); u['crop'] = crop
@@ -397,8 +442,30 @@ def plan(a, ratio=1.5, model=False, style=None, every=False, second=True):
         else: say.append('小模型在两版里选了规则的这一版')
     why += [f'{n}：{t}' for _, _, n, t in fired]
     if dark: why.append(f'主体几乎是黑的（亮度 {s["sub"]:.0f}）：' + ('是剪影就这样；要看清羽毛，得先降噪再单独提亮' if u['kind'] == 'animal' else '人在背光或阴影里，是剪影就这样；要看清脸得单独补光'))
-    return dict(look=L, state='look' if why else 'done', why=why, line=f'{KINDS[u["kind"]]} · ' + ' · '.join(say), u={k: u[k] for k in ('kind', 'box', 'touches', 'score', 'others', 'n')}, result=s, tries=tries,
+    more = [] if style else offers(L, u, also)
+    if more: say.append('另存了一个版本：' + '、'.join(v['name'] for v in more) + '（修图的“风格”里可以换过去）')
+    return dict(look=L, state='look' if why else 'done', why=why, line=f'{KINDS[u["kind"]]} · ' + ' · '.join(say), u={k: u.get(k) for k in ('kind', 'box', 'touches', 'score', 'others', 'n', 'even', 'fore')}, result=s, tries=tries, also=more,
                 seconds=round(time.time() - t0, 2), calls=calls)
+
+
+ALSO = dict(bw='黑白')          # the directions `also` takes, and the name of the version each is kept under: the name 黑白三版 (lab/bw.py) gives its plain version, so a photo has one 黑白 whichever made it
+
+
+def offers(L, u, also):
+    """other directions that clearly suit this photo, each as {name, look}: the natural result L with that direction's recipe over it.
+    ponytail: black and white for landscapes only; a black bird on a pale ground (p 9, bw-highkey) and low-key are the next ones to add, each with accepted photos to fit on"""
+    n, (chroma, span, dark) = u['n'], RULES['bw']['at']; out = []
+    if 'bw' in also and u['kind'] == 'landscape' and n['c'] < chroma and n['p98'] - n['p2'] >= span and n['dark'] < dark:
+        drop = ('mixer.', 'grading.', 'color.', 'vignette.'); p = {k: v for k, v in L['p'].items() if not k.startswith(drop)}
+        out.append(dict(name=ALSO['bw'], look=look_of({**L, 'p': {**p, **RULES['bw']['p'], 'curve.master': over(RULES['bw']['p']['curve.master'])}})))
+    return out
+
+
+def also_of(v):
+    """'bw', ['bw'], None -> the directions asked for"""
+    v = tuple(x for x in (v.split(',') if isinstance(v, str) else v or ()) if x)
+    if set(v) - set(ALSO): raise ValueError(f'另存的方向只能是 {"、".join(ALSO)}，不是 {"、".join(set(v) - set(ALSO))}')
+    return v
 
 
 def style_of(name):
@@ -414,7 +481,7 @@ def style_of(name):
 def report(project): return kv(f'auto:{project}') or {}
 
 
-def run(ids, ratio=1.5, model=False, style=None, out=None):
+def run(ids, ratio=1.5, model=False, style=None, out=None, also=()):
     """the batch: four photos at a time; each photo's earlier edit is kept so one undo brings it back"""
     ids = list(dict.fromkeys(ids)); t0 = time.time(); project = asset(ids[0])['project_id']
     job = JOB['auto'] = dict(total=len(ids), done=0, running=True, items=[], look=0, failed=0, calls=0, seconds=0, say='', ratio=ratio, model=bool(model))
@@ -422,9 +489,15 @@ def run(ids, ratio=1.5, model=False, style=None, out=None):
     def one(i):
         a = asset(i); item = dict(id=i, name=a['name'])
         try:
-            r = plan(a, ratio, model, style); prev = json.loads(a['edit'] or 'null'); set_edit([i], look=r['look'])
+            r = plan(a, ratio, model, style, also=also); prev = json.loads(a['edit'] or 'null'); set_edit([i], look=r['look'])
             item |= dict(state=r['state'], why=r['why'], line=r['line'], seconds=r['seconds'], calls=r['calls'], kind=r['u']['kind'])
             kept[str(i)] = dict(item, prev=prev, look=json.loads(asset(i)['edit']), path=a['orig'], at=time.time())
+            try:                                        # after the undo record: a photo that already has twelve versions keeps its new edit and says why it got no second one
+                mine = (report(project).get(str(i)) or {}).get('also') or []; have = {v['name'] for v in json.loads(a['versions'] or '[]')} - set(mine); new = [v for v in r['also'] if v['name'] not in have]
+                for v in new: version(i, save=v['name'], look=v['look'])
+                item['also'] = kept[str(i)]['also'] = [v['name'] for v in new]
+                if len(new) < len(r['also']): item['line'] += ' · 已经有“' + '、'.join(v['name'] for v in r['also'] if v['name'] in have) + '”版本（你存的，或黑白三版做的），没有覆盖'
+            except ValueError as e: item['line'] += f' · 没能另存版本：{e}'
         except Exception as e: item |= dict(state='failed', why=[str(e)], line='没做成')
         with lock:
             job['items'].append(item); job['done'] += 1; job['look'] += item['state'] == 'look'; job['failed'] += item['state'] == 'failed'; job['calls'] += item.get('calls', 0)
@@ -452,5 +525,8 @@ def undo(ids):
         a = asset(i); rep = report(a['project_id']); r = rep.get(str(i))
         if not r or r.get('path') != a['orig']: continue
         if json.loads(a['edit'] or 'null') != r['look']: kept += 1; continue
+        for name in r.get('also') or []:                            # the versions it added go too
+            k = next((k for k, v in enumerate(json.loads(a['versions'] or '[]')) if v['name'] == name), None)
+            if k is not None: version(i, delete=k)
         set_edit([i], look=r['prev']); rep.pop(str(i)); kv(f'auto:{a["project_id"]}', rep); n += 1
     return n, kept

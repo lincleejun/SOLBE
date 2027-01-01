@@ -117,3 +117,7 @@ The same rules on the tool as it is after wave 3 (shadows hold detail, `BASE_EV`
 Flagged: DSC00176, DSC05487, DSC09857 (black subject), DSC05946 (person in shade), and new: DSC5380 (the subject rule's "太亮" at L 48, a person raised +0.98). The second try fired on 3 (DSC01643, DSC7179, DSC8809), each time "阴影再提、黑色回 0".
 
 Lightness (CIE L) at 5%, 50% and 95% of the frame inside the accepted crop, mean over the 24: accepted final 10.6 / 38.4 / 72.1, Lightroom's neutral frame 13.3 / 40.0 / 68.4, filmlab's default develop 17.0 / 40.2 / 63.6, one-click 14.9 / 39.6 / 65.0. The middle is right; both ends are short. That is what "darker and flatter" is.
+
+## Round 3 rules (same day)
+
+After the tone work (`LR_TONE`, `LRN`, exposure inside the crop: ΔE 7.4 to 5.4), five rules were added or refitted; the numbers and the frames are in `studio/findings.md`, "Round 3, fourth pass". In `RULES`: `animal_sure` (Vision's classifier tells a bird that fills the frame from a rock), `even` (closer crop on open water or an empty sky), `foreground()` (a vertical landscape's dark foreground), `bw` (black and white as a second version), `busy` (now only for mixed surroundings). `oneclick_fit.py --also bw` prints what is offered and how far it is from the accepted final.

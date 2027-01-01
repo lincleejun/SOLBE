@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import cull
-from . import dxo, engine
+from . import dxo, engine, entry
 from .looks import look_of, trim_of
 from .schema import BUILTINS, MASKS, SCANNERS, SCHEMA
 from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, crops_moved, db, export_settings, kv, row
@@ -103,4 +103,4 @@ def state(project=None):
     return dict(projects=projects, project=project if projects else None, assets=assets, presets=presets, films=FILMS, papers=PAPERS, scanners=SCANNERS,
                 schema=[dict(group=g, items=i) for g, i in SCHEMA], masks=MASKS, job=JOB, export=export_settings(), rev=REV[0],
                 chat=chat(project) if projects else [], lightcraft=engine.problem(), auto=kv(f'auto:{project}') or {}, bursts=bursts, cull_gap=float(kv('cull_gap') or cull.GAP),
-                builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS])
+                builtins=[dict(name=n, look=look_of(q)) for n, q in BUILTINS], entry=entry.rules())

@@ -1504,6 +1504,8 @@ def oneclick_rules_are_pure():
     ok([A.kind_of(inst(.02, False), None), A.kind_of(None, None), A.kind_of(inst(.3, True), None), A.kind_of(inst(.26, False), dict(coverage=.006, box=[0, 0, 1, 1])), A.kind_of(inst(.3, True), person),
         A.kind_of(inst(.08, False), dict(coverage=.34, box=[0, .1, .65, 1])), A.kind_of(None, person)] == ['animal', 'landscape', 'landscape', 'animal', 'person', 'animal', 'person'],
        'kind_of: a small subject is an animal, none or one that runs off the frame is a landscape, a person is a person matte where the subject is; a "person" somewhere else (an owl day) is not')
+    owl = dict(inst(.3, True), animal=.6); ok([A.kind_of(owl, None), A.kind_of(owl, person), A.kind_of(dict(inst(.3, True), animal=.002), None)] == ['animal', 'animal', 'landscape'],
+       'kind_of: a subject that fills the frame is an animal when the classifier sees one (an owl cut by the lower edge), also where the person matte sees a "person"; a rock is still the scene')
     u = dict(w=6000, h=4000, kind='animal', box=[.36, .48, .49, .77]); inside = lambda c, b: c[0] <= b[0] and c[1] <= b[1] and c[0] + c[2] >= b[2] and c[1] + c[3] >= b[3]
     for r in (16 / 9, 1.5, 1, .8, 4 / 3):
         for v in (u, dict(u, w=4000, h=6000), dict(u, box=[.02, .5, .2, .9]), dict(u, kind='person', box=[.3, .3, .6, .95])):
@@ -1533,6 +1535,25 @@ def oneclick_rules_are_pure():
     ok(A.second_try(dict(p={}, masks=[]), [('err', 'bad', '', '')]) == '', 'nothing to pull back should say so')
     from lab.schema import ITEMS
     ok(all(set(A.RULES[k]['p'] if k != 'base' else A.RULES[k]) <= set(ITEMS) for k in ('base', 'animal', 'white', 'landscape', 'person')), 'a rule sets a path the schema does not have')
+    # round 3: the crop on an even ground, a vertical landscape's dark foreground, the busy background, black and white as an offer
+    small = dict(u, box=[.45, .45, .53, .55]); loose, _ = A.crop_for(small, 16 / 9); tight, _ = A.crop_for(dict(small, even=6), 16 / 9)
+    ok(tight[3] < loose[3] - .1 and inside(tight, small['box']) and abs(tight[3] - max(.1 / .4, A.min_side(small, tight[2] / tight[3]))) < .02, f'a small bird on open water is framed closer than one with things around it: {loose} -> {tight}')
+    big = dict(u, box=[.2, .2, .7, .8]); ok(A.crop_for(big, 16 / 9) == A.crop_for(dict(big, even=6), 16 / 9), 'an even ground must never make a crop looser')
+    land = dict(u, w=4000, h=6000, kind='landscape', box=None); c, word = A.crop_for(dict(land, fore=(.17, True)), 16 / 9); c0, _ = A.crop_for(land, 16 / 9); c1, _ = A.crop_for(dict(land, fore=(.17, False)), 16 / 9)
+    ok(c0[3] == 1 and c1 == c0 and c[1] == 0 and abs(c[3] - .83) < .001 and abs(c[2] * 4000 / (c[3] * 6000) - 9 / 16) < .01 and '暗前景' in word, f'a vertical landscape loses a dark foreground that ends in a hard step, and only that: {c0} {c1} {c} {word}')
+    fake = dict(path='x.png', orig='x.png', meta='{}'); n = dict(med=45, p5=10, p95=70, sub=40, sub95=60, out=45, out_c=30, out_w=45, out_mix=0)
+    tone = lambda **k: A.tone(fake, dict(kind='animal', n={**n, **k}, matte='m', box=[.4, .4, .6, .6], rect=None, moved=False, sky=None))
+    (grass, said), (willow, said2) = tone(), tone(out_mix=25); names = lambda L: [m.get('name') for m in L['masks']]
+    ok('背景收敛' not in names(grass) and '背景杂乱' not in ' '.join(said) and grass['p']['mixer.green.sat'] == -25, f'a bird on sunlit grass is not a busy background (the grass went grey): {said} {grass["p"]}')
+    ok('背景收敛' in names(willow) and willow['p']['mixer.green.sat'] == -40 and '背景杂乱' in ' '.join(said2), f'leaves against a sky are a busy background: {said2} {names(willow)}')
+    L = dict(v=2, film=None, p={'light.exposure': .2, 'mixer.blue.sat': -26, 'color.vibrance': 4, 'effects.clarity': 9}, masks=[], crop=[0, .1, 1, .8]); sea = dict(c=8.8, p2=2, p98=75, dark=27)
+    got = A.offers(L, dict(kind='landscape', n=sea), ('bw',)); q = got and got[0]['look']
+    ok(len(got) == 1 and got[0]['name'] == A.ALSO['bw'] and q['p']['treatment'] == 'bw' and q['p']['light.exposure'] == .2 and q['crop'] == L['crop'] and 'mixer.blue.sat' not in q['p'] and q['p']['effects.clarity'] == 8, f'black and white is the natural look with its recipe over it: {got}')
+    ok(not A.offers(L, dict(kind='landscape', n=sea), ()) and not A.offers(L, dict(kind='animal', n=sea), ('bw',)) and not any(A.offers(L, dict(kind='landscape', n={**sea, **k}), ('bw',)) for k in (dict(c=11), dict(p98=55), dict(dark=42))),
+       'black and white is offered only when asked, for a landscape, with little colour, a full range, not mostly dark')
+    ok(A.also_of('bw') == ('bw',) and A.also_of(None) == () and A.also_of(['bw']) == ('bw',), 'also_of')
+    try: A.also_of('sepia'); raise AssertionError('a direction that does not exist was accepted')
+    except ValueError: pass
 
 
 @check
@@ -1577,7 +1598,13 @@ def oneclick_batch():
     ok(len(list(out.glob('bird*.jpg'))) == 1 and len(list((out / '需要看一眼').glob('black*.jpg'))) == 1, f'--export should put the finished ones in the folder and the others under 需要看一眼: {sorted(p.name for p in out.rglob("*"))}')
     r = cli('auto', 'bird.png', '--undo'); ok(r.returncode == 0 and '还原了 1 张' in r.stdout and asset(ids['bird.png'])['edit'] == before, f'filmlab auto --undo: {r.stdout}{r.stderr}')
     ok('--stock' in cli('--help').stdout and any(e['path'] == '/api/ai/auto' for e in call('/api/describe')['endpoints']), 'the AI that picks a film stock should still be reachable (filmlab auto --stock)')
-    call('/api/remove', dict(ids=list(ids.values())))
+    write_png(d / 'ramp.png', 240, 160, bytes(v for y in range(160) for x in range(240) for v in [min(255, max(0, x * 255 // 239 + tex(x, y)))] * 3))          # no subject, no colour, every tone
+    ramp = next(a['id'] for a in call('/api/import', dict(paths=[str(d / 'ramp.png')]))['assets'] if a['name'] == 'ramp.png'); ok('另存的方向' in refused('/api/auto', dict(ids=[ramp], also=['sepia'])), 'a direction that does not exist was not refused')
+    call('/api/auto', dict(ids=[ramp], ratio='3:2')); job('auto'); first = asset(ramp)['edit']; ok(not asset(ramp)['versions'], 'without "also" no version may be added')
+    call('/api/auto', dict(ids=[ramp], ratio='3:2', also=['bw'])); x = job('auto')['items'][0]; r = asset(ramp)
+    ok(x['also'] == ['黑白'] and '另存了一个版本' in x['line'] and [v['name'] for v in r['versions']] == x['also'] and r['versions'][0]['look']['p']['treatment'] == 'bw' and r['edit']['p'].get('treatment') != 'bw', f'black and white should be kept as a second version, the edit staying natural: {x} {r["versions"]}')
+    call('/api/auto/undo', dict(ids=[ramp])); ok(not asset(ramp)['versions'] and asset(ramp)['edit'] == first, f'undo should take the added version away too: {asset(ramp)["versions"]}')
+    call('/api/remove', dict(ids=list(ids.values()) + [ramp]))
     return f'{j["seconds"]} s for 4 photos, no model'
 
 
@@ -1608,7 +1635,7 @@ def series_sync_keeps_crops_and_matches_exposure():
     cx, cy = at[0][0] / 900, at[0][1] / 600
     ref = dev({'light.contrast': 20, 'color.saturation': -10, 'light.exposure': .2}, crop=[.2, .1, .6, .8], masks=[dict(kind='subject', pick=[cx, cy], adjust=dict(exposure=.2)),
               dict(kind='radial', center=[cx, cy], rx=.3, ry=.4, invert=True, adjust=dict(exposure=-.3)), dict(kind='linear', start=[.5, 0], end=[.5, .3], adjust=dict(exposure=-.2))])
-    own = dev({'finish.angle': 1, 'light.contrast': -5}, crop=[.1, .1, .7, .7]); call('/api/edit', dict(ids=[s[0]], look=ref)); call('/api/edit', dict(ids=[s[1]], look=own)); ref, own = asset(s[0])['edit'], asset(s[1])['edit']
+    ref['spots'] = [[.3, .3, .01]]; own = dev({'finish.angle': 1, 'light.contrast': -5}, crop=[.1, .1, .7, .7], spots=[[.6, .6, .01]]); call('/api/edit', dict(ids=[s[0]], look=ref)); call('/api/edit', dict(ids=[s[1]], look=own)); ref, own = asset(s[0])['edit'], asset(s[1])['edit']
     call('/api/edit', dict(ids=[ids['later.jpg']], look=look()))
     ok('没有这一组' in refused('/api/sync', dict(ref=s[0], series=True, only=['nope'])) and '旧版' in refused('/api/sync', dict(ref=ids['later.jpg'], ids=[s[2]])), 'a group that is not one, or a version 1 reference, was accepted')
     n = call('/api/sync', dict(ref=s[0], series=True))['syncing']; j = job('auto'); E = [asset(i)['edit'] for i in s]
@@ -1616,6 +1643,7 @@ def series_sync_keeps_crops_and_matches_exposure():
     far = j['items'][0]; ok(far['name'] == 's4.jpg' and far['state'] == 'look' and '上限' in far['why'][0] and abs(asset(ids['s4.jpg'])['edit']['p']['light.exposure'] - 1.2) < .01 and j['look'] == 1, f'a frame one stop cannot mend gets the stop, is listed first and says what is missing: {far}')
     ok(E[0] == ref, 'the reference itself was changed')
     ok(E[1]['crop'] == own['crop'] and E[1]['p']['finish.angle'] == 1 and 'crop' not in E[2] and 'finish.angle' not in E[2]['p'], f'each frame keeps its own crop and straighten: {E[1]} {E[2]}')
+    ok(E[1]['spots'] == own['spots'] == [[.6, .6, .01]] and 'spots' not in E[2] and E[0]['spots'] == [[.3, .3, .01]], f'removed spots are each photo\'s own: the reference\'s stay behind, a frame\'s stay: {E[1].get("spots")} {E[2].get("spots")}')
     ok(all(e['p']['light.contrast'] == 20 and e['p']['color.saturation'] == -10 for e in E[1:]), f'the look was not carried: {[e["p"] for e in E[1:]]}')
     for k in (1, 2, 3):
         m = E[k]['masks']; c = m[1]['center']
@@ -1675,6 +1703,7 @@ def reframe_gives_checked_crops_in_every_shape():
     for n, r in (('3x2', 1.5), ('16x9', 16 / 9), ('4x5', .8), ('1x1', 1)):
         for stem in ('small', 'plain'): p = read_png(out / f'{stem}__{n}.png'); ok(abs(p.w / p.h - r) < .03 * r, f'{stem}__{n}.png is {p.w}x{p.h}')
     ok(asset(i)['edit'] == before, 'the export changed the edit')
+    ok('交付裁切走普通导出' in refused('/api/entry', dict(ids=[i], rules='loose', out=str(out), crops=True)), 'an entry is one file per original: named crops must be refused there')
     env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
     r = cli('reframe', 'tall.png', '--shapes', '1:1,9:16'); ok(r.returncode == 0 and r.stdout.count('好') == 2 and list(asset(ids['tall.png'])['crops'])[-1] == '9:16', f'filmlab reframe: exit {r.returncode}\n{r.stdout}{r.stderr}')
     r = cli('reframe', 'pair.png'); ok(r.returncode == 1 and '不行  4:5' in r.stdout, f'filmlab reframe on a subject that does not fit should exit 1: {r.returncode}\n{r.stdout}{r.stderr}')
@@ -1722,10 +1751,127 @@ def black_and_white_set_mixes_channels_and_reaches_both_ends():
     call('/api/bw', dict(ids=[hue], use='黑白 低调')); job('auto'); ok(asset(hue)['edit'] == V['hue.png']['黑白 低调'], 'use makes that version the edit')
     back = call('/api/auto/undo', dict(ids=[hue])); ok(back['undone'] == 1 and asset(hue)['edit'] is None and len(asset(hue)['versions']) == 3, 'undo gives the edit back and leaves the versions')
     call('/api/version', dict(id=even, delete=0)); call('/api/bw', dict(ids=[even, dark], rank=True)); j = job('auto'); ok(len(asset(even)['versions']) == 2 and '什么都没存' in j['say'] and j['items'][0]['name'] == 'dark.png', f'rank only orders the frames: {j["say"]}')
+    # 一键出图's own black and white and this one are one version named 黑白
+    write_png(d / 'ramp.png', 240, 160, bytes(v for y in range(160) for x in range(240) for v in [min(255, max(0, x * 255 // 239 + tex(x, y)))] * 3)); ramp = ids['ramp.png'] = next(a['id'] for a in call('/api/import', dict(paths=[str(d / 'ramp.png')]))['assets'] if a['name'] == 'ramp.png')
+    call('/api/auto', dict(ids=[ramp], ratio='3:2', also=['bw'])); x = job('auto')['items'][0]; quick = asset(ramp)['versions']; ok(x['also'] == ['黑白'] and [v['name'] for v in quick] == ['黑白'], f'一键出图 should keep its black and white as 黑白: {x}')
+    call('/api/bw', dict(ids=[ramp])); job('auto'); mine = asset(ramp)['versions']; ok(sorted(v['name'] for v in mine) == sorted(names) and next(v for v in mine if v['name'] == '黑白')['look'] != quick[0]['look'], f'黑白三版 after 一键出图: one 黑白, replaced, no second one: {[v["name"] for v in mine]}')
+    call('/api/auto/undo', dict(ids=[ramp])); ok(asset(ramp)['versions'] == mine and asset(ramp)['edit'] is None, '一键出图\'s undo must leave the versions 黑白三版 made')
+    call('/api/auto', dict(ids=[ramp], ratio='3:2', also=['bw'])); x = job('auto')['items'][0]; ok(asset(ramp)['versions'] == mine and x['also'] == [] and '没有覆盖' in x['line'], f'一键出图 after 黑白三版 must not write over its 黑白: {x}')
     env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; r = subprocess.run([sys.executable, str(HERE / 'filmlab'), 'bw', 'hue.png', '--use', '高调'], env=env, capture_output=True, text=True)
     ok(r.returncode == 0 and '现在用的是 黑白 高调' in r.stdout and asset(hue)['edit']['p']['treatment'] == 'bw', f'filmlab bw: exit {r.returncode}\n{r.stdout}{r.stderr}')
     call('/api/remove', dict(ids=list(ids.values())))
     return f'mix {", ".join(f"{k} {v:+.0f}" for k, v in mix.items())}: gap {abs(g0):.0f} -> {abs(g1):.0f}'
+# ---- 去脏点, 投稿, 交付页 -----------------------------------------------------------------------------
+
+DOTS = [(.12, .1), (.31, .22), (.5, .08), (.68, .3), (.86, .15), (.44, .4)]         # dust in the sky of sky_photo, as fractions of the frame
+
+
+def sky_photo():
+    """a generated sky over rough ground, 2400 x 1600, with six small dark dots in the sky; imported once"""
+    if 'sky.png' in T.ids: return T.ids['sky.png']
+    W, H = 2400, 1600; px = bytearray()
+    for y in range(H):
+        if y < H * .7: v = 150 + y // 24; px += bytes([v - 50, v - 15, min(v + 40, 255)]) * W
+        else: r = os.urandom(W); px += bytes(c for b in r for c in (40 + b // 4, 35 + b // 5, 30 + b // 6))
+    for u, v in DOTS:
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                if dx * dx + dy * dy <= 5: i = ((int(v * H) + dy) * W + int(u * W) + dx) * 3; px[i:i + 3] = bytes([60, 70, 90])
+    d = T.dir / 'sky'; d.mkdir(); write_png(d / 'sky.png', W, H, px)
+    s = call('/api/import', dict(paths=[str(d)])); T.ids['sky.png'] = next(x['id'] for x in s['assets'] if x['name'] == 'sky.png'); return T.ids['sky.png']
+
+
+@check
+def spots_are_found_in_the_sky():
+    lightcraft(); a = sky_photo()
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    r = call(f'/api/spots?id={a}'); S = r['spots']; hit = lambda u, v: any(abs(s['x'] - u) < .004 and abs(s['y'] - v) < .006 for s in S)
+    ok(all(hit(u, v) for u, v in DOTS), f'every dot in the sky should be a candidate: {[(s["x"], s["y"]) for s in S]}')
+    ok(len(S) <= len(DOTS) + 2 and all(s['y'] < .7 for s in S), f'the rough ground and the plain sky should give no candidates: {len(S)} found, lowest at {max(s["y"] for s in S):.2f}')
+    ok(all(s['kind'] == '小黑点' and s['depth'] < 0 and .0016 <= s['r'] <= .008 for s in S if hit(s['x'], s['y'])), f'a dot is a small dark spot with a radius: {S[0]}')
+    jpg = call('/api/spots/sheet?k=' + r['sheet'], raw=True); ok(jpg[:2] == b'\xff\xd8' and r['tile'] and r['cols'], 'the sheet of zoomed candidates should be a JPEG')
+    one = call(f'/api/spots?id={a}&region=0.05,0.02,0.4,0.3'); ok(one['where'] == 'region' and len(one['spots']) == 2, f'a region should hold its two dots only: {one["spots"]}')
+    c = cli('spots', 'sky.png', '--find'); ok(c.returncode == 0 and '小黑点' in c.stdout and '放大图' in c.stdout, f'filmlab spots --find: {c.stdout[-300:]} {c.stderr[-200:]}')
+
+
+@check
+def spots_are_removed_and_recorded():
+    lightcraft(); a = sky_photo(); S = [[u, v, .003] for u, v in DOTS]
+    try: import numpy as np; from PIL import Image; import io
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    luma = lambda L: np.asarray(Image.open(io.BytesIO(call('/img?' + urllib.parse.urlencode(dict(id=a, size='lg', look=json.dumps(L))), raw=True))).convert('L'), float) / 255
+    def dots(L):                # how many of the six dots still show: a pixel clearly darker than the sky round it, in the 1800 px preview
+        l = luma(L); h, w = l.shape; wins = [l[int(v * h) - 6:int(v * h) + 7, int(u * w) - 6:int(u * w) + 7] for u, v in DOTS]
+        return sum(x.min() < np.median(x) - .06 for x in wins), l
+    ok(dots(dev())[0] == 6, 'the fixture\'s dots should show in the default develop')
+    call('/api/edit', dict(ids=[a], look=dev(spots=S + [[2, -1, 9]]))); e = asset(a)['edit']
+    ok(e['spots'][:6] == S and e['spots'][6] == [1, 0, .05], f'spots should be stored as [x, y, r], clamped: {e["spots"]}')
+    call('/api/edit', dict(ids=[a], look=dev(spots=S))); n, clean = dots(dev(spots=S)); ok(n == 0, f'{n} of 6 dots are still there after removal')
+    def dark(l): sky = l[:int(l.shape[0] * .45), l.shape[1] // 4:3 * l.shape[1] // 4]; return int((sky < np.median(sky) - .08).sum())
+    t0, t1 = luma(dev({'finish.angle': 4})), luma(dev({'finish.angle': 4}, spots=S))
+    ok(dark(t0) > 0 and dark(t1) == 0, f'spots should turn with the straighten angle: dark sky pixels {dark(t0)} -> {dark(t1)}')
+    call('/api/preset', dict(name='带脏点', look=asset(a)['edit'])); p = next(p for p in call('/api/state')['presets'] if p['name'] == '带脏点'); call('/api/preset', dict(id=p['id'], delete=True))
+    ok('spots' not in p['look'], 'a preset must not carry one photo\'s removed spots to another')
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache')); from lab import dxo
+    m = dict(map=[.98, -30.5, .985, 12.25], size0=[7008, 4672], size1=[6842, 4576]); L = dev(spots=[[.5, .25, .004]]); D = json.loads(dxo.remap(json.dumps(L), m)); B = json.loads(dxo.remap(json.dumps(D), m, True))
+    ok(abs(D['spots'][0][0] - (.98 * .5 * 7008 - 30.5) / 6842) < 1e-4 and abs(D['spots'][0][2] - .004 * .98 * 7008 / 6842) < 1e-5, f'a spot should move to the DxO frame: {D["spots"]}')
+    ok(all(abs(x - y) < 2e-5 for x, y in zip(B['spots'][0], L['spots'][0])), f'there and back should be the same spot: {B["spots"]}')
+    c = cli('spots', 'sky.png'); ok('去除：脏点 6 处' in c.stdout, f'filmlab spots should say what was removed: {c.stdout}')
+    c = cli('spots', 'sky.png', '--clear'); ok('没有去除过' in c.stdout and not asset(a)['edit'].get('spots'), f'--clear: {c.stdout} {c.stderr}')
+    c = cli('spots', 'sky.png', '--apply', 'all'); n = len(asset(a)['edit']['spots']); ok(c.returncode == 0 and 6 <= n <= 8 and f'{n} 处' in c.stdout, f'--apply all: {c.stdout} {c.stderr}')
+
+
+@check
+def entry_checks_rules_and_writes_a_record():
+    lightcraft(); a, b = sky_photo(), T.ids['chart.png']; s = call('/api/state'); out = T.out / 'entry'
+    ok([r['id'] for r in s['entry']][:2] == ['strict', 'loose'] and not s['entry'][0]['spots'] and s['entry'][1]['masks'], f'the two starting rule sets: {s["entry"]}')
+    # every tool a look without a film can hold, a mask, spots and a crop: the record must name each one
+    val = lambda i: [[0, 0], [.3, .2], [1, 1]] if i.get('kind') == 'curve' else i['options'][1][0] if i.get('kind') == 'choice' else True if i.get('kind') == 'bool' else round(i['min'] + .7 * (i['max'] - i['min']), 2)
+    items = [i for g in s['schema'] for i in g['items'] if i.get('when') == 'v2' or i['path'] in ('finish.angle',)]
+    L = dev({i['path']: val(i) for i in items}, masks=[dict(kind='radial', center=[.5, .5], rx=.3, ry=.3, adjust=dict(exposure=.5, clarity=20)), dict(kind='linear', start=[.5, 0], end=[.5, .5], on=False, adjust=dict(exposure=-1))],
+            spots=[[u, v, .003] for u, v in DOTS[:2]], crop=[.1, .1, .7, .7])
+    call('/api/edit', dict(ids=[a], look=L)); call('/api/edit', dict(ids=[b], look=dev({'light.exposure': .3, 'mixer.blue.sat': -18})))
+    v = {p['name']: p['breaks'] for p in call(f'/api/entry?ids={a},{b}&rules=strict')['photos']}
+    ok(len(v['sky.png']) == 3 and '2 处脏点' in v['sky.png'][0] and '1 个局部蒙版' in v['sky.png'][1] and '裁切' in v['sky.png'][2] and v['chart.png'] == [], f'strict should name spots, the one mask that is on, and the crop: {v}')
+    ok(call(f'/api/entry?ids={a}&rules=loose')['photos'][0]['breaks'] == [], 'loose allows masks, spots and this crop')
+    call('/api/entry', dict(ids=[a, b], rules='strict', out=str(out))); j = job('export')
+    ok(not j['failed'] and [Path(f).name for f in j['files']] == ['chart.jpg'] and [r['name'] for r in j['refused']] == ['sky.png'], f'strict should export the clean photo and refuse the other: {j}')
+    rec = (out / 'chart.txt').read_text(); import hashlib
+    ok(hashlib.sha256((T.fix / 'chart.png').read_bytes()).hexdigest() in rec and 'chart.png' in rec and '曝光 +0.3' in rec and 'HSL 蓝 饱和度 −18' in rec and '结论：符合' in rec and '共 2 项' in rec, f'the record of a simple edit:\n{rec}')
+    call('/api/entry', dict(ids=[a], rules=dict(id='我的', label='我的规则', spots=True, masks=True, film=False, crop_keep=.1, long_edge=400, quality=.9, name='{seq}_{name}'), out=str(out))); j = job('export')
+    ok(not j['failed'] and not j['refused'] and Path(j['files'][0]).name == '001_sky.jpg', f'a rule set given as it is: {j}'); rec = Path(j['records'][0]).read_text(); p = read_jpg(j['files'][0])
+    ok(max(p.w, p.h) == 400, f'the long edge comes from the rule set: {p.w}x{p.h}')
+    missing = [i['path'] for i in items if re.sub(r'（.*?）', '', i['label']).strip() not in rec]
+    ok(not missing and f'共 {len(items) + 4} 项' in rec and '局部蒙版 1 径向' in rec and '没有生效：已关闭' in rec and '裁切保留' in rec and '去除：脏点 2 处' in rec, f'the record should name every adjustment; missing {missing}:\n{rec[-900:]}')
+    call('/api/entry', dict(ids=[a], rules='strict', out=str(out), force=True)); j = job('export'); ok(len(j['files']) == 1 and '不符合，仍然导出' in Path(j['records'][0]).read_text(), 'force exports and the record says what it breaks')
+    call('/api/entry', dict(save=dict(id='我的', label='我的规则', spots=True, crop_keep=.3, long_edge=3000))); mine = next(r for r in call('/api/state')['entry'] if r['id'] == '我的')
+    ok(mine['spots'] and not mine['masks'] and mine['long_edge'] == 3000 and '内置' in refused('/api/entry', dict(save=dict(id='strict'))), f'a rule set of one\'s own is kept, the built-in ones are not replaced: {mine}')
+    c = cli('export', 'chart.png', '--entry', '我的', '--out', out); ok(c.returncode == 0 and 'chart-2.jpg' in c.stdout, f'filmlab export --entry: {c.stdout} {c.stderr}')
+    call('/api/entry', dict(delete='我的')); ok(all(r['id'] != '我的' for r in call('/api/state')['entry']), 'the rule set should be gone')
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache')); from lab import entry
+    for bad in (dict(v=2, film=None, p={}, glow=1), dict(v=2, film=None, p={'light.magic': 3})):
+        try: entry.words(dict(meta='{}', path='x', orig='x'), bad); ok(False, f'words() named a look it cannot know: {bad}')
+        except ValueError: pass
+
+
+@check
+def delivery_page_opens_from_disk():
+    lightcraft(); a, b, c = sky_photo(), T.ids['chart.png'], T.ids['chart2.png']; out = T.out / '交付 页'
+    s = call('/api/note', dict(id=a, title='天空 <一>', note='早上')); ok(next(x for x in s['assets'] if x['id'] == a)['title'] == '天空 <一>', 'a title typed for a photo should be in the state')
+    call('/api/note', dict(id=a, note='')); ok('note' not in asset(a) and asset(a)['title'] == '天空 <一>', 'an emptied note goes, the title stays')
+    call('/api/edit', dict(ids=[c], look=None)); call('/api/page', dict(ids=[a, b, c], out=str(out), title='测试交付')); j = job('page'); ok(not j['failed'] and j['index'] == str(out / 'index.html'), f'the page job: {j}')
+    h = (out / 'index.html').read_text(); m = json.loads((out / 'manifest.json').read_text()); P = {p['name']: p for p in m['photos']}
+    ok(not re.search(r'<script|<link|https?://|fetch\(|type="module"|@import', h), 'the page must hold everything itself: no script file, no link, nothing fetched')
+    srcs = re.findall(r'src="([^"]+)"', h); ok(len(srcs) == 5 and all((out / urllib.parse.unquote(u)).is_file() for u in srcs), f'every picture of the page should be in the folder: {srcs}')
+    ok('天空 &lt;一&gt;' in h and '测试交付' in h and '去除：脏点' in h and 'type="range"' in h, 'title (escaped), heading, what was removed and the before and after control should be on the page')
+    x = P['sky.png']; A, B = read_jpg(out / urllib.parse.unquote(x['after'])), read_jpg(out / urllib.parse.unquote(x['before']))
+    ok((A.w, A.h) == (B.w, B.h) == (x['w'], x['h']) and x['removed'] and x['title'] == '天空 <一>' and x['how'] == '手工修图' and len(x['sha256']) == 64, f'before and after are the same frame; the manifest says what was done: {A.w}x{A.h} {B.w}x{B.h} {x["how"]}')
+    ok(P['chart2.png']['before'] is None and P['chart2.png']['how'] == '没有调整' and P['chart.png']['adjustments'], f'a photo without an edit has no before picture: {P["chart2.png"]}')
+    rows = (out / 'manifest.csv').read_text(); ok(rows[0] == '\ufeff' and rows.count('\n') == 4 and 'sky.png' in rows, 'manifest.csv: a header and a row per photo, marked as UTF-8')
+    ok('刚生成' in refused('/api/page', dict(open=str(T.fix / 'chart.png'))), 'only the page just made can be opened')
+    q = cli('page', 'chart.png', '--out', T.out / 'page2', '--title', '一张'); ok(q.returncode == 0 and (T.out / 'page2' / 'index.html').is_file(), f'filmlab page: {q.stdout} {q.stderr}')
+    call('/api/edit', dict(ids=[b, c], look=None)); call('/api/remove', dict(ids=[a])); T.ids.pop('sky.png')
 
 
 @check

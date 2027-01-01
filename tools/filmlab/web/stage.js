@@ -5,6 +5,8 @@ import { cropDown } from './crop.js'
 import { drawChecks } from './checks.js'
 import { drawDn } from './denoise.js'
 import { maskDown, showQ } from './tab-masks.js'
+import { drawSpotLayer, spotDown } from './spots.js'
+import { drawNote } from './deliver.js'
 
 export function layout() {
   const full = $('#stage').getBoundingClientRect(), side = V.side && !S.cropping, s = { width: side ? full.width / 2 : full.width, height: full.height }          // side by side: each picture has half the stage
@@ -48,16 +50,16 @@ export function drawStage() {
   const b = orig(S.cur, 'lg', S.L); if ($('#before').dataset.want !== b) { $('#before').dataset.want = b; $('#before').removeAttribute('src'); $('#before').src = $('#beforeB').src = b }
   $('#refSel').hidden = !a.raw || !!S.st.lightcraft; $('#refSel').value = S.flat ? 'flat' : 'def'
   $('#tagL').textContent = $('#tagB').textContent = S.st.lightcraft || S.flat ? (a.raw ? 'RAW 解码' : '原片') : '默认显影'; $('#tagR').textContent = !S.L ? '' : S.L.film ? film(S.L.film).name : '不过胶片'
-  layout(); drawChecks()
+  layout(); drawChecks(); drawSpotLayer()
 }
 export function drawFoot() {
   const a = byId(S.cur), m = a.meta
   $('#cap b').textContent = lookName(S.L)
-  $('#cap span').textContent = [a.name, m.camera, m.mm && m.mm + 'mm', m.f && 'f/' + m.f, m.iso && 'ISO ' + m.iso, S.L && S.L.crop && '已裁切'].filter(Boolean).join(' · ')
+  $('#cap span').textContent = [a.name, m.camera, m.mm && m.mm + 'mm', m.f && 'f/' + m.f, m.iso && 'ISO ' + m.iso, S.L && S.L.crop && '已裁切', S.L && S.L.spots && `去除：脏点 ${S.L.spots.length} 处`].filter(Boolean).join(' · ')
   $('#rate').replaceChildren(...stars(a, n => call('/api/rate', { ids: [a.id], rating: n }).then(() => { carry(); drawFoot() })).childNodes)
   $('#undo').disabled = !S.undo.length; $('#paste').disabled = !S.clip; $('#reset').disabled = !S.L; $('#cropBtn').disabled = !S.L; $('#copy').disabled = !S.L
   $('#split').classList.toggle('on', V.split > 0 && V.split < 1); $('#side').classList.toggle('on', !!V.side)
-  $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping; drawDn()
+  $('#normal').hidden = !!S.cropping; $('#cropbar').hidden = !S.cropping; drawDn(); drawNote()
   $('#wbBtn').disabled = !a.raw || !S.L && !!S.st.lightcraft; $('#wbBtn').classList.toggle('on', S.picking); $('#stage').classList.toggle('pick', S.picking)
 }
 
@@ -73,6 +75,7 @@ $('#stage').addEventListener('pointerdown', e => {
   if (e.target.closest('#knob')) { const r = () => $('#frame').getBoundingClientRect(); return drag(e, ev => { V.split = Math.min(Math.max((ev.clientX - r().left) / r().width, .001), .999); layout() }) }
   if (S.cropping) return cropDown(e)
   if (maskDown(e)) return                 // a mask is being picked or placed on the picture
+  if (spotDown(e)) return                 // 去脏点: a spot is being resized, a candidate ticked, a region framed
   if (S.picking) return wbPick(e)
   const x0 = e.clientX - V.x, y0 = e.clientY - V.y; $('#stage').classList.add('pan')
   drag(e, ev => { V.x = ev.clientX - x0; V.y = ev.clientY - y0; layout() }, () => $('#stage').classList.remove('pan'))

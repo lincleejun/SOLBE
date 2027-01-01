@@ -4,6 +4,7 @@ import { drawHead, shown, targets } from './library.js'
 import { carry, flush, setView } from './develop.js'
 import { pollAI } from './tab-ai.js'
 import { ensure, problem, unchecked } from './checks.js'
+import { entryGo } from './deliver.js'
 
 $('#project').onchange = async e => { flush(); const v = e.target.value
   if (v === 'new') { drawHead(); return browse('import', true) }
@@ -75,7 +76,7 @@ function xForm() { const f = $('#xFormat').value, a = xList()[0]; $('#xQ').hidde
   const bad = [...($('#xName').value || '').matchAll(/\{(\w*)\}/g)].map(m => m[1]).filter(k => !(k in fill))
   $('#xSample').textContent = bad.length ? `不认识 {${bad[0]}}。` : `例如 ${($('#xName').value.trim() || '{name}__{style}').replace(/\{(\w+)\}/g, (_, k) => fill[k])}.${f}。`; $('#xSample').style.color = bad.length ? 'var(--bad)' : '' }
 $('#xFormat').onchange = xForm; $('#xName').oninput = xForm
-$('#xGo').onclick = async () => { const ids = xList().map(a => a.id)
+$('#xGo').onclick = async () => { const ids = xList().map(a => a.id); if ($('#xUse').value && $('#xCrops').checked) return toast('投稿一张原片只出一个文件，用的是现在的裁切。先去掉“每个交付裁切各导出一张”'); if (entryGo(ids)) return          // 投稿: the rule set's export
   await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value, sharpen: $('#xSharpen').value, name: $('#xName').value, crops: $('#xCrops').checked }); carry(); $('#exportDlg').close(); pollExport() }
 export async function pollExport() { S.st.job = (await api('/api/state')).job; drawHead(); const x = S.st.job.export; if (x && x.running) return setTimeout(pollExport, 700)
   if (!x) return; const names = x.files.map(f => f.split('/').pop())

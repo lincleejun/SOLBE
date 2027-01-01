@@ -24,6 +24,7 @@ export const strip = l => { if (!l) return null; const { crop, ...r } = l; retur
 // what goes from one photo to another: not the crop, and only the masks that find their own place on each photo (the same rule as travels() in lab/masks.py):
 // a pick point, a gradient or an ellipse placed by hand and a matte file stay; a sky must earn its confidence again
 export const portable = l => { const r = strip(l), tool = m => S.st.masks.kinds.find(k => k.kind === m.kind).tool
+  delete r.spots              // what was removed belongs to its photo, like the crop
   if (r.masks) { r.masks = r.masks.filter(m => tool(m) && !m.pick || m.kind === 'luminance').map(({ confirmed, ...m }) => m); if (!r.masks.length) delete r.masks } return r }
 // k names the photo itself: the browser caches by URL, and an id can come to mean another photo after a removal
 // what a preview is rendered from: the look without its crop, unless a vignette sits on that crop (lab/engine.py vignetted)
