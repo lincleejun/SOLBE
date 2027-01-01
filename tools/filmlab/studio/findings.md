@@ -98,9 +98,9 @@ The first pass was fitted and judged on the same 24 photos, so the rules were ru
 | # | Finding | State |
 |---|---|---|
 | R12 | Burrowing owls in front of bright water came out buried: the "bright frame comes down" rule took 0.5 stops off, then the second try put 0.4 back. | fixed: that rule does not apply when the subject is darker than what surrounds it; redone on the same frames, the 24 unchanged (ΔE 5.4), a selftest assertion added |
-| R13 | An owl that fills the frame and touches its lower edge is read as a landscape (DSC00963): exposure -0.59, the bird's lightness 27 to 11. The check flags it, the rule cannot tell it from a rock. This is the place for the small model. | open |
+| R13 | An owl that fills the frame and touches its lower edge is read as a landscape (DSC00963): exposure -0.59, the bird's lightness 27 to 11. The check flags it, the rule cannot tell it from a rock. This is the place for the small model. | fixed without a model: `filmlab-matte subject` now reports Vision's image classifier confidence for "animal" (frame or subject box, the larger); 0.000 to 0.002 on the three accepted landscapes with such a subject, 0.11 to 0.79 on seven such birds; limit 0.05. The same number stops the person matte from turning an owl (DSC00887) or a gull (DSC02408) into 人物 |
 | R14 | Water turns a deeper blue than the default develop (chroma 22 to 24, lightness 48 to 41), and rocks under an owl go nearly black. It follows the accepted finals' contrast, but on these frames it is the owner's call; the colour check warns on 2 of 41. | open, owner to judge |
-| R15 | The busy-background rule rests on one photo and never fired on the unseen 41, so it is unproven either way; no selftest covers it. | open |
+| R15 | The busy-background rule rests on one photo and never fired on the unseen 41, so it is unproven either way; no selftest covers it. | refitted: on nine frames of birds on sunlit grass (DSC02408 to DSC02468, DSC02447) it fired and turned the grass grey-olive, worse than without it. It now also needs the surroundings to be mixed (at least 15% on the lesser side of warm against cold: leaves against sky 25, grass 0 to 2). Fires on the night heron only, of 148 frames; still one photo of evidence. Selftest added |
 
 ### Round 3, third pass: the small tool faults (2026-12-31)
 
@@ -109,3 +109,17 @@ The first pass was fitted and judged on the same 24 photos, so the rules were ru
 | R16 | An export that named a photo no longer in the project never ended: the job stayed "running" and every later export was refused. A file that had been moved failed with a raw errno. | Each such photo fails alone with a plain sentence, the rest are written, the job ends; selftest `export_with_a_photo_that_is_gone`. |
 | R17 | Every step of a slider drag was its own undo entry. | Steps less than 0.7 s apart are one entry. Redone in the page: an 8-step drag is one entry, a later move its own, ⌘Z goes back drag by drag. |
 | R18 | Import ticked "include subfolders" everywhere. | Ticked only where the folder has no photos of its own (redone: the shoot folder with 2,248 frames opens unticked, its parent ticked). The dialog reopens beside the last import also after picking single files. |
+
+### Round 3, fourth pass: R5, R6, R7, R13, R15 (2026-12-31, one-click builder)
+
+The 24 again (`oneclick_fit.py --ratio 16:9 --also bw`): ΔE 5.40 (was 5.43), crop overlap 0.84 (was 0.81; 鸟兽 0.74 to 0.80, 风光 0.87 to 0.89), 4 flagged as before, kinds 24 of 24. Sheets: `studio/evidence/oneclick-{animal,landscape,person}.jpg` (accepted, one-click, and the offered second version where there is one). Unseen: every 56th frame from the 29th (40 frames, a different offset from the second pass), plus 17 frames of grass and the 26 frames with a large or edge-touching subject.
+
+| # | Was | Now |
+|---|---|---|
+| R13 | see above | DSC00963 and six more read as 鸟兽; no accepted landscape changes kind |
+| R5 | puffin crop 0.44 of the frame high against 0.27, ibis 0.47 against 0.37 | where the frame away from the subject is even (`spread()` under 10: open water, empty sky) the subject fills 0.40 of the crop. Overlap 0.35 to 0.85 (DSC06685), 0.60 to 0.70 (DSC09857); the hummingbird (19) is unchanged. On 81 unseen frames 6 small birds on water come closer (DSC01607, DSC02167, DSC02139, DSC02195 ...). DSC09857 is still centred where accepted left room ahead of the birds |
+| R6 | vertical landscape cut from the middle | a dark band along the bottom that ends in a hard step is cut where the crop spans the frame's height. DSC06053 overlap 0.67 to 0.86. Moving a horizontal crop up off a soft dark slope was tried and dropped (DSC01121 0.92 to 0.87). Fired on no unseen frame (5 landscapes among them) |
+| R7 | black and white never proposed | `also: ["bw"]` (`filmlab auto --also bw`; the page asks for it): a landscape with little colour, a full range and not mostly dark gets a second version 黑白（一键）; the edit stays natural, the report says so, undo removes it. Offered on 2 of the 24, the two accepted as black and white; those versions are ΔE 4.4 and 3.7 from the accepted finals (the natural ones 9.0 and 7.2). The limits sit close to DSC7179 and DSC01121: two photos of evidence |
+| R15 | see above | |
+
+Also: a colour warning (not a problem) no longer makes the second try strip the colour work; on DSC09857 that took the result away from accepted (ΔE 4.8 to 5.4).

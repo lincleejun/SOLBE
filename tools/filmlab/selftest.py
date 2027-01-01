@@ -1534,6 +1534,25 @@ def oneclick_rules_are_pure():
     ok(A.second_try(dict(p={}, masks=[]), [('err', 'bad', '', '')]) == '', 'nothing to pull back should say so')
     from lab.schema import ITEMS
     ok(all(set(A.RULES[k]['p'] if k != 'base' else A.RULES[k]) <= set(ITEMS) for k in ('base', 'animal', 'white', 'landscape', 'person')), 'a rule sets a path the schema does not have')
+    # round 3: the crop on an even ground, a vertical landscape's dark foreground, the busy background, black and white as an offer
+    small = dict(u, box=[.45, .45, .53, .55]); loose, _ = A.crop_for(small, 16 / 9); tight, _ = A.crop_for(dict(small, even=6), 16 / 9)
+    ok(tight[3] < loose[3] - .1 and inside(tight, small['box']) and abs(tight[3] - max(.1 / .4, A.min_side(small, tight[2] / tight[3]))) < .02, f'a small bird on open water is framed closer than one with things around it: {loose} -> {tight}')
+    big = dict(u, box=[.2, .2, .7, .8]); ok(A.crop_for(big, 16 / 9) == A.crop_for(dict(big, even=6), 16 / 9), 'an even ground must never make a crop looser')
+    land = dict(u, w=4000, h=6000, kind='landscape', box=None); c, word = A.crop_for(dict(land, fore=(.17, True)), 16 / 9); c0, _ = A.crop_for(land, 16 / 9); c1, _ = A.crop_for(dict(land, fore=(.17, False)), 16 / 9)
+    ok(c0[3] == 1 and c1 == c0 and c[1] == 0 and abs(c[3] - .83) < .001 and abs(c[2] * 4000 / (c[3] * 6000) - 9 / 16) < .01 and '暗前景' in word, f'a vertical landscape loses a dark foreground that ends in a hard step, and only that: {c0} {c1} {c} {word}')
+    fake = dict(path='x.png', orig='x.png', meta='{}'); n = dict(med=45, p5=10, p95=70, sub=40, sub95=60, out=45, out_c=30, out_w=45, out_mix=0)
+    tone = lambda **k: A.tone(fake, dict(kind='animal', n={**n, **k}, matte='m', box=[.4, .4, .6, .6], rect=None, moved=False, sky=None))
+    (grass, said), (willow, said2) = tone(), tone(out_mix=25); names = lambda L: [m.get('name') for m in L['masks']]
+    ok('背景收敛' not in names(grass) and '背景杂乱' not in ' '.join(said) and grass['p']['mixer.green.sat'] == -25, f'a bird on sunlit grass is not a busy background (the grass went grey): {said} {grass["p"]}')
+    ok('背景收敛' in names(willow) and willow['p']['mixer.green.sat'] == -40 and '背景杂乱' in ' '.join(said2), f'leaves against a sky are a busy background: {said2} {names(willow)}')
+    L = dict(v=2, film=None, p={'light.exposure': .2, 'mixer.blue.sat': -26, 'color.vibrance': 4, 'effects.clarity': 9}, masks=[], crop=[0, .1, 1, .8]); sea = dict(c=8.8, p2=2, p98=75, dark=27)
+    got = A.offers(L, dict(kind='landscape', n=sea), ('bw',)); q = got and got[0]['look']
+    ok(len(got) == 1 and got[0]['name'] == A.ALSO['bw'] and q['p']['treatment'] == 'bw' and q['p']['light.exposure'] == .2 and q['crop'] == L['crop'] and 'mixer.blue.sat' not in q['p'] and q['p']['effects.clarity'] == 8, f'black and white is the natural look with its recipe over it: {got}')
+    ok(not A.offers(L, dict(kind='landscape', n=sea), ()) and not A.offers(L, dict(kind='animal', n=sea), ('bw',)) and not any(A.offers(L, dict(kind='landscape', n={**sea, **k}), ('bw',)) for k in (dict(c=11), dict(p98=55), dict(dark=42))),
+       'black and white is offered only when asked, for a landscape, with little colour, a full range, not mostly dark')
+    ok(A.also_of('bw') == ('bw',) and A.also_of(None) == () and A.also_of(['bw']) == ('bw',), 'also_of')
+    try: A.also_of('sepia'); raise AssertionError('a direction that does not exist was accepted')
+    except ValueError: pass
 
 
 @check
@@ -1578,7 +1597,13 @@ def oneclick_batch():
     ok(len(list(out.glob('bird*.jpg'))) == 1 and len(list((out / '需要看一眼').glob('black*.jpg'))) == 1, f'--export should put the finished ones in the folder and the others under 需要看一眼: {sorted(p.name for p in out.rglob("*"))}')
     r = cli('auto', 'bird.png', '--undo'); ok(r.returncode == 0 and '还原了 1 张' in r.stdout and asset(ids['bird.png'])['edit'] == before, f'filmlab auto --undo: {r.stdout}{r.stderr}')
     ok('--stock' in cli('--help').stdout and any(e['path'] == '/api/ai/auto' for e in call('/api/describe')['endpoints']), 'the AI that picks a film stock should still be reachable (filmlab auto --stock)')
-    call('/api/remove', dict(ids=list(ids.values())))
+    write_png(d / 'ramp.png', 240, 160, bytes(v for y in range(160) for x in range(240) for v in [min(255, max(0, x * 255 // 239 + tex(x, y)))] * 3))          # no subject, no colour, every tone
+    ramp = next(a['id'] for a in call('/api/import', dict(paths=[str(d / 'ramp.png')]))['assets'] if a['name'] == 'ramp.png'); ok('另存的方向' in refused('/api/auto', dict(ids=[ramp], also=['sepia'])), 'a direction that does not exist was not refused')
+    call('/api/auto', dict(ids=[ramp], ratio='3:2')); job('auto'); first = asset(ramp)['edit']; ok(not asset(ramp)['versions'], 'without "also" no version may be added')
+    call('/api/auto', dict(ids=[ramp], ratio='3:2', also=['bw'])); x = job('auto')['items'][0]; r = asset(ramp)
+    ok(x['also'] == ['黑白（一键）'] and '另存了一个版本' in x['line'] and [v['name'] for v in r['versions']] == x['also'] and r['versions'][0]['look']['p']['treatment'] == 'bw' and r['edit']['p'].get('treatment') != 'bw', f'black and white should be kept as a second version, the edit staying natural: {x} {r["versions"]}')
+    call('/api/auto/undo', dict(ids=[ramp])); ok(not asset(ramp)['versions'] and asset(ramp)['edit'] == first, f'undo should take the added version away too: {asset(ramp)["versions"]}')
+    call('/api/remove', dict(ids=list(ids.values()) + [ramp]))
     return f'{j["seconds"]} s for 4 photos, no model'
 
 

@@ -20,7 +20,7 @@
     filmlab cull --apply-proposals [--keep N] [--reject-rest]     flag those frames as kept, and nothing else; --reject-rest also rejects the others of those bursts
     filmlab preset save <name> --from <photo> | preset rm <name>
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
-    filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
+    filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--also bw] [--export DIR] [--undo]
                                               一键出图: tone, crop, level, check every photo; says which ones need a look. No model unless --model.
     filmlab auto PHOTOS --stock               the AI picks a film stock for each photo (what `filmlab auto` did before)
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
@@ -144,7 +144,7 @@ def oneclick(ids, rest, as_json, out):
     """一键出图 from the command line: follow job.auto, print what was done to each photo, the ones to look at first"""
     if opt(rest, '--undo', flag=True): r = api('/api/auto/undo', dict(ids=ids)); print(f"还原了 {r['undone']} 张" + (f"，{r['changed']} 张之后改过，没有动" if r['changed'] else '')); return
     opt(rest, '--no-model', flag=True); folder = opt(rest, '--export')           # no model is the default: the small model did not earn its place (studio/research/oneclick.md)
-    body = dict(ids=ids, ratio=opt(rest, '--ratio', '3:2'), model=opt(rest, '--model') or False, style=opt(rest, '--style'), out=folder and str(Path(folder).expanduser().resolve()))
+    body = dict(ids=ids, ratio=opt(rest, '--ratio', '3:2'), model=opt(rest, '--model') or False, style=opt(rest, '--style'), out=folder and str(Path(folder).expanduser().resolve()), also=opt(rest, '--also'))
     if rest: die(f'不认识的参数：{" ".join(rest)}')
     api('/api/auto', body); j = wait('auto', as_json)['job']['auto']
     if as_json: return out(j)

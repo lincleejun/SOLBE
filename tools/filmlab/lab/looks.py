@@ -283,16 +283,16 @@ def set_edit(ids, look=None, patch=None):
     c.commit()
 
 
-def version(i, save=None, use=None, delete=None, rename=None, name=None):
+def version(i, save=None, use=None, delete=None, rename=None, name=None, look=None):
     """the versions of one photo: directions kept side by side (natural, low-key, black and white), each a name and a look.
-    save: keep a copy of the edit under that name (a version of the same name is replaced); use: make version n the edit;
+    save: keep a copy of the edit under that name, or of `look` when one is given (一键出图's other directions); a version of the same name is replaced; use: make version n the edit;
     delete, rename: version n. A version never changes by itself. The edit stays what is shown, checked and exported, so
     nothing else needs to know about versions."""
     r = asset(i); vs = json.loads(r['versions'] or '[]'); edit = r['edit']; n = use if use is not None else delete if delete is not None else rename
     if n is not None and not 0 <= int(n) < len(vs): raise ValueError(f'没有第 {n} 个版本')
     if save is not None:
-        if not edit: raise ValueError('这张还没有效果，没有可存的')
-        v = dict(name=str(save).strip()[:40] or f'版本 {len(vs) + 1}', look=json.loads(edit)); same = [k for k, x in enumerate(vs) if x['name'] == v['name']]
+        if not edit and not look: raise ValueError('这张还没有效果，没有可存的')
+        v = dict(name=str(save).strip()[:40] or f'版本 {len(vs) + 1}', look=look or json.loads(edit)); same = [k for k, x in enumerate(vs) if x['name'] == v['name']]
         if same: vs[same[0]] = v
         elif len(vs) >= 12: raise ValueError('一张照片最多存 12 个版本，先删掉几个')
         else: vs.append(v)
