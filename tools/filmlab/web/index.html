@@ -38,6 +38,7 @@
       <select id="selPreset" aria-label="套用预设"></select>
       <button class="btn primary" data-act="oneclick" title="自动定调、裁切、拉直、检查，不问问题；拿不准的会列出来。每张都是普通的效果，可以打开再改，也可以撤销">一键出图</button>
       <select id="autoRatio" aria-label="一键出图的比例" title="一键出图裁成什么比例；竖片用反过来的比例"><option value="3:2">3:2</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="none">不裁</option></select>
+      <button class="btn" data-act="sync" title="把当前这张（最后点的那张）的效果同步到其他选中的照片；只选了一张，就同步到和它一起拍的那一组。每张保留自己的裁切和拉直，曝光各自微调到和它一致；可以全部撤销">同步效果</button>
       <button class="btn" data-act="auto" title="AI 给每张各选一种胶片">AI 定片</button>
       <button class="btn" data-act="match" title="选一张参考图，自动选胶片和参数去贴近它的色调">追色</button>
       <button class="btn" id="dnSel" title="高质量降噪：用 DxO PureRAW 在后台处理选中的 RAW，好了自动换成降噪后的 DNG">DxO 降噪</button>
@@ -81,6 +82,7 @@
           <button class="btn" id="undo" title="撤销（⌘Z）">撤销</button>
           <button class="btn" id="copy" title="复制效果（⌘C），不含裁切">复制</button>
           <button class="btn" id="paste" title="粘贴效果（⌘V）">粘贴</button>
+          <button class="btn" id="syncBtn" title="把这张的效果同步到和它一起拍的那一组（几分钟之内、同一个场景）：每张保留自己的裁切和拉直，曝光各自微调到和这张一致。图库的报告里可以全部撤销">同步到同组</button>
           <button class="btn" id="reset" title="去掉这张的效果">还原</button>
         </span>
         <span id="cropbar" hidden style="display:contents">

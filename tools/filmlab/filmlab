@@ -22,6 +22,10 @@
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
     filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
                                               一键出图: tone, crop, level, check every photo; says which ones need a look. No model unless --model.
+    filmlab sync REF [PHOTOS] [--only 光影,颜色,…] [--no-match]
+                                              同步: REF's look on PHOTOS (without PHOTOS: on the frames shot with it, minutes apart at most, same scene); each keeps its
+                                              own crop and straighten and gets its own exposure nudge to match REF. --only: group names of `filmlab knobs`, and 蒙版.
+                                              `filmlab auto PHOTOS --undo` brings the earlier edits back
     filmlab auto PHOTOS --stock               the AI picks a film stock for each photo (what `filmlab auto` did before)
     filmlab ai "<one sentence>" [PHOTOS]      tell the AI what to do
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
@@ -146,7 +150,12 @@ def oneclick(ids, rest, as_json, out):
     opt(rest, '--no-model', flag=True); folder = opt(rest, '--export')           # no model is the default: the small model did not earn its place (studio/research/oneclick.md)
     body = dict(ids=ids, ratio=opt(rest, '--ratio', '3:2'), model=opt(rest, '--model') or False, style=opt(rest, '--style'), out=folder and str(Path(folder).expanduser().resolve()))
     if rest: die(f'不认识的参数：{" ".join(rest)}')
-    api('/api/auto', body); j = wait('auto', as_json)['job']['auto']
+    api('/api/auto', body); batch(as_json, out)
+
+
+def batch(as_json, out):
+    """follow job.auto (一键出图, 同步) to its end and print a line per photo, the ones to look at first"""
+    j = wait('auto', as_json)['job']['auto']
     if as_json: return out(j)
     mark = dict(done='好了    ', look='看一眼  ', failed='没做成  ')
     for x in j['items']: print(f"{mark[x['state']]}{x['name'][:30]:<30}  {x['line']}" + ''.join('\n          ! ' + w for w in x['why']))
@@ -357,6 +366,12 @@ def main():
             p = next((p for p in s['presets'] if p['name'] == rest[1]), None) or die(f'没有这个预设：{rest[1]}')
             api('/api/preset', dict(id=p['id'], delete=True)); print(f'已删除预设：{rest[1]}')
         else: die('preset save <name> --from <photo> | preset rm <name>')
+    elif cmd == 'sync':
+        if not rest: die('sync REF [PHOTOS] [--only 光影,颜色] [--no-match]')
+        ref = pick(s, rest.pop(0))[0]['id']; only = opt(rest, '--only'); match = not opt(rest, '--no-match', flag=True)
+        body = dict(ref=ref, match=match, only=[g.strip() for g in only.split(',') if g.strip()] if only else None, **(dict(ids=[a['id'] for a in pick(s, rest.pop(0))]) if rest else dict(series=True)))
+        if rest: die(f'不认识的参数：{" ".join(rest)}')
+        api('/api/sync', body); batch(as_json, out)
     elif cmd in ('match', 'auto', 'ai'):
         if cmd == 'ai':
             if not rest: die('ai "<one sentence>" [PHOTOS]')

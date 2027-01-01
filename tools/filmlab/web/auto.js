@@ -9,6 +9,12 @@ export async function oneclick(ids) {
   try { await call('/api/auto', { ids, ratio: $('#autoRatio').value }) } catch (e) { return }
   $('#autoPanel').hidden = false; drawLib()
 }
+// 同步: the reference's look on the other photos, or (one photo) on the frames shot with it; the same job, report and undo as 一键出图
+export async function sync(ref, ids) {
+  const to = ids.filter(i => i !== ref); let s
+  try { s = await call('/api/sync', to.length ? { ref, ids: to } : { ref, series: true }) } catch (e) { return }
+  toast(`正在把 ${byId(ref).name} 的效果同步到 ${s.syncing} 张；出图报告里有每张的情况，可以全部撤销`); $('#autoPanel').hidden = false; if (S.view === 'lib') drawLib()
+}
 const rows = () => {            // the running or last batch in the order it reports (failed, to look at, done); else what the daemon kept about earlier ones
   const j = S.st.job.auto; if (j) return j.items.filter(x => byId(x.id))
   const order = { failed: 0, look: 1, done: 2 }
@@ -16,17 +22,17 @@ const rows = () => {            // the running or last batch in the order it rep
 }
 export function drawAuto() {
   const j = S.st.job.auto, busy = j && j.running, list = rows(), open_ = x => x.state !== 'done' && (busy || x.state === 'failed' || S.st.auto[x.id]), look = list.filter(open_).length, t = $('#autoToggle'), box = $('#autoPanel')
-  t.hidden = !list.length && !busy; t.textContent = busy ? `一键出图 ${j.done}/${j.total}…` : `出图报告${look ? `（${look} 张要看）` : ''}`
+  t.hidden = !list.length && !busy; t.textContent = busy ? `${j.title || '一键出图'} ${j.done}/${j.total}…` : `出图报告${look ? `（${look} 张要看）` : ''}`
   const b = $('#selbar [data-act="oneclick"]'); b.disabled = !!busy; b.textContent = busy ? `出图中 ${j.done}/${j.total}` : '一键出图'
   if (box.hidden) return
   const undoable = list.filter(x => S.st.auto[x.id]).map(x => x.id), noisy = list.filter(x => byId(x.id).wants).map(x => x.id)
   const act = (text, fn, title) => { const k = el('button', { className: 'btn', textContent: text, title: title || '' }); k.onclick = fn; return k }
-  box.replaceChildren(el('h3', { textContent: '一键出图' }),
-    el('p', { className: 'say dim', textContent: busy ? `正在出图：${j.done}/${j.total}，做完一张这里多一行` : j ? j.say : `${list.length} 张出过图，${look} 张需要你看一眼` }),
+  box.replaceChildren(el('h3', { textContent: j && j.title || '一键出图' }),
+    el('p', { className: 'say dim', textContent: busy ? `正在做：${j.done}/${j.total}，做完一张这里多一行` : j ? j.say : `${list.length} 张出过图，${look} 张需要你看一眼` }),
     el('div', { className: 'acts' },
       look ? act(`选中要看的 ${look} 张`, () => { S.sel = new Set(list.filter(open_).map(x => x.id)); drawLib() }) : null,
       noisy.length && !busy ? act(`DxO 降噪 ${noisy.length} 张`, () => call('/api/denoise', { ids: noisy }).then(() => { toast(`已排队 ${noisy.length} 张，一次一张；好一张换一张，裁切和蒙版会跟着换`); drawAuto() }), '这些是 ISO 800 以上、还没降噪的 RAW。DxO PureRAW 在后台一张一张做，每张十几秒') : null,
-      undoable.length && !busy ? act('全部撤销', () => undo(undoable), '每张回到一键出图之前的样子') : null,
+      undoable.length && !busy ? act('全部撤销', () => undo(undoable), '每张回到这之前的样子') : null,
       act('关闭', () => { box.hidden = true })),
     ...list.map(x => {
       const a = byId(x.id), kept = S.st.auto[x.id], pic = el('img', { src: img(a.id, a.edit), loading: 'lazy', alt: x.name }); pic.style.objectViewBox = viewBox(a.edit && a.edit.crop)

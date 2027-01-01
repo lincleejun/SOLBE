@@ -5,6 +5,7 @@ import { drawFoot, drawStage } from './stage.js'
 import { endCrop } from './crop.js'
 import { drawTab } from './tabs.js'
 import { chatNode } from './tab-ai.js'
+import { sync } from './auto.js'
 
 export function setView(v) {
   if (v === 'dev' && S.cur == null) { const l = shown(); if (!l.length) return toast('没有可修的照片'); S.cur = l[0].id }
@@ -63,5 +64,6 @@ export function carry() { const a = byId(S.cur); if (a) a.edit = S.L ? structure
 $('#undo').onclick = () => { if (!S.undo.length) return; lastEdit = 0; const s = S.undo.pop(); S.L = s ? JSON.parse(s) : null; changed(true) }
 $('#copy').onclick = () => { if (S.L) { S.clip = portable(S.L); toast('已复制效果：' + lookName(S.L)); drawFoot() } }
 $('#paste').onclick = () => S.clip && edit(() => { S.L = { ...structuredClone(S.clip), ...(S.L && S.L.crop ? { crop: S.L.crop } : {}) } }, true)
+$('#syncBtn').onclick = async () => { if (!S.L) return toast('这张还没有效果'); await flush(); sync(S.cur, []) }
 $('#reset').onclick = () => edit(() => { S.L = null }, true)
 $('#vLib').onclick = () => setView('lib'); $('#vDev').onclick = () => setView('dev')

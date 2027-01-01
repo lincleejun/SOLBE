@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import auto as oneclick, cull, dxo, engine, masks
+from . import auto as oneclick, cull, dxo, engine, masks, series
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export, export_name, reveal
@@ -79,6 +79,8 @@ class H(BaseHTTPRequestHandler):
                 a = asset(q['id']); pick = [float(v) for v in q['pick'].split(',')] if q.get('pick') else None
                 return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
                                                   float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
+            if u.path == '/api/series':            # the frames shot with this one: its burst at a gap of minutes (gap= seconds)
+                ids = series.series(q['id'], float(q['gap']) if q.get('gap') else None); return self.send(200, dict(ids=ids, names=[asset(i)['name'] for i in ids]))
             if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
                 return self.send(200, oneclick.plan(asset(q['id']), oneclick.ratio_of(q.get('ratio', '3:2')), q.get('model') or False, oneclick.style_of(q.get('style')), bool(q.get('every')), q.get('second') != '0'))
             if u.path == '/img':
@@ -154,6 +156,11 @@ class H(BaseHTTPRequestHandler):
                 if not ids_of(b): raise ValueError('没有选照片')
                 args = (ids_of(b), oneclick.ratio_of(b.get('ratio', '3:2')), b.get('model') or False, oneclick.style_of(b.get('style')), b.get('out'))
                 threading.Thread(target=oneclick.run, args=args, daemon=True).start(); time.sleep(.05)
+            elif p == '/api/sync':                  # {ref, ids | series: true, only: [group names], match: true}
+                if JOB['auto'] and JOB['auto']['running']: raise ValueError('上一批还没完')
+                only = b.get('only') or None; series.check(b['ref'], only); ids = [i for i in (series.series(b['ref']) if b.get('series') else ids_of(b)) if i != int(b['ref'])]
+                if not ids: raise ValueError('这一组里只有这一张，没有可同步的' if b.get('series') else '没有选要同步到的照片')
+                threading.Thread(target=series.run, args=(b['ref'], ids, only, b.get('match', True)), daemon=True).start(); time.sleep(.05); extra['syncing'] = len(ids)
             elif p == '/api/auto/undo': extra['undone'], extra['changed'] = oneclick.undo(ids_of(b))
             elif p == '/api/ai/clear': kv(f'chat:{project}', [])
             elif p == '/api/ai/recommend': extra['ai'] = recommend(asset(b['id']))
@@ -218,6 +225,8 @@ def describe():
               'A photo with a denoised DNG is rendered from it (asset.dxo = {on}); use:false goes back to the original, use:true to the DNG again; crop and masks are moved to the other frame. asset.wants = it would gain (RAW from ISO 800)'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
             E('POST', '/api/auto', '{ids, ratio:"3:2"|"16:9"|"none", model:false|"haiku", style:"<preset name>", out:"<folder>"}', '一键出图: tone, crop, level and check each photo with no model (or a small one for the unsure ones); watch job.auto {total, done, items:[{id, name, state: done|look|failed, why, line}], say}; state.auto keeps each photo\'s report and its earlier edit'),
+            E('POST', '/api/sync', '{ref, ids | series:true, only:["光影","颜色",...], match:true}', '同步: the reference photo\'s look (version 2) on the other photos, or with series on every frame of its series; each keeps its own crop and straighten, found masks find their place, a radial follows the subject, and light.exposure is nudged (at most 1 stop) until the median lightness inside the crop is the reference\'s. only: the schema group names to carry (and 蒙版); watch job.auto (title 同步); undo with /api/auto/undo'),
+            E('GET', '/api/series?id=&gap=180', None, '{ids, names}: the frames shot with this one, in time order: no gap longer than `gap` seconds and no change of scene between them'),
             E('POST', '/api/auto/undo', '{ids}', 'give these photos back the edit they had before 一键出图 ({undone}); one that was changed by hand since is left alone ({changed})'),
             E('GET', '/api/auto/plan?id=&ratio=&style=', None, 'what 一键出图 would do to one photo, nothing saved: {look, state, why, line, u}'),
             E('POST', '/api/ai/auto', '{ids}', 'pick a stock for each photo; watch job.ai'),
