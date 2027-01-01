@@ -1174,6 +1174,27 @@ console.log(JSON.stringify({{ g, lin: grips({json.dumps(lin)}, ar), same: moved(
 
 
 @check
+def mask_exposure_with_a_film_is_given_before_the_film():
+    """a mask's exposure on a look with a film: the masked side is the film exposed that much more (level and grain), the other side is untouched;
+    what solbe-film cannot lay out stays with LightCraft"""
+    lightcraft(); f = T.dir / 'flat.png'; write_png(f, 600, 400, bytes([110]) * (600 * 400 * 3))          # large enough for the grain to show
+    a = next(x['id'] for x in call('/api/import', dict(paths=[str(f)]))['assets'] if x['name'] == 'flat.png'); T.ids['flat.png'] = a; L = dict(v=2, film=FILM, p={}); gr = dict(kind='linear', start=[.45, .5], end=[.55, .5], adjust=dict(exposure=1))
+    plain, up, masked = shot(a, L), shot(a, dict(L, ev=1)), shot(a, dict(L, masks=[gr])); k = plain.w / 120; box = lambda p, x, y, w, h: p.crop(round(x * k), round(y * k), round(w * k), round(h * k)).luma(); left, right = (lambda p: box(p, 6, 10, 36, 60)), (lambda p: box(p, 78, 10, 36, 60))
+    ok(abs(mean(left(masked)) - mean(left(up))) < .02 and mean(left(up)) - mean(left(plain)) > .08, f'the masked side should be the film one stop up: {mean(left(masked)):.3f}, film +1 {mean(left(up)):.3f}, film {mean(left(plain)):.3f}')
+    ok(abs(mean(right(masked)) - mean(right(plain))) < .005, f'the other side moved: {mean(right(masked)):.3f} against {mean(right(plain)):.3f}')
+    g = std(left(masked)) / max(std(left(up)), 1e-6); ok(std(left(plain)) > .001 and .8 < g < 1.2, f'grain on the masked side is {g:.2f} times the film\'s own at that exposure (film alone {std(left(plain)):.4f})')
+    ell = shot(a, dict(L, masks=[dict(kind='radial', center=[.25, .5], rx=.15, ry=.3, feather=0, adjust=dict(exposure=1))]))
+    ok(abs(mean(box(ell, 24, 30, 12, 20)) - mean(box(up, 24, 30, 12, 20))) < .03 and abs(mean(right(ell)) - mean(right(plain))) < .005, 'an ellipse with a film is not lifted where it lies, or moved the rest')
+    lab = __import__('lab.looks', fromlist=['x']); m = T.dir / 'shots' / 'dodge.pgm'; m.write_bytes(b'P5\n2 2\n255\n' + bytes([255] * 4))
+    R = dict(v=2, film=FILM, p={}, masks=[dict(kind='object', matte=str(m), rect=[.1, .1, .5, .5], invert=True, feather=0, choke=0, adjust=dict(exposure=.5, saturation=-10)), dict(kind='object', matte=str(m), feather=20, choke=0, adjust=dict(exposure=.5)),
+                                          dict(kind='luminance', lo=0, hi=.5, feather=10, adjust=dict(exposure=.3)), dict(gr, show=True), dict(gr, adjust=dict(exposure=-.3)), dict(gr, adjust=dict(contrast=10))])
+    d, rest = lab.dodges(R)
+    ok([(x['ev'], x['invert'], 'matte' in x, 'start' in x) for x in d] == [(.5, True, True, False), (-.3, False, False, True)] and d[0]['rect'] == [.1, .1, .5, .5], f'what goes before the film: {d}')
+    ok([x['adjust'] for x in rest['masks']] == [dict(saturation=-10), dict(exposure=.5), dict(exposure=.3), dict(exposure=1), dict(contrast=10)], f'what stays with LightCraft: {[x["adjust"] for x in rest["masks"]]}')
+    return f'level {mean(left(masked)):.3f} (film +1: {mean(left(up)):.3f}), grain x{g:.2f}'
+
+
+@check
 def found_masks_follow_the_photo():
     lightcraft(); w, h, cx, cy, r = 600, 400, 330, 180, 90; a = disc_photo(); box = [(cx - r) / w, (cy - r) / h, (cx + r) / w, (cy + r) / h]
     centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); near = lambda p, q, by=.02: abs(p[0] - q[0]) < by and abs(p[1] - q[1]) < by
@@ -1269,7 +1290,7 @@ def dxo_matte_lines_up_with_the_trimmed_frame():
 @check
 def checks_and_command_line_use_the_masks():
     try: checks_and_command_line()
-    finally: call('/api/remove', dict(ids=[T.ids.pop(n) for n in ('disc.png', 'weave.png', 'dusk.png') if n in T.ids]))          # the photos the mask checks added
+    finally: call('/api/remove', dict(ids=[T.ids.pop(n) for n in ('disc.png', 'weave.png', 'dusk.png', 'flat.png') if n in T.ids]))          # the photos the mask checks added
 
 
 def checks_and_command_line():

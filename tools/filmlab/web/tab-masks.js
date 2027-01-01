@@ -142,7 +142,7 @@ export function drawMasks() {
     for (const i of M.adjust) {
       const common = COMMON.includes(i.key) || i.key in m.adjust; (common ? d : rest).append(row(i))
       if (i.key === 'exposure' && ['subject', 'person', 'background'].includes(m.kind)) { const g = gap(), far = Math.abs(g) > M.cutout_stops
-        d.append(el('p', { className: 'masknote ' + (far ? 'warn' : 'dim'), textContent: (far ? `现在主体和背景差了 ${Math.abs(g).toFixed(2)} 档，超过 ${M.cutout_stops} 档容易像贴上去的。` : '') + M.exposure_note + (m.kind === 'person' && m.adjust.exposure >= .5 && !(m.adjust.whites < 0) && !(m.adjust.highlights < 0) ? '浅色皮肤提到这么多会发白：把这个蒙版的“白色”往左拉（在“更多”里），检查会提醒。' : '') + (S.L.film ? '有胶片时这是在成片上加光、减光，提得多颗粒会跟着变粗。' : '') })) }
+        d.append(el('p', { className: 'masknote ' + (far ? 'warn' : 'dim'), textContent: (far ? `现在主体和背景差了 ${Math.abs(g).toFixed(2)} 档，超过 ${M.cutout_stops} 档容易像贴上去的。` : '') + M.exposure_note + (m.kind === 'person' && m.adjust.exposure >= .5 && !(m.adjust.whites < 0) && !(m.adjust.highlights < 0) ? '浅色皮肤提到这么多会发白：把这个蒙版的“白色”往左拉（在“更多”里），检查会提醒。' : '') + (S.L.film ? (m.kind === 'luminance' || k.tool && m.feather ? '有胶片时，这个蒙版的曝光是在成片上加光、减光（亮度范围、动过边缘的蒙版都是），提得多颗粒会跟着变粗。' : '有胶片时曝光加在胶片之前，像拍的时候那里多给了光：颗粒不会变粗。') : '') })) }
     }
     if (rest.children.length > 1) d.append(rest)
     if (m.kind === 'luminance') d.append(slider('亮度下限', m.lo * 100, 0, 100, 1, v => change(n, x => { x.lo = Math.min(v / 100, x.hi) }, false), '0 是最暗'), slider('亮度上限', m.hi * 100, 0, 100, 1, v => change(n, x => { x.hi = Math.max(v / 100, x.lo) }, false), '100 是最亮'))
