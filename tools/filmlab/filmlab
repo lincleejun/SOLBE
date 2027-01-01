@@ -22,6 +22,10 @@
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
     filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
                                               一键出图: tone, crop, level, check every photo; says which ones need a look. No model unless --model.
+    filmlab bw PHOTOS [--use 黑白|高调|低调] [--rank]
+                                              黑白: three versions on each photo (黑白, 黑白 高调, 黑白 低调) with a channel mix that pulls the subject's grey away from
+                                              the ground's and a full range of tones; the frames with the strongest shapes first. The edit stays unless --use names
+                                              the version to switch to. --rank: only say which frames hold as black and white, save nothing
     filmlab reframe PHOTOS [--shapes 3:2,16:9,4:5,1:1]
                                               交付裁切: a crop round the subject for each shape, each checked for a cut subject; kept on the photo beside its edit.
                                               Exit code 1 when a shape could not be made. A wide shape follows the photo (a vertical one gets 9:16); a tall one is as written
@@ -371,6 +375,11 @@ def main():
             p = next((p for p in s['presets'] if p['name'] == rest[1]), None) or die(f'没有这个预设：{rest[1]}')
             api('/api/preset', dict(id=p['id'], delete=True)); print(f'已删除预设：{rest[1]}')
         else: die('preset save <name> --from <photo> | preset rm <name>')
+    elif cmd == 'bw':
+        if not rest: die('bw PHOTOS [--use 黑白|高调|低调] [--rank]')
+        ids = [a['id'] for a in pick(s, rest.pop(0))]; use = opt(rest, '--use'); rank = opt(rest, '--rank', flag=True)
+        if rest: die(f'不认识的参数：{" ".join(rest)}')
+        api('/api/bw', dict(ids=ids, rank=rank, use=use and (use if use.startswith('黑白') else '黑白 ' + use))); batch(as_json, out)
     elif cmd == 'reframe':
         if not rest: die('reframe PHOTOS [--shapes 3:2,16:9,4:5,1:1] | reframe PHOTO --use NAME | --save NAME | --drop NAME')
         A = pick(s, rest.pop(0)); one = next(((k[2:], v) for k in ('--use', '--save', '--drop') if (v := opt(rest, k)) is not None), None); shapes = opt(rest, '--shapes')

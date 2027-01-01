@@ -4,7 +4,7 @@ import { drawStrip, open } from './develop.js'
 import { chatVisible, drawChat, pollAI } from './tab-ai.js'
 import { browse } from './dialogs.js'
 import { ensure, problem } from './checks.js'
-import { drawAuto, oneclick, sync } from './auto.js'
+import { bw, drawAuto, oneclick, sync } from './auto.js'
 import { countText, drawBursts, rateNow, scoreBar, undecided } from './cull.js'
 import { drawCompare } from './compare.js'
 
@@ -67,6 +67,7 @@ $('#selbar').onclick = async e => {
   if (act === 'pick' || act === 'rej') return rateNow(ids, { flag: act === 'pick' ? 1 : -1 })
   if (act === 'remove') { await call('/api/remove', { ids }); S.sel.clear() }
   if (act === 'oneclick') return oneclick(ids)
+  if (act === 'bw') return bw(ids)
   if (act === 'sync') return sync(S.sel.has(S.cur) ? S.cur : ids[0], ids)
   if (act === 'auto') { await call('/api/ai/auto', { ids }); return pollAI() }
   if (act === 'match') return browse('ref')

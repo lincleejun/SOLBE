@@ -1,6 +1,7 @@
 import { $, byId, call, el, film, img, pending, S, strip, toast, v2, viewBox } from './core.js'
 import { carry, edit, flush, setFilm } from './develop.js'
 import { browse } from './dialogs.js'
+import { bw } from './auto.js'
 
 // 风格: your presets, the built-in starting points and the bare stocks, all as the same kind of card on this photo
 function card(look, title, note, on, pick, extra) {
@@ -24,7 +25,9 @@ export function drawFilms() {
   // after a save the edit is taken as the daemon stored it (its canonical form), so the new version reads as the one in use
   const vdo = async body => { await flush(); await call('/api/version', { id: S.cur, ...body }); if ('save' in body) S.L = structuredClone(byId(S.cur).edit); else carry(); drawFilms() }
   keep.onclick = () => vdo({ save: vName.value }); vName.onkeydown = e => { if (e.key === 'Enter') keep.click() }
-  box.append(el('h2', { textContent: '这张的版本' }), el('div', { style: 'display:flex;gap:6px;margin:0 0 6px' }, vName, keep))
+  const mono = el('button', { className: 'btn', textContent: '出黑白三版', title: '给这张做三个黑白版本：黑白、黑白 高调、黑白 低调。通道混合会把主体和背景的灰度拉开，黑白两端拉到位；裁切、拉直和白平衡用这张自己的。现在的效果不动，点版本才换' })
+  mono.onclick = async () => { mono.disabled = true; mono.textContent = '在做黑白…'; await flush(); const id = S.cur, s = await bw([id]); if (!s || S.cur !== id) return; carry(); const x = (s.job.auto.items || []).find(x => x.id === id); if (x) toast([x.line, ...(x.why || [])].join('；')); drawFilms() }
+  box.append(el('h2', { textContent: '这张的版本' }), el('div', { style: 'display:flex;gap:6px;margin:0 0 6px' }, vName, keep, mono))
   if (a.versions.length) {
     const grid = el('div', { className: 'grid2' }), canon = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v), now = v => !!S.L && canon(v.look) === canon(S.L)
     a.versions.forEach((v, n) => {

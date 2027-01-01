@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import auto as oneclick, cull, dxo, engine, masks, reframe, series
+from . import auto as oneclick, bw, cull, dxo, engine, masks, reframe, series
 from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export, export_name, reveal
@@ -79,6 +79,7 @@ class H(BaseHTTPRequestHandler):
                 a = asset(q['id']); pick = [float(v) for v in q['pick'].split(',')] if q.get('pick') else None
                 return self.send(200, masks.matte(a['path'], q.get('kind') if q.get('kind') in masks.FOUND else 'subject', pick, bool(q.get('all')),
                                                   float(q['choke']) if q.get('choke') else None, trim_of(a['path'], json.loads(a['meta'] or '{}'))))
+            if u.path == '/api/bw/plan': return self.send(200, bw.plan(asset(q['id']), bool(q.get('rank'))))          # the black-and-white set of one photo, nothing saved
             if u.path == '/api/series':            # the frames shot with this one: its burst at a gap of minutes (gap= seconds)
                 ids = series.series(q['id'], float(q['gap']) if q.get('gap') else None); return self.send(200, dict(ids=ids, names=[asset(i)['name'] for i in ids]))
             if u.path == '/api/auto/plan':         # what 一键出图 would do to one photo, nothing saved: id=, ratio=3:2, style=<preset>
@@ -156,6 +157,12 @@ class H(BaseHTTPRequestHandler):
                 if not ids_of(b): raise ValueError('没有选照片')
                 args = (ids_of(b), oneclick.ratio_of(b.get('ratio', '3:2')), b.get('model') or False, oneclick.style_of(b.get('style')), b.get('out'))
                 threading.Thread(target=oneclick.run, args=args, daemon=True).start(); time.sleep(.05)
+            elif p == '/api/bw':                    # {ids, use?: 黑白 | 黑白 高调 | 黑白 低调, rank?: true}
+                if JOB['auto'] and JOB['auto']['running']: raise ValueError('上一批还没完')
+                if not ids_of(b): raise ValueError('没有选照片')
+                if b.get('use') and b['use'] not in bw.NAMES.values(): raise ValueError(f'use 只能是 {"、".join(bw.NAMES.values())}')
+                if engine.problem(): raise ValueError(engine.problem())
+                threading.Thread(target=bw.run, args=(ids_of(b), b.get('use') or None, bool(b.get('rank'))), daemon=True).start(); time.sleep(.05)
             elif p == '/api/reframe':               # {ids, shapes?} reframe and keep; {id, use: name} that crop becomes the edit's; {id, save: name} the edit's crop under a name; {id, drop: name}
                 if 'use' in b: c = reframe.crop_named(asset(b['id']), b['use']); set_edit([b['id']], patch=dict(crop=c or [0, 0, 1, 1]))
                 elif 'save' in b: extra['reframe'] = {str(b['id']): dict(name=asset(b['id'])['name'], shapes=reframe.keep(b['id'], b['save']))}
@@ -231,6 +238,8 @@ def describe():
               'A photo with a denoised DNG is rendered from it (asset.dxo = {on}); use:false goes back to the original, use:true to the DNG again; crop and masks are moved to the other frame. asset.wants = it would gain (RAW from ISO 800)'),
             E('POST', '/api/ai/command', '{text, ids}', 'one turn of the conversation: a sentence becomes operations; watch job.ai, read state.chat'),
             E('POST', '/api/auto', '{ids, ratio:"3:2"|"16:9"|"none", model:false|"haiku", style:"<preset name>", out:"<folder>"}', '一键出图: tone, crop, level and check each photo with no model (or a small one for the unsure ones); watch job.auto {total, done, items:[{id, name, state: done|look|failed, why, line}], say}; state.auto keeps each photo\'s report and its earlier edit'),
+            E('POST', '/api/bw', '{ids, use?:"黑白"|"黑白 高调"|"黑白 低调", rank?:true}', '黑白: for each photo three versions (asset.versions) named 黑白, 黑白 高调, 黑白 低调: bw_mix found on the render so the subject\'s grey leaves the ground\'s, whites and blacks moved until there is a real black and white; the edit is not changed unless use names the version to switch to (undo with /api/auto/undo). rank: only the hint, nothing saved. Watch job.auto (title 黑白): items [{id, name, state: done|look|failed, hint: strong|fair|weak, gap, line, why}], strongest shapes first'),
+            E('GET', '/api/bw/plan?id=&rank=', None, 'the same for one photo, nothing saved: {hint, say, gap: [before the mix, after], mix: {band: value}, looks: {name: look}, lacks: {name: words}}'),
             E('POST', '/api/reframe', '{ids, shapes:["3:2","16:9","4:5","1:1"]} | {id, use:"4:5"} | {id, save:"4:5"} | {id, drop:"4:5"}', '交付裁切: a crop round the subject for each shape, each checked ({reframe: {id: {name, shapes: {"4:5": {state: ok|cut|none, crop, px:[w,h], why}}}}}); the ones that hold the subject are kept in asset.crops = {name: [x,y,w,h]}, beside the edit. A wide shape follows the photo (a vertical one gets 9:16), a tall one is as written. use: that crop becomes the edit\'s crop; save: the edit\'s crop under that name; drop: forget it. POST /api/export with crops:true sends one file per named crop (…__16x9)'),
             E('POST', '/api/sync', '{ref, ids | series:true, only:["光影","颜色",...], match:true}', '同步: the reference photo\'s look (version 2) on the other photos, or with series on every frame of its series; each keeps its own crop and straighten, found masks find their place, a radial follows the subject, and light.exposure is nudged (at most 1 stop) until the median lightness inside the crop is the reference\'s. only: the schema group names to carry (and 蒙版); watch job.auto (title 同步); undo with /api/auto/undo'),
             E('GET', '/api/series?id=&gap=180', None, '{ids, names}: the frames shot with this one, in time order: no gap longer than `gap` seconds and no change of scene between them'),

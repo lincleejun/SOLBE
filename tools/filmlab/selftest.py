@@ -1679,6 +1679,53 @@ def reframe_gives_checked_crops_in_every_shape():
     call('/api/remove', dict(ids=list(ids.values())))
 
 
+# ---- 12. 黑白 (lab/bw.py): three versions, a channel mix found on the render, both ends of the range -------------
+
+@check
+def black_and_white_set_mixes_channels_and_reaches_both_ends():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft()
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))
+    from lab import bw
+    ok([bw.hint(40)[0], bw.hint(-40)[0], bw.hint(20)[0], bw.hint(4)[0], bw.hint(None)[0]] == ['strong', 'strong', 'fair', 'weak', 'fair'], 'hint')
+    w, h, cx, cy, r = 600, 400, 330, 180, 70; d = T.dir / 'bw'; d.mkdir(); tex = lambda x, y: (x * 37 + y * 91) % 23 - 11; names = ['黑白', '黑白 高调', '黑白 低调']
+    def disc(name, inside, outside): write_png(d / name, w, h, bytes(max(0, min(255, c + tex(x, y))) for y in range(h) for x in range(w) for c in (inside if (x - cx) ** 2 + (y - cy) ** 2 <= r * r else outside)))
+    disc('hue.png', (205, 95, 90), (70, 135, 95)); disc('dark.png', (32, 32, 36), (150, 156, 162)); write_png(d / 'even.png', 120, 80, bytes([110, 120, 130]) * (120 * 80))     # a red disc on green of about the same grey; a dark disc on a light ground; nothing
+    ids = {a['name']: a['id'] for a in call('/api/import', dict(paths=[str(d)]))['assets'] if a['path'].startswith(str(d))}; ok(len(ids) == 3, f'the fixtures were not imported: {ids}'); hue, dark, even = ids['hue.png'], ids['dark.png'], ids['even.png']
+    ok('没有选照片' in refused('/api/bw', dict(ids=[])) and 'use 只能是' in refused('/api/bw', dict(ids=[hue], use='sepia')), 'bad requests were not refused')
+    own = dev({'finish.angle': 1, 'light.contrast': 9}, crop=[.1, .05, .8, .9]); call('/api/edit', dict(ids=[dark], look=own)); call('/api/version', dict(id=dark, save='mine')); own = asset(dark)['edit']
+    p = call(f'/api/bw/plan?id={hue}'); ok(list(p['looks']) == names and not asset(hue)['versions'] and asset(hue)['edit'] is None, 'a plan must not save anything')
+    call('/api/bw', dict(ids=list(ids.values()))); j = job('auto'); it = {x['name']: x for x in j['items']}
+    ok(j['title'] == '黑白' and j['done'] == 3 and not j['failed'] and [x['name'] for x in j['items']][0] == 'dark.png' and it['dark.png']['hint'] == 'strong', f'the batch, strongest shape first: {j}')
+    ok(asset(hue)['edit'] is None and asset(dark)['edit'] == own and [v['name'] for v in asset(dark)['versions']] == ['mine'] + names and [v['name'] for v in asset(even)['versions']] == names, 'three versions beside the edit, which stays; versions that were there stay')
+    V = {n: {v['name']: v['look'] for v in asset(i)['versions']} for n, i in ids.items()}
+    for n, vs in V.items():
+        for k in names: ok(vs[k]['v'] == 2 and vs[k]['film'] is None and vs[k]['p']['treatment'] == 'bw' and chroma(shot(ids[n], vs[k])) < .01, f'{n} {k} is not black and white: {vs[k]}')
+    ok(all(V['dark.png'][k]['crop'] == own['crop'] and V['dark.png'][k]['p']['finish.angle'] == 1 and 'light.contrast' in V['dark.png'][k]['p'] and V['dark.png'][k]['p']['light.contrast'] != 9 for k in names), 'a version keeps the photo\'s crop and straighten, not its colour edit')
+    # the channel mix: found on the render, and it does what it says
+    mix = {k[7:]: v for k, v in V['hue.png']['黑白']['p'].items() if k.startswith('bw_mix.')}; g0, g1 = p['gap']; ok(mix and abs(g1) >= abs(g0) + 8 and all(abs(v) <= 60 for v in mix.values()) and '通道混合把差距' in it['hue.png']['line'], f'the mix should pull the red disc off the green ground: gap {g0} -> {g1}, {mix}')
+    part = lambda pic: (mean(pic.crop(int(cx / w * pic.w) - 8, int(cy / h * pic.h) - 8, 16, 16).luma()), mean(pic.crop(4, 4, 30, 20).luma()))
+    L = V['hue.png']['黑白']; a, b = part(shot(hue, L)), part(shot(hue, {**L, 'p': {k: v for k, v in L['p'].items() if not k.startswith('bw_mix.')}}))
+    ok(abs(a[0] - a[1]) > abs(b[0] - b[1]) + .04, f'with the mix the disc stands further off the ground: {abs(a[0] - a[1]):.3f} against {abs(b[0] - b[1]):.3f} without')
+    ok(not any(k.startswith('bw_mix.') for k in V['even.png']['黑白']['p']) and '没有认出主体' in it['even.png']['line'], 'a frame without a subject gets no mix, and says so')
+    # the three directions, and both ends of the range where the picture has them
+    med = {}; end = {}
+    for k in names: l = sorted(shot(dark, V['dark.png'][k], 'lg').crop(round(.1 * 600) + 8, round(.05 * 400) + 8, 440, 330).luma()); med[k] = l[len(l) // 2]; end[k] = (l[len(l) // 200], l[-len(l) // 200])
+    ok(med['黑白 高调'] > med['黑白'] + .08 and med['黑白'] > med['黑白 低调'] + .3 and med['黑白 高调'] > .8, f'high-key raises the ground, low-key takes the frame down: {med}')
+    ok(end['黑白'][0] < .05 and end['黑白 高调'][0] < .08 and end['黑白 高调'][1] > .9, f'黑白 and 高调 of a dark disc on a light ground should have a real black, 高调 a real white: {end}')
+    ok((end['黑白'][1] > .9) != any(y.startswith('黑白：') and '没有真正的白' in y for y in it['dark.png']['why']), f'an even ground is not stretched to white to fill the range; the version says what it lacks: {end["黑白"]} {it["dark.png"]["why"]}')
+    ok(any('黑白 低调' in y and '没有真正的白' in y for y in it['dark.png']['why']), f'a low-key version with nothing light in it must say so: {it["dark.png"]["why"]}')
+    call('/api/bw', dict(ids=[hue], use='黑白 低调')); job('auto'); ok(asset(hue)['edit'] == V['hue.png']['黑白 低调'], 'use makes that version the edit')
+    back = call('/api/auto/undo', dict(ids=[hue])); ok(back['undone'] == 1 and asset(hue)['edit'] is None and len(asset(hue)['versions']) == 3, 'undo gives the edit back and leaves the versions')
+    call('/api/version', dict(id=even, delete=0)); call('/api/bw', dict(ids=[even, dark], rank=True)); j = job('auto'); ok(len(asset(even)['versions']) == 2 and '什么都没存' in j['say'] and j['items'][0]['name'] == 'dark.png', f'rank only orders the frames: {j["say"]}')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; r = subprocess.run([sys.executable, str(HERE / 'filmlab'), 'bw', 'hue.png', '--use', '高调'], env=env, capture_output=True, text=True)
+    ok(r.returncode == 0 and '现在用的是 黑白 高调' in r.stdout and asset(hue)['edit']['p']['treatment'] == 'bw', f'filmlab bw: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    call('/api/remove', dict(ids=list(ids.values())))
+    return f'mix {", ".join(f"{k} {v:+.0f}" for k, v in mix.items())}: gap {abs(g0):.0f} -> {abs(g1):.0f}'
+
+
 @check
 def removal():
     s = call('/api/remove', dict(ids=[T.ids['grey.png']])); ok(all(a['name'] != 'grey.png' for a in s['assets']) and len(s['assets']) == 3, 'the photo was not removed')

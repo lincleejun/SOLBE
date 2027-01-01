@@ -1,5 +1,5 @@
 // 一键出图: the button in the selection bar, its progress, and the report panel (the photos that need a look first).
-import { $, byId, call, el, img, S, toast, viewBox } from './core.js'
+import { $, api, byId, call, el, img, S, toast, viewBox } from './core.js'
 import { drawLib } from './library.js'
 import { open } from './develop.js'
 
@@ -14,6 +14,13 @@ export async function sync(ref, ids) {
   const to = ids.filter(i => i !== ref); let s
   try { s = await call('/api/sync', to.length ? { ref, ids: to } : { ref, series: true }) } catch (e) { return }
   toast(`正在把 ${byId(ref).name} 的效果同步到 ${s.syncing} 张；出图报告里有每张的情况，可以全部撤销`); $('#autoPanel').hidden = false; if (S.view === 'lib') drawLib()
+}
+// 黑白: three versions on each photo (黑白, 黑白 高调, 黑白 低调); the edit stays. Resolves when the batch is done, with the state loaded again
+export async function bw(ids) {
+  try { await call('/api/bw', { ids }) } catch (e) { return }
+  if (S.view === 'lib') { $('#autoPanel').hidden = false; drawLib() }
+  for (;;) { const j = (await api('/api/job')).auto; if (!j || !j.running) break; await new Promise(r => setTimeout(r, 400)) }
+  return call('/api/state')
 }
 const rows = () => {            // the running or last batch in the order it reports (failed, to look at, done); else what the daemon kept about earlier ones
   const j = S.st.job.auto; if (j) return j.items.filter(x => byId(x.id))
