@@ -134,3 +134,17 @@ Notes for whoever merges: R13 needs the Swift package built again (`filmlab-matt
 | R20 | Of those 429 synced frames 143 are flagged; not yet looked at why. A sync of hundreds from the command line starts without saying how many. | open |
 | R21 | 黑白三版 on the eagle: none of the three versions reaches a real white (54, 77, 37), as its report says. | open |
 | R22 | 交付裁切 on DSC00172 gives all four shapes; 4:5 and 1:1 sit on the 2000 px floor. Not yet looked at as pictures. | open |
+
+### Round 5 (2026-12-31): 609 pipeline picks cut to 100 and retouched (two cards, about 6,000 frames, BirdCM picks)
+
+How: the exported JPEGs judged, nothing rendered for the 609. Sharpness measured on the bird; haiku ranks sheets of 8 within a species (10 agents, about 90 s each, 115 of 609 called unusable, 350 on the shortlist); opus picks by species group (6 agents); the lead looks at every pick after one-click. The owner's rule arrived mid-way: no dives, no face or eye that cannot be seen, and a species with a handful of frames is probably misidentified.
+
+| # | Finding | State |
+|---|---|---|
+| R23 | The opus picks kept dives, backs of heads and closed eyes as "action" and "expression": 30 of the first 100 went out under the owner's rule. The rule has to be in the first brief, as a hard gate before any ranking. | done by hand; not in the tool |
+| R24 | One-click on a white bird that fills the frame (Snowy Egret, 5 frames): exposure −0.45 to −0.56, the egret comes out grey; and "裁切会切到主体，没有裁切" leaves the frame 3:2. Set by hand: exposure +0.05 and a full-width 16:9 band that keeps the head. | open |
+| R25 | A dark bird against grey sky (hawk in flight, starling, Acorn Woodpecker, Hooded Mergansers): one-click says "主体几乎是黑的" and stops. Subject mask exposure +0.6 to +1.3, shadows +20 to +35 gave feathers without a visible halo at 1400 px. 21 of 100 carried that flag; most were black ducks that are right as they are. | open: the flag cannot tell a black bird from an underexposed one |
+| R26 | `filmlab export` keeps the last `--long-edge`: after previews at 1400 the "full size" export came out 1400 px wide without a word. `--long-edge 0` is the way back. | open |
+| R27 | A small bird is cropped to the 2000 px floor measured on a full frame; on an APS-C frame (4,512 px wide) a hand crop of 0.30 gives 1,354 px. The CLI takes any crop without saying how many pixels are left. | open |
+| R28 | `render --size lg` shows the frame without the crop; only export shows it. | open |
+| R29 | Classifier labels with one frame each: Yellow-billed Loon and Great Crested Grebe are Common Loons, Neotropic Cormorant is a Double-crested, Velvet Scoter, Common Scoter and Pigeon Guillemot are diving Surf Scoters (probable), Pacific Loon and Long-tailed Duck cannot be told from the frame. None is in the 100. | reported to the owner |
