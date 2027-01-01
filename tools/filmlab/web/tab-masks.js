@@ -22,7 +22,7 @@ const aim = () => { $('#stage').classList.toggle('aim', !!mode); drawHandles() }
 
 // a point of the picture on screen as a point of the uncropped, unstraightened photo, which is where recipes live
 // (the other direction is turned() in lab/masks.py)
-function at(e) { const r = $('#frame').getBoundingClientRect(); return toPhoto([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height], S.L.crop, angleOf(S.L), V.ar) }
+export function at(e) { const r = $('#frame').getBoundingClientRect(); return toPhoto([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height], S.L && S.L.crop, angleOf(S.L), V.ar) }
 
 // Handles: the unfolded gradient or ellipse is drawn on the picture and held by its points. A gradient has its two ends (the filled one is
 // where the effect is full); an ellipse its centre and the ends of its two radii. Dragging one changes the recipe as it moves, and the picture follows.

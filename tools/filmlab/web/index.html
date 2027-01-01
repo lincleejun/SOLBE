@@ -12,6 +12,7 @@
   <div class="seg"><button id="vLib">图库</button><button id="vDev">修图</button></div>
   <span style="flex:1"></span>
   <button class="btn" id="aiToggle" title="和 AI 对话：选片、评星、套风格、调参数、导出">AI 助手</button>
+  <button class="btn" id="pageBtn" title="生成交付页：成片、前后对比、拍摄数据、做了什么，一个能直接打开、能发给别人的文件夹">交付页</button>
   <button class="btn primary" id="exportBtn">导出</button>
 </header>
 
@@ -60,7 +61,7 @@
           <img id="after" alt=""><img id="before" alt=""><img id="clipov" alt="" hidden>
           <div id="bar" hidden><button id="knob" aria-label="拖动对比">⇔</button></div>
           <span class="tag" id="tagL" style="left:10px"></span><span class="tag" id="tagR" style="right:10px"></span>
-          <div id="maskGuide" hidden></div><svg id="maskHandles" hidden></svg>
+          <div id="maskGuide" hidden></div><svg id="maskHandles" hidden></svg><div id="spotLayer" hidden></div>
           <div id="cropbox" hidden><b data-h="nw" style="left:0;top:0;cursor:nwse-resize"></b><b data-h="n" style="left:50%;top:0;cursor:ns-resize"></b><b data-h="ne" style="left:100%;top:0;cursor:nesw-resize"></b><b data-h="e" style="left:100%;top:50%;cursor:ew-resize"></b><b data-h="se" style="left:100%;top:100%;cursor:nwse-resize"></b><b data-h="s" style="left:50%;top:100%;cursor:ns-resize"></b><b data-h="sw" style="left:0;top:100%;cursor:nesw-resize"></b><b data-h="w" style="left:0;top:50%;cursor:ew-resize"></b></div>
         </div>
         <div id="paneB" hidden><div id="frameB"><img id="beforeB" alt=""><span class="tag" id="tagB" style="left:10px"></span></div></div>
@@ -96,10 +97,12 @@
       <canvas id="hist" width="712" height="260" style="width:100%;height:130px;display:block;border-bottom:1px solid var(--line);background:#0a0908" title="直方图：灰色是亮度，彩线是红绿蓝"></canvas>
       <div class="dim" style="font-size:12.5px;padding:4px 8px 4px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px"><span id="clip" style="flex:1"></span><button class="btn" id="clipBtn" style="padding:1px 8px;font-size:12px" title="在画面上标出来（J）：蓝色 = 暗部堵死，红色 = 高光没层次">标出来 J</button></div>
       <div id="checks"></div>
-      <div id="tabs"><button data-t="films">风格</button><button data-t="adjust">调整</button><button data-t="masks">蒙版</button><button data-t="ai">AI</button></div>
+      <div id="noteBox"><input type="text" id="nTitle" placeholder="标题（交付页上用）" aria-label="标题"><input type="text" id="nNote" placeholder="备注" aria-label="备注"></div>
+      <div id="tabs"><button data-t="films">风格</button><button data-t="adjust">调整</button><button data-t="masks">蒙版</button><button data-t="spots">去脏点</button><button data-t="ai">AI</button></div>
       <div class="pane" id="films"></div>
       <div class="pane" id="adjust" hidden></div>
       <div class="pane" id="masks" hidden></div>
+      <div class="pane" id="spots" hidden></div>
       <div class="pane" id="ai" hidden></div>
     </aside>
   </section>
@@ -138,6 +141,14 @@
   <h3>导出</h3>
   <div class="form">
     <span class="dim">范围</span><select id="xScope"></select>
+    <span class="dim">用途</span><select id="xUse" title="投稿：按一套比赛规则检查每张的调整，固定成 sRGB JPEG、保留 EXIF、不加边，并在每张旁边写一份记录"></select>
+    <div id="xEntry" hidden>
+      <div class="row" style="flex-wrap:wrap"><label><input type="checkbox" id="eMasks"> 允许局部蒙版</label><label><input type="checkbox" id="eSpots"> 允许去脏点</label><label><input type="checkbox" id="eFilm"> 允许胶片</label>
+        <label class="dim">裁切至少保留 <input type="number" id="eCrop" min="0" max="100" step="5" style="width:62px"> %</label></div>
+      <div id="eSay"></div>
+      <label id="eForceBox" hidden><input type="checkbox" id="eForce"> 不符合的也导出（记录里会写明哪里不符合）</label>
+      <div class="row" style="margin-top:6px"><input type="text" id="eName" placeholder="改过的规则起个名字" style="width:180px"><button class="btn" id="eSave">存为我的规则</button><span class="dim">长边、质量、文件名也是规则的一部分</span></div>
+    </div>
     <span class="dim">格式</span><div class="row"><select id="xFormat"><option value="jpg">JPEG</option><option value="tiff">TIFF 16 位</option><option value="heic">HEIC</option><option value="png">PNG 16 位</option></select><label class="dim" id="xQ">质量 <input type="number" id="xQuality" min="0.3" max="1" step="0.01" style="width:74px"></label></div>
     <span class="dim">长边</span><div class="row"><input type="number" id="xEdge" min="0" step="100" style="width:110px"><span class="dim">像素，0 = 原尺寸</span></div>
     <span class="dim">色彩</span><label><input type="checkbox" id="xP3"> Display P3（不勾是 sRGB）</label>
@@ -149,6 +160,16 @@
   <p class="dim" style="margin:14px 0 0">文件名里可以用 {name} 原名、{style} 胶片-相纸（不过胶片是 develop）、{date} 拍摄日期、{seq} 这次导出的序号。<span id="xSample"></span> 已有同名文件时自动加序号，不覆盖。没有效果的 RAW 按默认显影导出，其他格式按原样。输出锐化只对新引擎显影的照片起作用。</p>
   <p id="xCheck" hidden style="margin:10px 0 0;color:var(--bad)"></p>
   <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="xGo">导出</button></div>
+</dialog>
+<dialog id="pageDlg">
+  <h3>生成交付页</h3>
+  <div class="form">
+    <span class="dim">范围</span><select id="pScope"></select>
+    <span class="dim">标题</span><input type="text" id="pTitle">
+    <span class="dim">存到</span><input type="text" id="pOut" spellcheck="false" style="width:380px">
+  </div>
+  <p class="dim" style="margin:14px 0 0">一个文件夹：index.html（直接双击打开，不用联网）、每张的成片和调整前、manifest.json 和 manifest.csv。每张照片的标题和备注在修图页右边填。什么都不会上传。</p>
+  <div class="actions"><button class="btn" data-close>取消</button><button class="btn primary" id="pGo">生成</button></div>
 </dialog>
 <div id="toast" role="alert" hidden></div>
 

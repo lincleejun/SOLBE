@@ -1,5 +1,5 @@
 """Export: full-size renders into a folder, as a background job (JOB['export'])."""
-import json, math, re, subprocess, time
+import json, math, re, subprocess, threading, time
 from pathlib import Path
 
 from . import engine
@@ -37,10 +37,30 @@ def full_edge(a, L, o):
     return round(max(w, h) * s) + 1 if s < 1 else 0          # ponytail: the crop is then cut from a smaller frame, so the short side can round one pixel away from the unsharpened export's
 
 
-def export(ids, o):
+def look(a):
+    """what a photo goes out as: its edit; an unedited RAW as the page shows it, the default develop; None = the file as it is"""
+    L = json.loads(a['edit'] or 'null')
+    return dict(v=2, film=None, p={}) if not L and Path(a['path']).suffix.lower() in RAW and engine.available() else L
+
+
+def one(a, L, f, o):
+    """photo a with look L into file f; o: format's quality, long_edge, p3, border, sharpen. fit (lab/page.py): LightCraft renders no larger than needed"""
+    extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else []) + (['--border', str(o['border'])] if o.get('border') else [])
+    if L and L.get('v') == 2:           # LightCraft develops the whole frame into a 16-bit TIFF; solbe-film cuts the crop out of it and encodes
+        tmp = CACHE / 'export' / f'{a["id"]}-{threading.get_ident()}.tiff'; tmp.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            sharp = dict(sharpen='screen', sharpenAmount=o['sharpen'], longEdge=full_edge(a, L, o)) if o.get('sharpen') else dict(longEdge=full_edge(a, L, o)) if o.get('fit') else {}        # LightCraft sharpens for the screen at the size that goes out
+            develop(a, L, tmp, p3=bool(o.get('p3')), bitDepth=16, colorSpace='displayP3' if o.get('p3') else 'srgb', **sharp)
+            run([str(BIN), str(tmp), '-o', str(f), '--finish', '--meta', a['orig'], *extra] + (['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
+        finally: tmp.unlink(missing_ok=True)
+    else: run(command(a['path'], f, L, extra=extra, auto=auto(a)))
+
+
+def export(ids, o, after=None):
+    """after(job): called when the files are written and before the job says it is done (lab/entry.py writes its records there)"""
     out = Path(o['out']).expanduser(); out.mkdir(parents=True, exist_ok=True)
     ids = list(dict.fromkeys(ids))                                     # a photo named twice is exported once
-    job = JOB['export'] = dict(total=len(ids), done=0, failed=[], out=str(out), running=True, files=[])
+    job = JOB['export'] = dict(total=len(ids), done=0, failed=[], out=str(out), running=True, files=[], of={})          # of: photo id -> its file
     rows, twins = [], {}
     for i in ids:                       # a photo removed from the project since the page was drawn: it fails alone, the job must still end
         try: rows.append(asset(i))
@@ -51,22 +71,13 @@ def export(ids, o):
     for seq, a in enumerate(rows, 1):
         try:
             if not Path(a['path']).is_file(): raise ValueError(f'找不到文件（移走了，或者硬盘没接上）：{a["path"]}')
-            L = json.loads(a['edit'] or 'null')
-            if not L and Path(a['path']).suffix.lower() in RAW and engine.available(): L = dict(v=2, film=None, p={})        # an unedited RAW goes out as the page shows it: the default develop
-            f = export_name(a, L, o['format'], out, twins, o.get('name'), seq)
-            extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else []) + (['--border', str(o['border'])] if o.get('border') else [])
-            if L and L.get('v') == 2:           # LightCraft develops the whole frame into a 16-bit TIFF; solbe-film cuts the crop out of it and encodes
-                tmp = CACHE / 'export' / f'{a["id"]}.tiff'; tmp.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    sharp = dict(sharpen='screen', sharpenAmount=o['sharpen'], longEdge=full_edge(a, L, o)) if o.get('sharpen') else {}        # LightCraft sharpens for the screen at the size that goes out
-                    develop(a, L, tmp, p3=bool(o.get('p3')), bitDepth=16, colorSpace='displayP3' if o.get('p3') else 'srgb', **sharp)
-                    run([str(BIN), str(tmp), '-o', str(f), '--finish', '--meta', a['orig'], *extra] + (['--crop', ','.join(map(str, L['crop']))] if L.get('crop') else []))
-                finally: tmp.unlink(missing_ok=True)
-            else: run(command(a['path'], f, L, extra=extra, auto=auto(a)))
-            job['files'].append(str(f))
+            L = look(a); f = export_name(a, L, o['format'], out, twins, o.get('name'), seq); one(a, L, f, o)
+            job['files'].append(str(f)); job['of'][a['id']] = str(f)
         except Exception as e: job['failed'].append(f'{a["name"]}: {e}')
         job['done'] += 1; bump()
-    job['running'] = False; bump()          # ponytail: an exception outside the loops would leave running set; there is no code there that can raise now
+    try:
+        if after: after(job)
+    finally: job['running'] = False; bump()          # whatever after() does, the job ends
 
 
 def reveal(path):

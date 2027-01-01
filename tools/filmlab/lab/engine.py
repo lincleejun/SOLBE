@@ -8,6 +8,7 @@ and nothing carries from one request to the next. All calls go through one lock;
 import base64, json, math, os, re, struct, subprocess, threading, time, zlib
 from pathlib import Path
 
+from . import spots
 from .schema import ANGLE
 from .store import BIN, HERE, HOME
 
@@ -50,6 +51,7 @@ def settings(L):
             for part in parents: d = d.setdefault(part, {})
             d[leaf] = v
     s['masks'] = [mask(m, n) for n, m in enumerate(L.get('masks') or [], 1)]
+    s['spots'] = spots.settings(L)
     if vignetted(L): s['vignette']['crop_frame'] = L['crop']          # the vignette belongs to the crop, which is cut out of the whole frame afterwards
     return s
 

@@ -232,3 +232,14 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
 #cmpStrip .thumb.rej img{opacity:.35}
 #cmpStrip .score i{top:0;right:auto;width:auto;height:auto;border-radius:0;box-shadow:none}
 #cmpStrip .thumb>i{background:var(--ok)}
+/* 去脏点: circles on the picture, the candidates' zoomed tiles; title and note */
+#spotLayer{position:absolute;inset:0;z-index:2;pointer-events:none}
+#spotLayer i{position:absolute;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;border:1.5px solid var(--amber);box-shadow:0 0 0 1px #000a;pointer-events:auto;cursor:nwse-resize;min-width:9px}
+#spotLayer i.on{border-color:#fff}#spotLayer i.cand{border:1.5px dashed #fff;cursor:pointer}#spotLayer i.cand.off{opacity:.35}
+#spotLayer b{position:absolute;left:100%;top:-8px;font:11px ui-monospace,Menlo,monospace;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;line-height:1}
+.spotgrid{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.spotgrid .tile{width:64px;height:64px;padding:0;border:2px solid var(--amber);border-radius:4px;position:relative;background-repeat:no-repeat;cursor:pointer}
+.spotgrid .tile.off{border-color:var(--line);opacity:.45}.spotgrid .tile b{position:absolute;left:3px;top:2px;font:11px ui-monospace,Menlo,monospace;color:#fff;text-shadow:0 0 3px #000}
+#noteBox{display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line)}#noteBox input{flex:1;min-width:0;font-size:12.5px}
+#xEntry{grid-column:1/-1;padding:8px 10px;border:1px solid var(--line);border-radius:6px}#xEntry label{margin-right:12px}#eSay p{margin:4px 0}
+#exportDlg{max-height:94vh;overflow-y:auto}

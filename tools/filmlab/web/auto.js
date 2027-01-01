@@ -4,9 +4,10 @@ import { drawLib } from './library.js'
 import { open } from './develop.js'
 
 // the batch runs in the daemon; every finished photo moves the state's rev, so the event stream in main.js redraws the library and this panel
+// also: black and white is kept as a second version of the photos it clearly suits; the edit stays the natural one
 export async function oneclick(ids) {
   if (!ids.length) return
-  try { await call('/api/auto', { ids, ratio: $('#autoRatio').value }) } catch (e) { return }
+  try { await call('/api/auto', { ids, ratio: $('#autoRatio').value, also: ['bw'] }) } catch (e) { return }
   $('#autoPanel').hidden = false; drawLib()
 }
 const rows = () => {            // the running or last batch in the order it reports (failed, to look at, done); else what the daemon kept about earlier ones
@@ -31,7 +32,7 @@ export function drawAuto() {
     ...list.map(x => {
       const a = byId(x.id), kept = S.st.auto[x.id], pic = el('img', { src: img(a.id, a.edit), loading: 'lazy', alt: x.name }); pic.style.objectViewBox = viewBox(a.edit && a.edit.crop)
       const it = el('div', { className: 'it ' + x.state, title: '单击在图库里选中，双击打开修图' }, pic, el('div', {}, el('b', { textContent: x.name }),
-        ...(x.why || []).map(w => el('p', { className: 'why', textContent: w })), el('p', { className: 'dim', textContent: x.line || '' }),
+        ...(x.why || []).map(w => el('p', { className: 'why', textContent: w })), el('p', { className: 'dim', textContent: x.line || '' }), (x.also || []).length ? el('p', { className: 'why', textContent: `另有一个版本可选：${x.also.join('、')}` }) : null,
         busy || x.state === 'failed' ? null : !kept ? el('p', { className: 'dim', textContent: '（已撤销）' }) : JSON.stringify(kept.look) !== JSON.stringify(a.edit) ? el('p', { className: 'dim', textContent: '（之后改过）' }) : null))
       it.onclick = () => { S.sel = new Set([x.id]); S.cur = S.anchor = x.id; drawLib(); const c = $(`.cell[data-id="${x.id}"]`); if (c) c.scrollIntoView({ block: 'nearest' }) }
       it.ondblclick = () => open(x.id)
