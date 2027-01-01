@@ -16,7 +16,7 @@ import json, math, os, plistlib, re, shlex, shutil, subprocess, threading, time
 from pathlib import Path
 
 from .schema import ANGLE
-from .store import BIN, CACHE, HOME, JOB, bump, db, lock
+from .store import BIN, CACHE, HOME, JOB, bump, crops_moved, db, lock
 
 APP = 'com.dxo-labs.PureRAWv6.standalone'
 OPEN = 'DxO PureRAW 6.app/Contents/MacOS/PureRAWv6$|MacOS/PureRAWv6 '          # the application itself; its Finder extension is always there
@@ -165,7 +165,8 @@ def use(ids, on=True):
         if bool(d['on']) == bool(on): continue
         if on and not Path(d['path']).is_file(): raise ValueError(f'{r["name"]} 降噪后的 DNG 不见了：{d["path"]}')
         vs = [dict(v, look=json.loads(remap(json.dumps(v['look']), d, back=not on))) for v in json.loads(r['versions'] or '[]')]          # the photo's kept versions move with its edit
-        d['on'] = bool(on); c.execute('UPDATE asset SET dxo=?, edit=?, versions=? WHERE id=?', (json.dumps(d), remap(r['edit'], d, back=not on), json.dumps(vs, ensure_ascii=False) if vs else None, r['id']))
+        d['on'] = bool(on); c.execute('UPDATE asset SET dxo=?, edit=?, versions=?, crops=? WHERE id=?', (json.dumps(d), remap(r['edit'], d, back=not on), json.dumps(vs, ensure_ascii=False) if vs else None,
+                                                                                    crops_moved(r['crops'], r['edit'], lambda e: remap(e, d, back=not on)), r['id']))          # and its named crops
     c.commit()
 
 

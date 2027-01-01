@@ -22,6 +22,10 @@
     filmlab match PHOTOS --ref <picture>      fit stock and settings to a reference picture
     filmlab auto PHOTOS [--ratio 3:2|16:9|none] [--model haiku|sonnet | --no-model] [--style PRESET] [--export DIR] [--undo]
                                               一键出图: tone, crop, level, check every photo; says which ones need a look. No model unless --model.
+    filmlab reframe PHOTOS [--shapes 3:2,16:9,4:5,1:1]
+                                              交付裁切: a crop round the subject for each shape, each checked for a cut subject; kept on the photo beside its edit.
+                                              Exit code 1 when a shape could not be made. A wide shape follows the photo (a vertical one gets 9:16); a tall one is as written
+    filmlab reframe PHOTO --use NAME | --save NAME | --drop NAME      that crop becomes the edit's crop; the edit's crop is kept under that name; forget it
     filmlab sync REF [PHOTOS] [--only 光影,颜色,…] [--no-match]
                                               同步: REF's look on PHOTOS (without PHOTOS: on the frames shot with it, minutes apart at most, same scene); each keeps its
                                               own crop and straighten and gets its own exposure nudge to match REF. --only: group names of `filmlab knobs`, and 蒙版.
@@ -31,6 +35,7 @@
     filmlab check PHOTOS [--box l,t,r,b]      measure each result against the photo before film; worst first; exit code 1 when any has a problem, 2 when some could not be checked
     filmlab export PHOTOS [--format jpg|tiff|heic|png] [--long-edge N] [--quality Q] [--border PCT] [--p3] [--out DIR] [--no-check]
                           [--sharpen low|standard|high] [--name '{date}_{name}__{style}']      output sharpening for the screen; the file name from {name} {style} {date} {seq}
+                          [--crops]                       one file per delivery crop of each photo that has them (…__16x9), see reframe
     filmlab denoise [PHOTOS] [--wait]         DxO PureRAW in the background, one photo at a time; without PHOTOS: every RAW from ISO 800 without a denoised DNG
     filmlab denoise --status                  the job: what is done, skipped, failed and why
     filmlab denoise PHOTOS --original | --dxo render from the original again, or from the denoised DNG again (crop and masks follow)
@@ -366,6 +371,18 @@ def main():
             p = next((p for p in s['presets'] if p['name'] == rest[1]), None) or die(f'没有这个预设：{rest[1]}')
             api('/api/preset', dict(id=p['id'], delete=True)); print(f'已删除预设：{rest[1]}')
         else: die('preset save <name> --from <photo> | preset rm <name>')
+    elif cmd == 'reframe':
+        if not rest: die('reframe PHOTOS [--shapes 3:2,16:9,4:5,1:1] | reframe PHOTO --use NAME | --save NAME | --drop NAME')
+        A = pick(s, rest.pop(0)); one = next(((k[2:], v) for k in ('--use', '--save', '--drop') if (v := opt(rest, k)) is not None), None); shapes = opt(rest, '--shapes')
+        if rest: die(f'不认识的参数：{" ".join(rest)}')
+        r = api('/api/reframe', {'id': A[0]['id'], one[0]: one[1]} if one else dict(ids=[a['id'] for a in A], **(dict(shapes=[x.strip() for x in shapes.split(',') if x.strip()]) if shapes else {})))
+        if as_json: return out(r.get('reframe') or next(a for a in r['assets'] if a['id'] == A[0]['id']))
+        bad = 0
+        for p in (r.get('reframe') or {}).values():
+            print(p['name'] + (f"：没做成，{p['error']}" if p.get('error') else '')); bad += bool(p.get('error'))
+            for n, v in p['shapes'].items(): bad += v['state'] != 'ok'; print(f"  {dict(ok='好  ', cut='切到', none='不行')[v['state']]}  {n:<6}" + (f"{v['px'][0]}×{v['px'][1]}  " if v['px'] else '') + v['why'])
+        if one and one[0] != 'save': a = next(a for a in r['assets'] if a['id'] == A[0]['id']); print(f"{a['name']}：交付裁切 {'、'.join(a['crops']) or '没有'}" + (f"；现在的裁切是 {one[1]}" if one[0] == 'use' else ''))
+        if bad: sys.exit(1)
     elif cmd == 'sync':
         if not rest: die('sync REF [PHOTOS] [--only 光影,颜色] [--no-match]')
         ref = pick(s, rest.pop(0))[0]['id']; only = opt(rest, '--only'); match = not opt(rest, '--no-match', flag=True)
@@ -410,6 +427,7 @@ def main():
             v = opt(rest, k)
             if v is not None: body[key] = cast(v)
         if opt(rest, '--p3', flag=True): body['p3'] = True
+        if opt(rest, '--crops', flag=True): body['crops'] = True
         api('/api/export', body); j = wait('export', as_json)['job']['export']
         if as_json: return out(j)
         for f in j['files']: print(f)

@@ -1632,6 +1632,53 @@ def series_sync_keeps_crops_and_matches_exposure():
     return f'{j["seconds"]} s for 3 frames; exposure {", ".join(f"{v:+.2f}" for v in ev)}'
 
 
+# ---- 11. 交付裁切 (lab/reframe.py): one photo in several shapes, each checked ---------------------------
+
+@check
+def reframe_gives_checked_crops_in_every_shape():
+    try: import numpy, PIL  # noqa: F401
+    except ImportError: raise Skip('numpy or Pillow is not installed')
+    lightcraft()
+    if not MATTE.exists(): raise Skip(f'{MATTE} is missing; build the package first')
+    os.environ.update(FILMLAB_HOME=str(T.dir / 'home'), FILMLAB_CACHE=str(T.dir / 'cache'))
+    from lab import dxo, library, reframe, store
+    ok(reframe.cut([.2, .2, .5, .5], [.3, .3, .6, .6], []) == '' and '主体' in reframe.cut([.2, .2, .5, .5], [.1, .3, .6, .6], []) and '另一个' in reframe.cut([.2, .2, .5, .5], [.3, .3, .6, .6], [[.65, .4, .8, .5]])
+       and reframe.cut([.2, .2, .5, .5], [.3, .3, .6, .6], [[.75, .4, .9, .5]]) == '', 'cut: the subject must be inside, another subject inside or wholly outside')
+    ok(reframe.shape('16:9')[1] == 16 / 9 and reframe.shape('4x5') == ('4:5', .8), 'shape')
+    # the named crops follow the frame like the edit's own crop: a DxO DNG's frame, and a trim that appears at a later import
+    crops = json.dumps({'4:5': [.3, .2, .4, .5], 'full': [0, 0, 1, 1]}); m = dict(size0=[1000, 800], size1=[960, 760], map=[1, -20, 1, -20]); there = store.crops_moved(crops, None, lambda e: dxo.remap(e, m))
+    c = json.loads(there)['4:5']; ok(all(abs(a - b) < 1e-4 for a, b in zip(c, [(300 - 20) / 960, (160 - 20) / 760, 400 / 960, 400 / 760])), f'a named crop in the DNG\'s frame: {c}')
+    back = json.loads(store.crops_moved(there, None, lambda e: dxo.remap(e, m, back=True))); ok(all(abs(a - b) < 1e-4 for a, b in zip(back['4:5'], [.3, .2, .4, .5])) and back['full'] == [0, 0, 1, 1], f'and back: {back}')
+    t = json.loads(store.crops_moved(crops, None, lambda e: library.retrimmed(e, dict(w=1000, h=800), 0, 48)))['4:5']; ok(abs(t[0] - (300 - 48) / 904) < 1e-4 and abs(t[2] - 400 / 904) < 1e-4, f'a named crop after the frame is trimmed: {t}')
+    d = T.dir / 'reframe'; d.mkdir(); tex = lambda x, y: (x * 37 + y * 91) % 23 - 11
+    def disc(name, w, h, spots, r=32): write_png(d / name, w, h, bytes(max(0, min(255, c + tex(x, y))) for y in range(h) for x in range(w) for c in ((176, 140, 100) if any((x - cx) ** 2 + (y - cy) ** 2 <= r * r for cx, cy in spots) else (84, 104, 122))))
+    disc('small.png', 600, 400, [(400, 150)]); disc('tall.png', 400, 600, [(150, 380)]); disc('pair.png', 600, 400, [(70, 200), (530, 200)]); write_png(d / 'plain.png', 120, 80, bytes([110, 120, 130]) * (120 * 80))
+    ids = {a['name']: a['id'] for a in call('/api/import', dict(paths=[str(d)]))['assets'] if a['path'].startswith(str(d))}; ok(len(ids) == 4, f'the fixtures were not imported: {ids}')
+    ok('没有选照片' in refused('/api/reframe', dict(ids=[])) and '比例' in refused('/api/reframe', dict(ids=[ids['small.png']], shapes=['wide'])), 'bad requests were not refused')
+    R = call('/api/reframe', dict(ids=list(ids.values())))['reframe']; inside = lambda c, b: c[0] <= b[0] and c[1] <= b[1] and c[0] + c[2] >= b[2] and c[1] + c[3] >= b[3]
+    for name, w, h, (cx, cy), want in (('small.png', 600, 400, (400, 150), {'3:2': 1.5, '16:9': 16 / 9, '4:5': .8, '1:1': 1}), ('tall.png', 400, 600, (150, 380), {'3:2': 2 / 3, '16:9': 9 / 16, '4:5': .8, '1:1': 1})):
+        p = R[str(ids[name])]['shapes']; box = [(cx - 32) / w, (cy - 32) / h, (cx + 32) / w, (cy + 32) / h]; ok(list(p) == list(want), f'{name}: {list(p)}')
+        for n, v in p.items():
+            c = v['crop']; ok(v['state'] == 'ok' and abs(c[2] * w / (c[3] * h) - want[n]) < .02 * want[n] and inside(c, box) and c[0] >= 0 and c[1] >= 0 and c[0] + c[2] <= 1.0001 and c[1] + c[3] <= 1.0001, f'{name} {n}: {v}, the subject is at {box}')
+            ok(abs(v['px'][0] - c[2] * w) <= 1 and abs(v['px'][1] - c[3] * h) <= 1 and '像素' in v['why'], f'{name} {n}: the size of the export should be said, and that it is small: {v}')
+        a = asset(ids[name]); ok(a['edit'] is None and a['crops'] == {n: v['crop'] for n, v in p.items()}, f'the crops are kept beside the edit, which stays as it was: {a["edit"]} {a["crops"]}')
+    p = R[str(ids['pair.png'])]['shapes']; ok(p['3:2']['state'] == 'ok' and p['4:5']['state'] == 'none' and '装不下' in p['4:5']['why'] and '4:5' not in asset(ids['pair.png'])['crops'], f'two subjects framed together do not fit a 4:5: {p}')
+    p = R[str(ids['plain.png'])]['shapes']; ok(all(v['state'] == 'ok' and '没有认出主体' in v['why'] for v in p.values()) and p['3:2']['crop'] == [0, 0, 1, 1], f'a frame without a subject is cut from the middle, and says so: {p}')
+    i = ids['small.png']; call('/api/edit', dict(ids=[i], look=dev({'light.contrast': 12}))); e = call('/api/reframe', dict(id=i, use='4:5')); a = asset(i); ok(a['edit']['crop'] == a['crops']['4:5'] and a['edit']['p']['light.contrast'] == 12, f'use: {a["edit"]}')
+    call('/api/edit', dict(ids=[i], patch=dict(crop=[0, 0, .68, 1]))); v = call('/api/reframe', dict(id=i, save='mine'))['reframe'][str(i)]['shapes']['mine']
+    ok(v['state'] == 'cut' and '切到了主体' in v['why'] and asset(i)['crops']['mine'] == [0, 0, .68, 1], f'a crop kept by hand is checked too, and kept: {v}')
+    call('/api/reframe', dict(id=i, drop='mine')); ok(list(asset(i)['crops']) == ['3:2', '16:9', '4:5', '1:1'] and '没有叫' in refused('/api/reframe', dict(id=i, use='mine')), 'drop')
+    before = asset(i)['edit']; out = T.out / 'reframe'; call('/api/export', dict(ids=[i, ids['plain.png'], T.ids['chart.png']], out=str(out), format='png', long_edge=0, border=0, name='{name}', crops=True)); j = job('export')
+    names = sorted(Path(f).name for f in j['files']); ok(not j['failed'] and j['total'] == 9 and names == ['chart.png', 'plain__16x9.png', 'plain__1x1.png', 'plain__3x2.png', 'plain__4x5.png', 'small__16x9.png', 'small__1x1.png', 'small__3x2.png', 'small__4x5.png'], f'one file per crop, the shape in its name: {j}')
+    for n, r in (('3x2', 1.5), ('16x9', 16 / 9), ('4x5', .8), ('1x1', 1)):
+        for stem in ('small', 'plain'): p = read_png(out / f'{stem}__{n}.png'); ok(abs(p.w / p.h - r) < .03 * r, f'{stem}__{n}.png is {p.w}x{p.h}')
+    ok(asset(i)['edit'] == before, 'the export changed the edit')
+    env = {**os.environ, 'FILMLAB_HOME': str(T.dir / 'home'), 'FILMLAB_CACHE': str(T.dir / 'cache')}; cli = lambda *args: subprocess.run([sys.executable, str(HERE / 'filmlab'), *args], env=env, capture_output=True, text=True)
+    r = cli('reframe', 'tall.png', '--shapes', '1:1,9:16'); ok(r.returncode == 0 and r.stdout.count('好') == 2 and list(asset(ids['tall.png'])['crops'])[-1] == '9:16', f'filmlab reframe: exit {r.returncode}\n{r.stdout}{r.stderr}')
+    r = cli('reframe', 'pair.png'); ok(r.returncode == 1 and '不行  4:5' in r.stdout, f'filmlab reframe on a subject that does not fit should exit 1: {r.returncode}\n{r.stdout}{r.stderr}')
+    call('/api/remove', dict(ids=list(ids.values())))
+
+
 @check
 def removal():
     s = call('/api/remove', dict(ids=[T.ids['grey.png']])); ok(all(a['name'] != 'grey.png' for a in s['assets']) and len(s['assets']) == 3, 'the photo was not removed')

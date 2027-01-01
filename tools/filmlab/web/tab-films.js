@@ -1,4 +1,4 @@
-import { $, byId, call, el, film, img, pending, S, strip, v2, viewBox } from './core.js'
+import { $, byId, call, el, film, img, pending, S, strip, toast, v2, viewBox } from './core.js'
 import { carry, edit, flush, setFilm } from './develop.js'
 import { browse } from './dialogs.js'
 
@@ -33,6 +33,21 @@ export function drawFilms() {
     })
     box.append(grid, el('p', { className: 'dim', style: 'margin:6px 2px 0;font-size:12px', textContent: (a.versions.some(now) ? '' : '现在的效果还没存成版本。') + '点一个版本就换成它（⌘Z 撤回）；图库、检查和导出用的始终是现在的效果。版本存下后不会自己变，要更新就用同一个名字再存一次。' }))
   } else box.append(el('p', { className: 'dim', style: 'margin:0 2px;font-size:12px', textContent: '同一张照片可以留几个方向（自然、低调、黑白），随时切换；图库、检查和导出用的是切到的那个。' }))
+  // 交付裁切: named crops kept beside the edit (asset.crops), one per delivery shape; clicking one makes it the edit's crop, the export can send one file per crop
+  const said = r => Object.entries(r.shapes).map(([n, v]) => `${n} ${v.state === 'ok' ? `${v.px[0]}×${v.px[1]}` : '不行'}${v.why ? '（' + v.why + '）' : ''}`).join('；')
+  const reframe = async body => { await flush(); const s = await call('/api/reframe', body); carry(); if (s.reframe) toast(s.reframe[S.cur].error || said(s.reframe[S.cur])); drawFilms() }
+  const four = el('button', { className: 'btn', textContent: '出四种比例', title: '围着主体裁出 3:2、16:9、4:5、1:1 四个交付裁切，每个都查过有没有切到主体；装不下主体的比例不留，会告诉你。它们存在这张照片上，不改现在的裁切' }); four.onclick = () => reframe({ ids: [S.cur] })
+  const cName = el('input', { type: 'text', placeholder: '名字，例如 4:5', style: 'flex:1;min-width:0', ariaLabel: '裁切名' }), cKeep = el('button', { className: 'btn', textContent: '存现在的裁切', title: '把现在的裁切用这个名字存成交付裁切；同名的会被换掉。先点一个交付裁切、用裁切工具改好，再用同一个名字存回去' })
+  cKeep.onclick = () => cName.value.trim() ? reframe({ id: S.cur, save: cName.value }) : toast('先写一个名字，例如 4:5'); cName.onkeydown = e => { if (e.key === 'Enter') cKeep.click() }
+  box.append(el('h2', { textContent: '交付裁切' }), el('div', { style: 'display:flex;gap:6px;margin:0 0 6px' }, four, cName, cKeep))
+  if (Object.keys(a.crops).length) {
+    const grid = el('div', { className: 'grid2' }), full = c => c.every((v, i) => v === [0, 0, 1, 1][i]), now = c => JSON.stringify(S.L && S.L.crop || [0, 0, 1, 1]) === JSON.stringify(c)
+    for (const [n, c] of Object.entries(a.crops)) {
+      const del = el('button', { className: 'x', textContent: '×', title: '不要这个裁切', ariaLabel: '删除裁切 ' + n }); del.onclick = e => { e.stopPropagation(); reframe({ id: S.cur, drop: n }) }
+      const k = card(S.L, n, now(c) ? '现在用的就是它' : '点一下用它', now(c), () => edit(() => { S.L = S.L || { v: 2, film: null, p: {} }; if (full(c)) delete S.L.crop; else S.L.crop = [...c] }, true), del); k.firstChild.style.objectViewBox = viewBox(c); grid.append(k)
+    }
+    box.append(grid, el('p', { className: 'dim', style: 'margin:6px 2px 0;font-size:12px', textContent: '交付裁切只记位置，效果始终是现在的效果。导出时勾“每个交付裁切各导出一张”，一张照片就出这几个比例。拉直改过以后重新出一次。' }))
+  }
   if (S.st.lightcraft) box.append(el('p', { className: 'dim warn', textContent: S.st.lightcraft }))
   if (S.st.presets.length) {
     const grid = el('div', { className: 'grid2' })

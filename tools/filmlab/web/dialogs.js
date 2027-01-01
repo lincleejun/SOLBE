@@ -76,7 +76,7 @@ function xForm() { const f = $('#xFormat').value, a = xList()[0]; $('#xQ').hidde
   $('#xSample').textContent = bad.length ? `不认识 {${bad[0]}}。` : `例如 ${($('#xName').value.trim() || '{name}__{style}').replace(/\{(\w+)\}/g, (_, k) => fill[k])}.${f}。`; $('#xSample').style.color = bad.length ? 'var(--bad)' : '' }
 $('#xFormat').onchange = xForm; $('#xName').oninput = xForm
 $('#xGo').onclick = async () => { const ids = xList().map(a => a.id)
-  await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value, sharpen: $('#xSharpen').value, name: $('#xName').value }); carry(); $('#exportDlg').close(); pollExport() }
+  await call('/api/export', { ids, format: $('#xFormat').value, quality: +$('#xQuality').value, long_edge: +$('#xEdge').value, p3: $('#xP3').checked, border: +$('#xBorder').value, out: $('#xOut').value, sharpen: $('#xSharpen').value, name: $('#xName').value, crops: $('#xCrops').checked }); carry(); $('#exportDlg').close(); pollExport() }
 export async function pollExport() { S.st.job = (await api('/api/state')).job; drawHead(); const x = S.st.job.export; if (x && x.running) return setTimeout(pollExport, 700)
   if (!x) return; const names = x.files.map(f => f.split('/').pop())
   toast(`导出完成：${x.files.length} 张在 ${x.out}` + (names.length ? `：${names.slice(0, 3).join('、')}${names.length > 3 ? ' 等' : ''}` : '') + (x.failed.length ? `；失败 ${x.failed.length} 张：${x.failed[0]}` : ''),

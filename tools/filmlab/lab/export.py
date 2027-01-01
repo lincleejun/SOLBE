@@ -11,7 +11,7 @@ from .store import BIN, CACHE, JOB, RAW, asset, bump, db
 NAME = '{name}__{style}'                     # the default file name: the original's name and the film and paper (or "develop")
 
 
-def export_name(a, L, fmt, out, twins, template=NAME, seq=1):
+def export_name(a, L, fmt, out, twins, template=NAME, seq=1, tag=''):
     """the file an export goes to. template: {name} the original's name (with its extension when a.ARW sits beside a.JPG), {style} the
     film and paper or scanner ("develop" without a film, "original" for a file sent out as it is), {date} the day it was shot as
     YYYYMMDD, {seq} its place in this export as 001. An existing file is never overwritten: -2, -3 ... is added."""
@@ -21,7 +21,7 @@ def export_name(a, L, fmt, out, twins, template=NAME, seq=1):
     date = re.sub(r'\D', '', str(json.loads(a['meta'] or '{}').get('date') or ''))[:8] or (time.strftime('%Y%m%d', time.localtime(src.stat().st_mtime)) if src.exists() else '')
     try: base = (template or NAME).format(name=stem, style=slug, date=date, seq=f'{seq:03d}')
     except (KeyError, IndexError, ValueError): raise ValueError(f'文件名模板里只能用 {{name}} {{style}} {{date}} {{seq}}：{template}')
-    base = re.sub(r'[/\\:\x00-\x1f]', '-', base).strip(' .') or stem
+    base = re.sub(r'[/\\:\x00-\x1f]', '-', base + tag).strip(' .') or stem
     f = out / f'{base}.{fmt}'; n = 2
     while f.exists(): f = out / f'{base}-{n}.{fmt}'; n += 1            # never overwrite an earlier export
     return f
@@ -48,12 +48,15 @@ def export(ids, o):
     # a.ARW beside a.JPG: both carry their extension, whether or not the other one is in this export, so a name always says which file it came from
     for p in {a['project_id'] for a in rows}:
         for r in db().execute('SELECT path FROM asset WHERE project_id=?', (p,)): twins.setdefault(Path(r['path']).stem.lower(), set()).add(Path(r['path']).suffix.lower())
-    for seq, a in enumerate(rows, 1):
+    # o['crops']: a photo with named crops (lab/reframe.py) goes out once per crop, the shape in the file name; the edit itself is never touched
+    todo = [(a, n, c) for a in rows for n, c in (json.loads(a['crops'] or '{}').items() if o.get('crops') and a['crops'] else [(None, None)])]; job['total'] += len(todo) - len(rows)
+    for seq, (a, shape, box) in enumerate(todo, 1):
         try:
             if not Path(a['path']).is_file(): raise ValueError(f'找不到文件（移走了，或者硬盘没接上）：{a["path"]}')
             L = json.loads(a['edit'] or 'null')
-            if not L and Path(a['path']).suffix.lower() in RAW and engine.available(): L = dict(v=2, film=None, p={})        # an unedited RAW goes out as the page shows it: the default develop
-            f = export_name(a, L, o['format'], out, twins, o.get('name'), seq)
+            if not L and (shape or Path(a['path']).suffix.lower() in RAW) and engine.available(): L = dict(v=2, film=None, p={})        # an unedited RAW goes out as the page shows it: the default develop
+            if shape and L: L = {**{k: v for k, v in L.items() if k != 'crop'}, **({} if box == [0, 0, 1, 1] else {'crop': box})}
+            f = export_name(a, L, o['format'], out, twins, o.get('name'), seq, '__' + shape.replace(':', 'x') if shape else '')
             extra = ['--quality', str(o['quality'])] + (['--out-long-edge', str(int(o['long_edge']))] if o.get('long_edge') else []) + (['--p3'] if o.get('p3') else []) + (['--border', str(o['border'])] if o.get('border') else [])
             if L and L.get('v') == 2:           # LightCraft develops the whole frame into a 16-bit TIFF; solbe-film cuts the crop out of it and encodes
                 tmp = CACHE / 'export' / f'{a["id"]}.tiff'; tmp.parent.mkdir(parents=True, exist_ok=True)

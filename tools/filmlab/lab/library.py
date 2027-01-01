@@ -7,7 +7,7 @@ from . import cull
 from . import dxo, engine
 from .looks import look_of, trim_of
 from .schema import BUILTINS, MASKS, SCANNERS, SCHEMA
-from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, db, export_settings, kv, row
+from .store import EXTS, FILMS, JOB, PAPERS, REV, chat, crops_moved, db, export_settings, kv, row
 
 
 def choose(kind):
@@ -71,11 +71,12 @@ def import_(project, paths, recursive=True):
                   [(project, str(f), f.name, json.dumps(meta.get(str(f), {})), time.time()) for f in files])
     added = c.total_changes - before
     for f in files:             # a photo that was already here: take what the file says about itself now (Software came later)
-        r = c.execute('SELECT id, meta, edit, versions FROM asset WHERE project_id=? AND path=?', (project, str(f))).fetchone()
+        r = c.execute('SELECT id, meta, edit, versions, crops FROM asset WHERE project_id=? AND path=?', (project, str(f))).fetchone()
         new, old = meta.get(str(f)), json.loads(r['meta'] or '{}')
         if not new or new == old: continue
         t0, t1 = trim_of(f, old), trim_of(f, new); vs = [dict(v, look=json.loads(retrimmed(json.dumps(v['look']), new, t0, t1))) for v in json.loads(r['versions'] or '[]')]
-        c.execute('UPDATE asset SET meta=?, edit=?, versions=? WHERE id=?', (json.dumps(new), retrimmed(r['edit'], new, t0, t1), json.dumps(vs, ensure_ascii=False) if vs else None, r['id']))
+        c.execute('UPDATE asset SET meta=?, edit=?, versions=?, crops=? WHERE id=?', (json.dumps(new), retrimmed(r['edit'], new, t0, t1), json.dumps(vs, ensure_ascii=False) if vs else None,
+                                                                                 crops_moved(r['crops'], r['edit'], lambda e: retrimmed(e, new, t0, t1)), r['id']))
     c.commit(); return added, len(files)
 
 
