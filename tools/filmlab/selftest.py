@@ -1039,8 +1039,19 @@ def raw_develops_without_a_film():
         for k in range(1, 6): t = time.time(); call(url(dev({'light.shadows': 10 * k, 'mixer.blue.sat': -5 * k, 'curve.master': [[0, 0], [.5, .5 + .02 * k], [1, 1]]})), raw=True); times.append(time.time() - t)
         ok(max(times) < .5, f'a tool change at 1800 px took {max(times):.2f} s; it should be well under half a second')
         t = time.time(); call(url(dict(v=2, film=FILM, p={'light.shadows': 10})), raw=True); film_s = time.time() - t
+        # white balance is the decoder's: a solbe-film kept alive by the daemon decodes it, the same file as a fresh process writes, and is started again when it is gone
+        kept = lambda: subprocess.run(['pgrep', '-P', str(json.loads((T.dir / 'home' / 'daemon.json').read_text())['pid']), '-f', 'solbe-film --serve'], capture_output=True, text=True).stdout.split()
+        wb = []
+        for k in range(1, 6): t = time.time(); call(url(dev({'wb.temp': 40 * k})), raw=True); wb.append(time.time() - t)
+        was = kept(); ok(len(was) == 1, f'the daemon should keep one solbe-film --serve alive for RAW decodes, found {was}')
+        os.kill(int(was[0]), signal.SIGKILL); time.sleep(.2); call(url(dev({'wb.temp': 777})), raw=True); ok(len(kept()) == 1 and kept() != was, f'after the kept decoder was killed the next decode should start a new one: {was} -> {kept()}')
+        one, two, patch = T.dir / 'shots' / 'one.tiff', T.dir / 'shots' / 'two.tiff', T.dir / 'shots' / 'wb.json'; patch.write_text(json.dumps(dict(wb=dict(temp=250, tint=-4), raw=dict(shadowBias=0, luminanceNoiseReduction=.2))))
+        film(files[0], '-o', one, '--no-film', '--no-auto-exposure', '--long-edge', 700, '--float', '--ev', .85, '--toe', .009, '--params', patch)
+        r = subprocess.run([str(BIN), '--serve'], input=json.dumps(dict(input=files[0], output=str(two), ev=.85, longEdge=700, toe=.009, params=str(patch))) + '\n{"input": "/nothing.ARW", "output": "/dev/null"}\n', capture_output=True, text=True)
+        ans = [json.loads(l) for l in r.stdout.splitlines()]; ok(len(ans) == 2 and ans[0].get('ok') and 'error' in ans[1], f'solbe-film --serve answered {r.stdout!r} {r.stderr[-200:]!r}')
+        ok(one.read_bytes() == two.read_bytes(), 'the hand-off the kept decoder writes is not the file a fresh solbe-film writes')
     finally: call('/api/project', dict(id=T.project))
-    return f'1800 px: first {cold:.2f} s, tool change {sorted(times)[2] * 1000:.0f} ms, film change {film_s:.2f} s'
+    return f'1800 px: first {cold:.2f} s, tool change {sorted(times)[2] * 1000:.0f} ms, white balance change {sorted(wb)[2] * 1000:.0f} ms, film change {film_s:.2f} s'
 
 
 @check

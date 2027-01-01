@@ -146,6 +146,36 @@ def run(c):
     if r.returncode: raise RuntimeError((r.stderr or r.stdout).strip() or 'solbe-film 失败')
 
 
+class Decoder:
+    """`solbe-film --serve` kept alive: the hand-off decode of a RAW without a film (stage1). A fresh solbe-film spends about
+    half of its 0.55 s starting Core Image before it decodes; kept alive, a white balance or noise reduction change is the
+    decode alone (0.25 to 0.33 s), and the file it writes is the same bit for bit. One decode at a time goes through it; a
+    second one at the same moment, and anything that goes wrong, takes a process of its own as before."""
+    def __init__(self): self.lock, self.p, self.built = threading.Lock(), None, None
+
+    def decode(self, c, **req):
+        """write the hand-off req describes; c is the one-shot command that does the same"""
+        if self.lock.acquire(blocking=False):
+            try:
+                if not self.p or self.p.poll() is not None or self.built != BIN.stat().st_mtime_ns:          # not started, died, or solbe-film was built again
+                    self.stop(); self.built = BIN.stat().st_mtime_ns
+                    self.p = subprocess.Popen([str(BIN), '--serve'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                with gpu: self.p.stdin.write(json.dumps(req) + '\n'); self.p.stdin.flush(); r = json.loads(self.p.stdout.readline() or 'null')
+                if r and r.get('ok'): return
+                if r: raise RuntimeError(r.get('error') or 'solbe-film 失败')
+                self.stop()                                 # it went away: the one-shot command says why, or does the work
+            except (OSError, ValueError): self.stop()
+            finally: self.lock.release()
+        run(c)
+
+    def stop(self):
+        if self.p and self.p.poll() is None: self.p.terminate()
+        self.p = None
+
+
+DECODER = Decoder()
+
+
 def defaults(L, a=None):
     """what each schema path is when the look does not set it; depends on film, paper or scanner, and for
     noise reduction on the photo (None without one, and for a file that is not RAW)"""
@@ -198,9 +228,12 @@ def stage1(a, L, size, p3=False, dodge=None):
         else:
             out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix('.tmp.tiff'); edge = ['--long-edge', str(SIZES[size])] if SIZES[size] else []
             if L['film']: run(command(src, tmp, F, SIZES[size], crop=False, extra=(['--p3'] if p3 else []) + (['--dodge', str(json_file(dodge))] if dodge else []), auto=au))
-            else: run([str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--trim', str(au['trim'])] if au.get('trim') else [])
-                      # scene light for LightCraft: the decoder's shadow bias off (it cuts the deepest shadows to exact black), the same black point as a toe
-                      + (['--float', '--ev', str(round(engine.BASE_EV + au.get('ev', 0), 3)), '--toe', str(engine.TOE), '--params', str(patch_file(dict(p=F), {**au.get('raw', {}), 'shadowBias': 0}))] if raw else []))
+            else:
+                c = [str(BIN), str(src), '-o', str(tmp), '--no-film', '--no-auto-exposure', *edge] + (['--trim', str(au['trim'])] if au.get('trim') else [])
+                if raw:   # scene light for LightCraft: the decoder's shadow bias off (it cuts the deepest shadows to exact black), the same black point as a toe
+                    ev = round(engine.BASE_EV + au.get('ev', 0), 3); patch = str(patch_file(dict(p=F), {**au.get('raw', {}), 'shadowBias': 0}))
+                    DECODER.decode(c + ['--float', '--ev', str(ev), '--toe', str(engine.TOE), '--params', patch], input=str(src), output=str(tmp), ev=ev, longEdge=SIZES[size] or 0, trim=au.get('trim', 0), toe=engine.TOE, params=patch)
+                else: run(c)
             tmp.replace(out); RENDERS[1] += 1
             if size == 'full' or RENDERS[1] % 50 == 0: prune1()
     with lock: busy.pop(out, None)

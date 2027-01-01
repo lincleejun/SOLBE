@@ -6,6 +6,7 @@
 //   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
 //   solbe-film in.ARW --neutral-at x,y      the white balance that makes that spot neutral, as JSON; x,y are fractions of the upright frame from the top left
+//   solbe-film --serve                       the --no-film --float decode kept alive: one JSON request per line on stdin (Serve.swift)
 //   solbe-film --list
 // Output format follows the extension of -o: .tiff/.tif (16-bit), .png (16-bit), .jpg, .heic.
 import CoreImage
@@ -24,6 +25,8 @@ if args.flag("--list") {
     for s in repo.printSummaries { print("  \(s.stock)\t\(s.name)") }
     exit(0)
 }
+
+if args.flag("--serve") { do { try serve() } catch { die("\(error.localizedDescription)") } }
 
 let film = args.value("--film") ?? "kodak_portra_400"
 let paper = args.value("--print") ?? "kodak_portra_endura"

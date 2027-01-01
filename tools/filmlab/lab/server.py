@@ -9,7 +9,7 @@ from .ai import auto, instruct, knobs, recommend
 from .check import NOTE, ORDER, check
 from .export import export, export_name, reveal
 from .library import choose, import_, ls, state
-from .looks import catalog, defaults, label, look_of, neutral, parallel, preview, reference, set_edit, trim_of, version
+from .looks import DECODER, catalog, defaults, label, look_of, neutral, parallel, preview, reference, set_edit, trim_of, version
 from .match import match
 from .schema import MASK_ADJUST, MASKS, SCHEMA
 from .store import FILMS, HOME, JOB, PAPERS, REV, SIZES, WEB, asset, bump, db, export_settings, kv, rate, row
@@ -239,7 +239,7 @@ def main(doc=None):
     a = a.parse_args()
     FILMS[:], PAPERS[:] = catalog()
     if engine.problem(): print(engine.problem(), flush=True)          # the daemon still runs: version 1 film edits need only solbe-film
-    atexit.register(engine.ENGINE.stop)
+    atexit.register(engine.ENGINE.stop); atexit.register(DECODER.stop)
     for port in range(a.port, a.port + 20):
         try: srv = ThreadingHTTPServer(('127.0.0.1', port), H); break
         except OSError: continue
