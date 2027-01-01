@@ -126,6 +126,12 @@ def verdicts(ids, R):
     return dict(rules=R, photos=out)
 
 
+def terms(R):
+    """a rule set in words: the record carries the switches themselves, because the page can change them under a rule set's name"""
+    yn = lambda b: '允许' if b else '不许'
+    return f'去脏点{yn(R["spots"])}，局部蒙版{yn(R["masks"])}，胶片{yn(R["film"])}，裁切至少保留 {R["crop_keep"]:.0%}，长边 {R["long_edge"] or "原尺寸"}，JPEG 质量 {R["quality"]:g}'
+
+
 # ---- the record and the export ------------------------------------------------------------------------
 
 def sha256(path):
@@ -142,24 +148,32 @@ def capture(a):
                                        s and (f'1/{round(1 / s)}s' if s < 1 else f'{s:g}s'), m.get('iso') and f"ISO {m['iso']}") if x)
 
 
+def decode(a, L):
+    """what the decoder does by itself to a RAW and the edit does not set: noise reduction by ISO (looks.auto); it is not an adjustment, so it stands apart"""
+    from .looks import auto
+    raw = {k: v for k, v in (auto(a).get('raw') or {}).items() if 'raw.' + k not in ((L or {}).get('p') or {}) and v}
+    return ['解码时的默认处理（不是调整）：' + '，'.join(f'{dict(colorNoiseReduction="彩色降噪", luminanceNoiseReduction="亮度降噪").get(k, k)} {v:g}' for k, v in raw.items())] if raw else []
+
+
 def record(a, L, R, f, breaks):
     """the plain record of one entered photo, as text"""
     src = Path(a['orig']); size = subprocess.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'space', '-g', 'profile', str(f)], capture_output=True, text=True).stdout
     g = lambda k: (re.search(k + r': (.+)', size) or [0, '?'])[1].strip(); W = words(a, L)
     return '\n'.join([
         '投稿记录（filmlab 生成）', '',
-        f'规则：{R["label"]}', '结论：' + ('符合' if not breaks else '不符合，仍然导出：' + '；'.join(breaks)), '',
+        f'规则：{R["label"]}（{terms(R)}）', '结论：' + ('符合' if not breaks else '不符合，仍然导出：' + '；'.join(breaks)), '',
         f'导出文件：{Path(f).name}', f'尺寸：{g("pixelWidth")} × {g("pixelHeight")}，JPEG 质量 {R["quality"]:g}，{g("profile")}，EXIF 保留，没有边框', '',
         f'原始文件：{src.name}', f'SHA-256：{sha256(src) if src.is_file() else "原始文件不在了"}', f'拍摄：{capture(a) or "没有拍摄数据"}',
         '显影来源：' + ('DxO PureRAW 降噪后的 DNG（由原始 RAW 生成，只做降噪和镜头校正）' if a['path'] != a['orig'] else '原始文件'), '',
-        f'调整（共 {len(W)} 项）：' if W else '调整：没有（默认显影）', *('  ' + w for w in W), '',
+        f'调整（共 {len(W)} 项）：' if W else '调整：没有（默认显影）', *('  ' + w for w in W), *decode(a, L), '',
         '没有做的：合成、换天、生成式填充、添加任何元素（filmlab 没有这些功能）。' + ('去除：没有。' if not (L or {}).get('spots') else spots.say(L) + '。'), ''])
 
 
-def run(ids, R, out, force=False):
-    """export for a competition: JOB['export'], with refused = [{name, breaks}] for the photos left out and records = the text files written"""
+def run(ids, R, V, out, force=False):
+    """export for a competition: JOB['export'], with refused = [{name, breaks}] for the photos left out and records = the text files written.
+    V = {id: check()}: made by the caller before the job starts, so a photo that is gone is refused there and the job is this run's from its first moment"""
     from .export import export, look
-    R = rule_of(R); V = {i: check(asset(i), json.loads(asset(i)['edit'] or 'null'), R) for i in ids}; go = [i for i in ids if force or not V[i]]
+    go = [i for i in ids if force or not V[i]]
     def after(job):
         job['refused'] = [dict(name=asset(i)['name'], breaks=V[i]) for i in ids if i not in go]; job['records'] = []; job['entry'] = R['label']
         for i, f in job['of'].items():

@@ -154,7 +154,8 @@ class H(BaseHTTPRequestHandler):
                 else:
                     if JOB['export'] and JOB['export']['running']: raise ValueError('上一次导出还没完')
                     if not ids_of(b): raise ValueError('没有选照片')
-                    threading.Thread(target=entry.run, args=(ids_of(b), entry.rule_of(b.get('rules') or 'strict'), b.get('out') or export_settings()['out'], bool(b.get('force'))), daemon=True).start(); time.sleep(.05)
+                    R = entry.rule_of(b.get('rules') or 'strict'); V = {p['id']: p['breaks'] for p in entry.verdicts(ids_of(b), R)['photos']}; JOB['export'] = dict(total=len(V), done=0, failed=[], out=str(b.get('out') or ''), running=True, files=[], of={})          # the verdicts first, then a job at once: whoever looks sees this run, not the last one
+                    threading.Thread(target=entry.run, args=(list(V), R, V, b.get('out') or export_settings()['out'], bool(b.get('force'))), daemon=True).start(); time.sleep(.05)
             elif p == '/api/note': page.note(b['id'], b.get('title'), b.get('note'))
             elif p == '/api/page':                  # {ids, out, title}: 生成交付页 (lab/page.py), watch job.page; {open: path} shows the page just made
                 if b.get('open'): page.open_(b['open'])
