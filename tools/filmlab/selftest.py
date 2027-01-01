@@ -631,6 +631,11 @@ def check_rules_on_made_up_frames():
     box = [.4, .55, .6, .9]; lit = base.copy(); lit[132:216, 144:216] *= 8                   # the subject lifted three stops, nothing else
     v, _, m = levels(lit, box); ok(v['cutout'] == 'bad' and abs(m['sep'] - 3) < .4, f'a subject lifted three stops: {v}, sep {m.get("sep")}')
     v, _, m = levels(base * 1.04, box); ok(v['cutout'] == v['subject'] == 'ok' and v['worst'] == 'ok', f'a clean frame with a subject box: {v}')
+    # skin under a person mask: a face lifted until its red channel is at the top is a warning that names the mask's whites; only with a person mask
+    face = base.copy(); face[132:216, 144:216] = np.array([200, 160, 135]) + rng.normal(0, 5, (84, 72, 1)); F = pic(face); up = face.copy(); up[132:216, 144:216] *= 1.32
+    rule = lambda a, person: {k['id']: k for k in judge(measure(F, pic(a), box, person=person))}
+    s = rule(up, True); ok(s['skin']['level'] == 'warn' and '白色' in s['skin']['text'] and '羽毛' not in s['subject']['text'], f'skin lifted to the top of the red channel: {s.get("skin")}, {s["subject"]["text"]}')
+    ok('skin' not in rule(up, False) and rule(face * 1.1, True)['skin']['level'] == 'ok', 'the skin rule fired without a person mask, or on a small lift')
 
 
 @check
