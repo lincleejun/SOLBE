@@ -47,6 +47,15 @@ tools/filmlab/filmlab open            # starts the daemon if needed and opens ht
 
 The fork is a local clone of LightCraft in the folder beside this repository (`lightcraft/`, next to the repository's own folder), branch `filmlab-engine`: upstream `c66014e6` plus two commits: one reads a float TIFF as scene light when `LIGHTCRAFT_SCENE_FLOAT_TIFF` is set, one adds `vignette.crop_frame`, the part of the frame a vignette is centred on. It is never pushed. A LightCraft without them (the upstream one, or a fork built before the second) is refused, because it would develop a RAW as a finished picture or put the vignette in the wrong place; build it again after pulling. Without LightCraft the daemon still runs and says what is missing; edits made before it (version 1: a film and 成片微调) render as they always did, new ones need it. `LIGHTCRAFT_CLI` points at a binary elsewhere. LightCraft is started by the daemon when first needed, kept alive, restarted if it dies; its settings folder is `lightcraft/` inside filmlab's own (`FILMLAB_HOME`), never the one of a LightCraft you use yourself.
 
+
+## 富士 Film Simulation
+
+Fujifilm's own Film Simulations (PROVIA, Velvia, ASTIA, CLASSIC CHROME, CLASSIC Neg., REALA ACE, PRO Neg.Std, ETERNA, ETERNA BB, ACROS) are chosen in 风格 like a film. They come from Fujifilm's free F-Log2 3D LUTs, which are Fujifilm's and not in this repository: download the GFX ETERNA 55 pack from https://www.fujifilm-x.com/support/download/lut/ and put the `FLog2_to_*.cube` files of `65Grid/F-Log2` into `~/Library/Application Support/filmlab/luts` (`FILMLAB_LUTS` names another folder). The group appears when the files are there; the daemon reads the folder when it starts.
+
+`solbe-film --lut` does the work (`Lut.swift`): the decoded scene light goes Display P3 → F-Gamut → F-Log2 → LUT, and the LUT's BT.709 picture is written as sRGB. A simulation has no paper, scanner or grain, only 胶片曝光; the develop tools, masks and crop work on its result as on a film's. A RAW is taken at the shot exposure plus `SIM_EV` (+1 EV, `lab/schema.py`), which is what makes it match the camera's JPEG.
+
+Measured on 12 X-T5 RAFs (PROVIA, DR100, ISO 125 to 4000) against the JPEG the camera put inside each RAF, as the mean CIEDE2000 of 24 × 16 blocks: PROVIA LUT 2.5 (1.8 to 3.7 per photo); for scale, the Velvia LUT on the same photos 4.7 and the film stock Provia 100F 6.4. Only PROVIA is measured: no RAF shot in another simulation was at hand. `fujilut.py` is the same transform in Python (colour-science), and `solbe-film --lut` agrees with it to 0.04 dE.
+
 ## How a photo is rendered
 
 Decided by measurement in `studio/research/pipeline.md`.

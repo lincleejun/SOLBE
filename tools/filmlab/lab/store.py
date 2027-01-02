@@ -9,6 +9,7 @@ WEB = HERE / 'web'
 BIN = Path(os.environ.get('SOLBE_FILM', HERE.parents[1] / 'ios/Packages/SpektrafilmCore/.build/release/solbe-film'))
 HOME = Path(os.environ.get('FILMLAB_HOME', Path.home() / 'Library/Application Support/filmlab'))
 CACHE = Path(os.environ.get('FILMLAB_CACHE', Path.home() / '.cache/filmlab'))
+LUTS = Path(os.environ.get('FILMLAB_LUTS', HOME / 'luts'))      # Fujifilm's F-Log2 Film Simulation LUTs (FLog2_to_*.cube); theirs, so not in the repository
 RAW = {'.arw', '.dng', '.raf', '.cr3', '.cr2', '.nef', '.orf', '.rw2'}
 EXTS = RAW | {'.jpg', '.jpeg', '.heic', '.heif', '.hif', '.png', '.tif', '.tiff'}
 SIZES = {'sm': 440, 'lg': 1800, 'full': None}

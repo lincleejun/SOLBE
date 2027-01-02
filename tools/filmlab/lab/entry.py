@@ -85,11 +85,11 @@ def applied(a, L):
 def words(a, L):
     """every adjustment of look L on photo a, one line each, in the order of the schema. Raises on anything it cannot name."""
     if not L: return []
-    known = {'v', 'film', 'scan', 'print', 'scanner', 'ev', 'mm', 'p', 'masks', 'crop', 'spots'}; out = []
+    known = {'v', 'film', 'sim', 'scan', 'print', 'scanner', 'ev', 'mm', 'p', 'masks', 'crop', 'spots'}; out = []
     if set(L) - known: raise ValueError(f'记录里写不出这些内容：{sorted(set(L) - known)}（lab/entry.py words）')
     if L.get('film'):
         f = next((f['name'] for f in FILMS if f['id'] == L['film']), L['film'])
-        out.append('胶片模拟 ' + f + (' · 扫描 ' + SCANNERS.get(L.get('scanner'), str(L.get('scanner'))) if L.get('scan') else ' → 相纸 ' + next((p['name'] for p in PAPERS if p['id'] == L.get('print')), str(L.get('print')))))
+        out.append('胶片模拟 ' + f + ('' if L.get('sim') else ' · 扫描 ' + SCANNERS.get(L.get('scanner'), str(L.get('scanner'))) if L.get('scan') else ' → 相纸 ' + next((p['name'] for p in PAPERS if p['id'] == L.get('print')), str(L.get('print')))))
         if L.get('ev'): out.append('胶片曝光 ' + num(L['ev']))
         if L.get('mm', 35) != 35: out.append('片幅 ' + value(ITEMS['mm'], L['mm']))
     lost = [k for k in L.get('p') or {} if k not in ITEMS]

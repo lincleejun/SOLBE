@@ -4,6 +4,7 @@
 //              [--upsampling hanatos2025|mallett2019] [--no-adaptation-surface] [--cpu] [--no-spatial] [--tap cmy_film] [--no-film [--float [--toe 0.008]]]
 //              [--params patch.json] [--trim 18] [--dodge masks.json] [--crop x,y,w,h] [--out-long-edge 3000] [--border 4]
 //   solbe-film finished.tiff -o out.jpg --finish [--crop x,y,w,h] [--out-long-edge 3000] [--border 4] [--quality 0.94] [--meta original.ARW]
+//   solbe-film in.RAF -o out.tiff --lut FLog2_to_PROVIA.cube [--ev 1] [--no-auto-exposure] [--long-edge ...] [--crop ...]   a Film Simulation LUT in place of a film (Lut.swift)
 //   solbe-film --dump-params [--film ...] [--print ... | --scan] [--scanner ...]
 //   solbe-film in.ARW --neutral-at x,y      the white balance that makes that spot neutral, as JSON; x,y are fractions of the upright frame from the top left
 //   solbe-film --serve                       the --no-film --float decode kept alive: one JSON request per line on stdin (Serve.swift)
@@ -43,7 +44,8 @@ let noSurface = args.flag("--no-adaptation-surface")   // upstream spektrafilm d
 let cpu = args.flag("--cpu")             // CPU reference pipeline instead of Metal (slow)
 let noSpatial = args.flag("--no-spatial") // no blur, scatter or halation, so flat patches can be compared with upstream Python
 let tap = args.value("--tap")           // collect a pipeline tap (e.g. cmy_film) and write raw Float32 to -o, for diagnosis
-let noFilm = args.flag("--no-film")      // write the decoded picture without a film: the reference image, and with --float the input of another developer
+let lutFile = args.value("--lut")        // an F-Log2 Film Simulation LUT (.cube) develops the decoded picture; no film
+let noFilm = args.flag("--no-film") || lutFile != nil      // write the decoded picture without a film: the reference image, and with --float the input of another developer
 let float = args.flag("--float")         // with --no-film and a .tiff output: 16-bit float, linear Display P3, highlights above 1 kept
 let toe = args.number("--toe") ?? 0       // with --float: a soft black point in the hand-off's own units (see toed in Frame.swift)
 let finishOnly = args.flag("--finish")   // the input is a finished picture: only crop, resize, add the border and encode it, in the colour space it has
@@ -148,6 +150,13 @@ do {
         let p3Buffer = decoded.inputColorSpace == "Display P3" ? buffer : ImageBuffer(
             width: buffer.width, height: buffer.height, channels: buffer.channels,
             doubleData: ColorSpace.rgbToRGB(buffer.asDoubleArray(), from: decoded.inputColorSpace, to: "Display P3"))
+        if let lutFile {       // the LUT's picture is finished and BT.709: it is written as sRGB, which is what matched the camera's JPEG
+            let image = finished(toned(filmSimulated(p3Buffer, lut: lutFile), finish), crop: cropArg, outLongEdge: outLongEdge, border: border)
+            try ImageExporter.exportFile(buffer: image, to: output, options: ExportOptions(
+                format: format, colorSpace: .sRGB, isDisplayEncoded: true, quality: quality, metadata: decoded.metadata))
+            print("\(output.path): \(URL(fileURLWithPath: lutFile).lastPathComponent), \(image.width)x\(image.height) sRGB, metered EV \(noAuto ? "off" : String(format: "%+.2f", meteredEV))")
+            exit(0)
+        }
         if float {
             guard format == .tiff16 else { die("--float needs a .tiff output") }
             try writeFloatTIFF(toe > 0 ? toed(p3Buffer, toe) : p3Buffer, to: output)

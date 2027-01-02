@@ -54,6 +54,7 @@ export function edit(fn, structural) { const now = performance.now()
 // another stock, or none (id null: only version 2 can do without); the adjustments, masks and crop stay
 export function setFilm(id) { edit(() => { const L = S.L || { p: {} }, f = id && film(id), was = L.film && film(L.film), rest = { p: L.p, ...(L.masks ? { masks: L.masks } : {}), ...(L.crop ? { crop: L.crop } : {}), ...(L.spots ? { spots: L.spots } : {}) }
   if (!f) { S.L = tidy({ v: 2, film: null, ...rest }); return }
+  if (f.sim) { S.L = tidy({ ...(v2(S.L) ? { v: 2 } : {}), film: id, sim: true, ev: L.ev || 0, ...rest }); return }
   S.L = { ...(v2(S.L) ? { v: 2 } : {}), film: id, scan: f.positive || !!(L.scan && was && !was.positive), ev: L.ev || 0, mm: L.mm || 35, ...rest }
   if (S.L.scan) S.L.scanner = 'drum'; else S.L.print = f.paper }, true) }
 // an edit from before LightCraft, moved to it: the film and its parameters stay, the old finishing controls go

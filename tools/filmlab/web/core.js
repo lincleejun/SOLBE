@@ -19,7 +19,8 @@ export const S = {
 }
 export const V = { z: 1, x: 0, y: 0, split: 0, side: false, ar: 1.5 }          // zoom, pan, where the compare line is (0 = off), side by side, the photo's shape
 
-export const film = id => S.st.films.find(f => f.id === id), byId = id => S.st.assets.find(a => a.id === id)
+// a look may name a Film Simulation whose LUT file is gone: it keeps its name, and the daemon says so when it is rendered
+export const film = id => S.st.films.find(f => f.id === id) || { id, name: id, note: '', sim: true }, byId = id => S.st.assets.find(a => a.id === id)
 export const strip = l => { if (!l) return null; const { crop, ...r } = l; return r }                      // previews are rendered uncropped
 // what goes from one photo to another: not the crop, and only the masks that find their own place on each photo (the same rule as travels() in lab/masks.py):
 // a pick point, a gradient or an ellipse placed by hand and a matte file stay; a sky must earn its confidence again
@@ -42,10 +43,11 @@ export const orig = (id, size, l) => img(id, null, size).replace(/default$/, S.f
 export const v2 = l => l ? l.v === 2 : !S.st.lightcraft
 export const items = () => S.st.schema.flatMap(g => g.items)
 // schema "when": which looks an item is shown for, and (keeps) which values a look may hold: the same rule as the daemon's look_of
-export const shows = (i, l) => i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || !!l.film && (i.when === 'film' || (i.when === 'scan') === !!l.scan)
-export const tidy = l => { for (const i of items()) if (i.path in l.p && !(i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || !!l.film)) delete l.p[i.path]; return l }
+// a Film Simulation (l.sim, one of Fujifilm's LUTs) is chosen like a film but has none of a film's controls, only its exposure
+export const shows = (i, l) => i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || (l.sim ? i.path === 'ev' : !!l.film && (i.when === 'film' || (i.when === 'scan') === !!l.scan))
+export const tidy = l => { for (const i of items()) if (i.path in l.p && !(i.when === 'v1' ? l.v !== 2 : i.when === 'v2' ? l.v === 2 : !i.when || !!l.film && !l.sim)) delete l.p[i.path]; return l }
 export const viewBox = c => c ? `inset(${c[1] * 100}% ${(1 - c[0] - c[2]) * 100}% ${(1 - c[1] - c[3]) * 100}% ${c[0] * 100}%)` : 'none'
-export const lookName = l => { if (!l) return '没有效果'; if (!l.film) return '不过胶片'; const f = film(l.film); return f.name + (l.scan ? ' · ' + S.st.scanners[l.scanner] : ' → ' + (S.st.papers.find(p => p.id === l.print) || {}).name) }
+export const lookName = l => { if (!l) return '没有效果'; if (!l.film) return '不过胶片'; const f = film(l.film); if (l.sim) return f.name; return f.name + (l.scan ? ' · ' + S.st.scanners[l.scanner] : ' → ' + (S.st.papers.find(p => p.id === l.print) || {}).name) }
 // a line at the bottom for a few seconds; act = [label, fn] adds a button and keeps it up longer
 export const toast = (m, act) => { const t = $('#toast'); t.textContent = m; if (act) t.append(Object.assign(el('button', { className: 'btn', textContent: act[0], style: 'margin-left:10px;padding:2px 10px' }), { onclick: act[1] })); t.hidden = false; clearTimeout(t._t); t._t = setTimeout(() => t.hidden = true, act ? 20000 : 6000) }
 export async function api(path, body) {

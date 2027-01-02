@@ -252,7 +252,7 @@ def page_files_are_served():
 def describe_and_state():
     d = call('/api/describe'); s = call('/api/state')
     ok(len(d['endpoints']) >= 16 and any(e['path'].startswith('/api/check') for e in d['endpoints']) and d['schema'] == s['schema'], 'describe and state disagree on the schema, or an endpoint is missing')
-    ok(len(s['films']) == 20 and len(s['papers']) == 8 and len(s['builtins']) >= 10 and not s['projects'], f'fresh state is off: {len(s["films"])} films, {len(s["papers"])} papers, projects {s["projects"]}')
+    ok(len([f for f in s['films'] if not f.get('sim')]) == 20 and len(s['papers']) == 8 and len(s['builtins']) >= 10 and not s['projects'], f'fresh state is off: {len(s["films"])} films, {len(s["papers"])} papers, projects {s["projects"]}')
     paths = [i['path'] for g in s['schema'] for i in g['items']]
     ok(len(paths) == len(set(paths)) and {'ev', 'mm', 'wb.temp', 'finish.shadows', 'finish.angle'} <= set(paths), 'schema paths are missing or doubled')
     ok('404' in refused('/api/nothing', {}), 'an unknown POST address was not refused')
@@ -513,6 +513,31 @@ def finishing_controls_move_the_picture():
 def exposure_moves_brightness():
     a = T.ids['grey.png']; lo, hi = par(lambda L: shot(a, L), [look(ev=-1), look(ev=1)])
     ok(mean(hi.luma()) > mean(lo.luma()) + .05, f'ev +1 should be brighter than ev -1: {mean(lo.luma()):.3f} vs {mean(hi.luma()):.3f}')
+
+
+@check
+def film_simulation_luts_are_looks():
+    """a Fujifilm Film Simulation LUT is chosen like a film: listed when its file is there, a look without paper, scanner or film controls,
+    and rendered as F-Log2 in F-Gamut through the LUT (tools/filmlab/fujilut.py is the same thing in Python; measured against X-T5 JPEGs)"""
+    sims = [f for f in call('/api/state')['films'] if f.get('sim')]; g = T.ids['grey.png']; c = T.ids['chart.png']
+    ok([f['id'] for f in sims] == ['fujisim_provia', 'fujisim_acros'] and all(f['group'] == '富士模拟' for f in sims), f'the two LUTs in the library should be two simulations: {sims}')
+    before = asset(g)['edit']
+    call('/api/edit', dict(ids=[g], look=dict(film='fujisim_provia', ev=.5, mm=60, scan=True, print='kodak_portra_endura', p={'film_render.grain.active': False, 'finish.contrast': 1.2})))
+    e = asset(g)['edit']; ok(e == dict(film='fujisim_provia', sim=True, ev=.5, p={'finish.contrast': 1.2}), f'a simulation keeps only its exposure and the finishing controls: {e}')
+    f, = export([g]); ok(f.name == 'grey__fujisim-provia.png', f'export name: {f.name}')
+    call('/api/edit', dict(ids=[g], patch=dict(film=FILM))); e = asset(g)['edit']
+    ok(e['film'] == FILM and 'sim' not in e and e['print'] == 'kodak_portra_endura' and e['mm'] == 35, f'from a simulation to a stock: {e}')
+    call('/api/edit', dict(ids=[g], look=before))
+    d = call('/api/defaults?look=' + urllib.parse.quote(json.dumps(dict(film='fujisim_provia')))); ok(d['ev'] == 0 and d.get('film_render.grain.active') is None, f'a simulation has no film defaults: ev {d["ev"]}')
+    # grey 110/255 is 0.1559 in linear light; F-Log2 of that is 0.245281 * log10(5.555556 * 0.1559 + 0.064829) + 0.384316 = 0.3767, and one stop more 0.4469
+    want = lambda x: .245281 * math.log10(5.555556 * x + .064829) + .384316; lin = ((110 / 255 + .055) / 1.055) ** 2.4
+    flat, up, mono, colour = par(lambda L: shot(*L), [(g, dict(film='fujisim_provia')), (g, dict(film='fujisim_provia', ev=1)), (c, dict(film='fujisim_acros')), (c, dict(film='fujisim_provia'))])
+    for pic, x, name in ((flat, lin, 'as shot'), (up, lin * 2, '+1 EV')):
+        ok(abs(mean(pic.v) - want(x)) < .006 and std(pic.v) < .004, f'F-Log2 of a grey card {name} should be {want(x):.4f}, the picture is {mean(pic.v):.4f}')
+    spread = lambda p: mean(max(p.v[i:i + 3]) - min(p.v[i:i + 3]) for i in range(0, len(p.v), 3))
+    ok(spread(mono) < .012 < .05 < spread(colour), f'the grey LUT should give equal channels and the other keep the colours: {spread(mono):.3f}, {spread(colour):.3f}')
+    ok('没有这种胶片' in refused('/api/edit', dict(ids=[g], look=dict(film='fujisim_velvia'))), 'a simulation without its LUT file was accepted')
+    return f'grey card {mean(flat.v):.4f} (F-Log2 {want(lin):.4f})'
 
 
 # ---- 4. RAW, when one is around -----------------------------------------------------------------
@@ -2053,6 +2078,11 @@ def fixtures():
     write_png(T.fix / 'grey.png', 120, 80, bytes([110]) * (120 * 80 * 3)); write_png(T.fix / 'sub' / 'deep.png', 120, 80, bytes([60, 110, 160]) * (120 * 80))
     (T.fix / 'notes.txt').write_text('not a photo'); (T.dir / 'fakedxo.py').write_text(FAKE_DXO)
     (T.dir / 'camera').mkdir()
+    # two Film Simulation LUTs of our own making, so the checks need none of Fujifilm's files: "PROVIA" gives its input back (the picture is then
+    # the F-Log2 code values themselves), "ACROS" the mean of the three channels. Red changes fastest in a .cube.
+    (T.dir / 'home' / 'luts').mkdir(parents=True); corners = [(r, g, b) for b in (0, 1) for g in (0, 1) for r in (0, 1)]
+    (T.dir / 'home' / 'luts' / 'FLog2_to_PROVIA_2grid_selftest.cube').write_text('LUT_3D_SIZE 2\n' + ''.join(f'{r} {g} {b}\n' for r, g, b in corners))
+    (T.dir / 'home' / 'luts' / 'FLog2_to_ACROS_2grid_selftest.cube').write_text('# comment\nTITLE "grey"\nLUT_3D_SIZE 2\n' + ''.join(f'{(r + g + b) / 3:.6f} ' * 3 + '\n' for r, g, b in corners))
     for n in ('hang.ARW', 'none.ARW'): (T.dir / 'camera' / n).write_bytes(b'not a real RAW: the denoise job only copies it')
 
 

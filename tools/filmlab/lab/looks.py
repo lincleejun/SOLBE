@@ -1,13 +1,13 @@
 """Looks: the catalogue of stocks, making a canonical look from anything a client sends, and rendering it into the
 preview cache. A version 1 look (no "v") is a film through solbe-film alone, as before LightCraft. A version 2
 look ("v": 2) is two stages: solbe-film decodes, through a film or not (stage1), and LightCraft develops (engine.py)."""
-import hashlib, json, subprocess, sys, threading
+import hashlib, json, re, subprocess, sys, threading
 from pathlib import Path
 
 from . import engine, masks, spots
 from .masks import mask_of
-from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, NOTES, NR, SCANNERS, STILL_PAPER, SURFACE
-from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, PAPERS, RAW, RENDERS, SIZES, asset, busy, db, gpu, lock
+from .schema import ANGLE, CINE_PAPER, DXO_TRIM, ITEMS, LOOK_KEYS, NOTES, NR, SCANNERS, SIM_EV, SIMS, STILL_PAPER, SURFACE
+from .store import BIN, CACHE, DEFAULTS, FILMS, HERE, LUTS, PAPERS, RAW, RENDERS, SIZES, asset, busy, db, gpu, lock
 
 
 def catalog():
@@ -24,6 +24,10 @@ def catalog():
                             group='反转片' if p[2] == 'positive' else '电影卷' if cine else '负片',
                             paper=None if p[2] == 'positive' else CINE_PAPER if cine else STILL_PAPER))
         else: cur.append(dict(id=p[0], name=p[1]))
+    for name, note in SIMS.items():          # a Film Simulation is there when its LUT is; the finest grid when there are two
+        found = sorted(LUTS.glob(f'FLog2_to_{name}_*grid*.cube'), key=lambda f: int(re.search(r'_(\d+)grid', f.name).group(1)))
+        if found: films.append(dict(id='fujisim_' + re.sub(r'\W+', '_', name).strip('_').lower(), name='Fuji ' + name.replace('-', ' '), positive=False, note=note,
+                                    group='富士模拟', paper=None, sim=True, lut=str(found[-1])))
     return films, papers
 
 
@@ -51,16 +55,19 @@ def look_of(q):
         film = next((f for f in FILMS if f['id'] == q['film']), None)
         if not film: raise ValueError(f'没有这种胶片：{q["film"]}')
         scan_ = film['positive'] or bool(q.get('scan'))
-        L = dict(film=film['id'], scan=scan_, ev=clamp(ITEMS['ev'], q.get('ev', 0)), mm=clamp(ITEMS['mm'], q.get('mm', 35)))
+        if film.get('sim'): L = dict(film=film['id'], sim=True, ev=clamp(ITEMS['ev'], q.get('ev', 0)))          # a Film Simulation: no paper, scanner or grain, only its exposure
+        else: L = dict(film=film['id'], scan=scan_, ev=clamp(ITEMS['ev'], q.get('ev', 0)), mm=clamp(ITEMS['mm'], q.get('mm', 35)))
         if v2: L = dict(v=2, **L)
-        if scan_: L['scanner'] = q.get('scanner') if q.get('scanner') in SCANNERS else 'drum'
+        if film.get('sim'): pass
+        elif scan_: L['scanner'] = q.get('scanner') if q.get('scanner') in SCANNERS else 'drum'
         else: L['print'] = q.get('print') if any(p['id'] == q.get('print') for p in PAPERS) else film['paper']
-        p = {SURFACE: False, **(q.get('p') or {})}        # filmlab's default; the SOLBE app has the surface on
+        p = dict(q.get('p') or {}) if film.get('sim') else {SURFACE: False, **(q.get('p') or {})}        # filmlab's default; the SOLBE app has the surface on
     old = p.pop('raw.noiseReduction', None)           # the single slider of earlier versions drove both
     if old is not None: p = {**dict.fromkeys(NR, old), **p}
     def own(i):                                           # the tools of this version, and a film's only when there is one
         w = i.get('when')
-        return w != 'v1' and (w in (None, 'v2') or bool(L['film'])) if v2 else w != 'v2'
+        stock = bool(L['film']) and not L.get('sim')          # a film's own controls; a Film Simulation has none of them
+        return w != 'v1' and (w in (None, 'v2') or stock) if v2 else w != 'v2' and (w is None or stock or w == 'v1')
     L['p'] = {k: clamp(ITEMS[k], v) for k, v in sorted(p.items()) if k in ITEMS and k not in LOOK_KEYS and v is not None and own(ITEMS[k])}
     if v2 and q.get('masks'): L['masks'] = [mask_of(m) for m in q['masks'][:12]]
     if v2 and q.get('spots'): L['spots'] = spots.canon(q['spots'])          # what was removed from this photo (lab/spots.py)
@@ -78,11 +85,22 @@ def render_key(L): return json.dumps({k: v for k, v in L.items() if k != 'crop' 
 def label(L):
     if not L: return '原片'
     if not L['film']: return '不过胶片'
-    f = next(f for f in FILMS if f['id'] == L['film'])
+    f = next((f for f in FILMS if f['id'] == L['film']), None)
+    if L.get('sim'): return f['name'] if f else L['film']
     return f['name'] + (' · ' + SCANNERS[L['scanner']] if L['scan'] else ' → ' + next(p['name'] for p in PAPERS if p['id'] == L['print']))
 
 
-def base_args(L): return ['--film', L['film']] + (['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']])
+def sim_lut(L):
+    """the LUT file of a Film Simulation look, None for any other look"""
+    if not L or not L.get('sim'): return None
+    f = next((f for f in FILMS if f['id'] == L['film']), None)
+    if not f: raise RuntimeError(f'{L["film"]} 的 LUT 文件不在 {LUTS} 里了')
+    return f['lut']
+
+
+def base_args(L):
+    if L.get('sim'): return ['--lut', sim_lut(L), '--no-auto-exposure']          # as the camera exposed it, like its own JPEG
+    return ['--film', L['film']] + (['--scan', '--scanner', L['scanner']] if L['scan'] else ['--print', L['print']])
 
 
 def trim_of(path, meta):
@@ -137,7 +155,8 @@ def command(src, dst, L, long_edge=None, crop=True, extra=(), angle=0, auto=None
     if not L:                                                     # the file as it is; for RAW, a plain decode at the shot exposure
         patch = {k: v for k, v in dict(raw=auto.get('raw'), finish=dict(angle=angle) if angle else None).items() if v}
         return c + ['--no-film', '--no-auto-exposure'] + (['--params', str(json_file(patch))] if patch else [])
-    c += base_args(L) + ['--ev', str(L['ev']), '--film-mm', str(L['mm']), '--params', str(patch_file(L, auto.get('raw')))]
+    if L.get('sim'): c += base_args(L) + ['--ev', str(round(L['ev'] + (SIM_EV + auto.get('ev', 0) if Path(src).suffix.lower() in RAW else 0), 3)), '--params', str(patch_file(L, auto.get('raw')))]
+    else: c += base_args(L) + ['--ev', str(L['ev']), '--film-mm', str(L['mm']), '--params', str(patch_file(L, auto.get('raw')))]
     if crop and L.get('crop'): c += ['--crop', ','.join(map(str, L['crop']))]
     return c
 
@@ -181,7 +200,7 @@ def defaults(L, a=None):
     """what each schema path is when the look does not set it; depends on film, paper or scanner, and for
     noise reduction on the photo (None without one, and for a file that is not RAW)"""
     mine = {'raw.' + p: v for p, v in auto(a).get('raw', {}).items()}
-    if not L or not L['film']: return {**{p: i.get('default') for p, i in ITEMS.items()}, **mine}
+    if not L or not L['film'] or L.get('sim'): return {**{p: i.get('default') for p, i in ITEMS.items()}, **mine}
     k = ' '.join(base_args(L))
     if k not in DEFAULTS:
         d = json.loads(subprocess.run([BIN, '--dump-params', *base_args(L)], capture_output=True, text=True, check=True).stdout)['params']
@@ -219,6 +238,7 @@ def stage1(a, L, size, p3=False, dodge=None):
     dodge: mask exposures applied before the film (dodges())"""
     src = Path(a['path']); st = src.stat(); raw = src.suffix.lower() in RAW; au = auto(a)
     if dodge: au = dict(au, dodge=dodge)
+    if L.get('sim'): au = dict(au, lut=[sim_lut(L), Path(sim_lut(L)).stat().st_mtime_ns, SIM_EV])          # another LUT file is another picture
     if L['film']: F = {**{k: v for k, v in L.items() if k not in ('v', 'masks', 'crop', 'spots')}, 'p': {k: v for k, v in L['p'].items() if k.split('.')[0] not in engine.SECTIONS and k != ANGLE}}
     else: F = {k: v for k, v in L['p'].items() if k.split('.')[0] in ('wb', 'raw')}
     name = hashlib.sha1(f'1|{src}|{st.st_mtime_ns}|{st.st_size}|{json.dumps([F, au], sort_keys=True)}|{raw and (engine.BASE_EV, engine.TOE)}|{p3}|{size}'.encode()).hexdigest()[:20] + '.tiff'
@@ -270,6 +290,7 @@ def preview(a, L, size, angle=0, show=None):
     if v2: L = resolved(a, L, show)             # the mattes' names carry what made them, so the look now names this picture
     if v2: au = dict(au, mattes=[Path(m['matte']).stat().st_mtime_ns for m in L.get('masks', []) if m['kind'] == 'object' and Path(m['matte']).is_file()])     # a matte made again is another picture
     if v2 and not L['film'] and src.suffix.lower() in RAW: au['base'] = [engine.BASE_EV, engine.TOE]             # a preview made at an earlier baseline is another picture
+    if L and L.get('sim'): au = dict(au, lut=[sim_lut(L), Path(sim_lut(L)).stat().st_mtime_ns, SIM_EV])
     if v2 and L['film'] and dodges(L)[0]: au['dodge'] = 1        # a mask's exposure went onto the finished picture in previews made before it was given before the film
     name = hashlib.sha1(f'6|{src}|{st.st_mtime_ns}|{st.st_size}|{render_key(L)}|{json.dumps(au, sort_keys=True)}|{angle if not L else 0}|{size}'.encode()).hexdigest()[:20] + '.jpg'
     out = CACHE / 'previews' / name[:2] / name

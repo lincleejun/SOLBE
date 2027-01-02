@@ -70,7 +70,7 @@ async function xCheck() { const list = xList(), p = $('#xCheck'), go = $('#xGo')
     + (err.length ? `${err.length} 张没查成（${unchecked(err[0])}），导出不受影响。` : '') }
 $('#xScope').onchange = () => { xCheck(); xForm() }
 // what depends on the other fields: quality only means something for JPEG and HEIC; an example of the file name
-const xStyle = a => !a.edit ? (a.raw && !S.st.lightcraft ? 'develop' : 'original') : !a.edit.film ? 'develop' : (a.edit.film + '-' + (a.edit.scan ? a.edit.scanner : a.edit.print)).replaceAll('_', '-')
+const xStyle = a => !a.edit ? (a.raw && !S.st.lightcraft ? 'develop' : 'original') : !a.edit.film ? 'develop' : (a.edit.sim ? a.edit.film : a.edit.film + '-' + (a.edit.scan ? a.edit.scanner : a.edit.print)).replaceAll('_', '-')
 function xForm() { const f = $('#xFormat').value, a = xList()[0]; $('#xQ').hidden = f === 'png' || f === 'tiff'
   const fill = { name: a ? a.name.replace(/\.[^.]+$/, '') : 'DSC0001', style: a ? xStyle(a) : 'develop', date: a && a.meta.date ? String(a.meta.date).replace(/\D/g, '').slice(0, 8) : '20260101', seq: '001' }
   const bad = [...($('#xName').value || '').matchAll(/\{(\w*)\}/g)].map(m => m[1]).filter(k => !(k in fill))

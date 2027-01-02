@@ -17,7 +17,7 @@ def export_name(a, L, fmt, out, twins, template=NAME, seq=1, tag=''):
     YYYYMMDD, {seq} its place in this export as 001. An existing file is never overwritten: -2, -3 ... is added."""
     src = Path(a['orig'])                           # the photo's own name, whichever file it is rendered from
     stem = src.stem + (src.suffix.replace('.', '-').lower() if len(twins[src.stem.lower()]) > 1 else '')
-    slug = 'original' if not L else 'develop' if not L['film'] else (L['film'] + '-' + (L['scanner'] if L['scan'] else L['print'])).replace('_', '-')
+    slug = 'original' if not L else 'develop' if not L['film'] else (L['film'] if L.get('sim') else L['film'] + '-' + (L['scanner'] if L['scan'] else L['print'])).replace('_', '-')
     date = re.sub(r'\D', '', str(json.loads(a['meta'] or '{}').get('date') or ''))[:8] or (time.strftime('%Y%m%d', time.localtime(src.stat().st_mtime)) if src.exists() else '')
     try: base = (template or NAME).format(name=stem, style=slug, date=date, seq=f'{seq:03d}')
     except (KeyError, IndexError, ValueError): raise ValueError(f'文件名模板里只能用 {{name}} {{style}} {{date}} {{seq}}：{template}')

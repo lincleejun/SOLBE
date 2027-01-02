@@ -6,6 +6,12 @@ tool is one line in DEVELOP and nothing else, because its path is LightCraft's o
 
 SCANNERS = {'hs1800': 'Noritsu HS-1800', 'sp3000': 'Fujifilm SP-3000', 'flextight_x5': 'Flextight X5', 'drum': '滚筒扫描'}
 CINE_PAPER, STILL_PAPER = 'kodak_2383', 'kodak_portra_endura'
+# Fujifilm's Film Simulations, from its own F-Log2 LUTs (looks.catalog): a camera's look in place of a film stock. SIM_EV is the exposure
+# that makes Apple's decode at the shot exposure match the camera's own JPEG: measured on 12 X-T5 RAFs (PROVIA, DR100), the best fit was
+# +0.875 to +1.125 EV and the picture was then 2 to 2.7 dE2000 from the camera's, block by block.
+SIM_EV = 1.0
+SIMS = {'PROVIA': '标准，什么都合适', 'Velvia': '鲜艳，风光', 'ASTIA': '柔和，人像', 'CLASSIC-CHROME': '低饱和，纪实', 'CLASSIC-Neg.': '反差大，偏暖的街拍感',
+        'REALA-ACE': '忠实，略硬', 'PRO-Neg.Std': '最柔，影棚人像', 'ETERNA': '电影感，平', 'ETERNA-BB': '漂白效果，低饱和高反差', 'ACROS': '黑白'}
 NOTES = {  # my own one-line summary of how these stocks are usually described, not measured here
     'kodak_portra_400': '柔和、肤色友好，万用', 'kodak_portra_160': '细腻低反差，人像', 'kodak_portra_800': '弱光，暖一点',
     'kodak_portra_800_push1': 'Portra 800 增感一档', 'kodak_portra_800_push2': 'Portra 800 增感两档',

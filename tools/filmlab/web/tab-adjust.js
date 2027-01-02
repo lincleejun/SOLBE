@@ -27,11 +27,12 @@ export function drawAdjust() {
   const head = el('details', { open: true }); head.dataset.g = '流程'
   head.append(el('summary', { textContent: '流程' }))
   const pick = el('select', { ariaLabel: '胶片' }, el('option', { value: '', textContent: '无（只显影）', selected: !f, disabled: !!S.st.lightcraft }),
-    ...['负片', '电影卷', '反转片'].map(g => el('optgroup', { label: g }, ...S.st.films.filter(x => x.group === g).map(x => el('option', { value: x.id, textContent: x.name, selected: x.id === S.L.film })))))
+    ...['富士模拟', '负片', '电影卷', '反转片'].filter(g => S.st.films.some(x => x.group === g)).map(g => el('optgroup', { label: g }, ...S.st.films.filter(x => x.group === g).map(x => el('option', { value: x.id, textContent: x.name, selected: x.id === S.L.film })))))
   pick.onchange = () => setFilm(pick.value || null)
   head.append(el('div', { className: 'knob' }, el('label', { textContent: '胶片' }), pick))
-  if (f && !f.positive) head.append(knobRow({ label: '不印相，直接扫描底片', kind: 'bool' }, S.L.scan, v => edit(() => { S.L.scan = v; if (v) { S.L.scanner = S.L.scanner || 'drum'; delete S.L.print } else { S.L.print = f.paper; delete S.L.scanner } }, true)))
-  if (f && S.L.scan) head.append(knobRow({ label: '扫描仪', kind: 'choice', options: Object.entries(S.st.scanners) }, S.L.scanner, v => edit(() => S.L.scanner = v, true)))
+  if (f && !f.positive && !f.sim) head.append(knobRow({ label: '不印相，直接扫描底片', kind: 'bool' }, S.L.scan, v => edit(() => { S.L.scan = v; if (v) { S.L.scanner = S.L.scanner || 'drum'; delete S.L.print } else { S.L.print = f.paper; delete S.L.scanner } }, true)))
+  if (f && f.sim) head.append(el('p', { className: 'dim', textContent: '富士官方的 Film Simulation LUT：没有相纸、扫描仪和颗粒，只有曝光。' }))
+  else if (f && S.L.scan) head.append(knobRow({ label: '扫描仪', kind: 'choice', options: Object.entries(S.st.scanners) }, S.L.scanner, v => edit(() => S.L.scanner = v, true)))
   else if (f) head.append(knobRow({ label: '相纸', kind: 'choice', options: S.st.papers.map(p => [p.id, p.name]) }, S.L.print, v => edit(() => S.L.print = v, true)))
   if (S.L.v !== 2) { const up = el('button', { className: 'btn', textContent: '换到新引擎', disabled: !!S.st.lightcraft }); up.onclick = upgrade
     head.append(el('p', { className: 'dim', textContent: '这是旧版效果，只有胶片和“成片微调”。换到新引擎后有曲线、HSL、颜色分级这些工具；胶片和它的参数保留，“成片微调”里的数值会去掉。' }), up) }

@@ -66,13 +66,13 @@ export function drawFilms() {
   if (!S.st.lightcraft) box.append(el('h2', { textContent: '内置起点' }), starts)
   const mine = S.L ? { p: S.L.p, ...(S.L.masks ? { masks: S.L.masks } : {}) } : { p: {} }, ver = v2(S.L) ? { v: 2 } : {}        // each stock below with your current adjustments
   if (!S.st.lightcraft) box.append(el('h2', { textContent: '不过胶片' }), el('div', { className: 'grid2' }, card({ v: 2, film: null, ...mine }, '不过胶片', '只显影，保留现在的调整', S.L && S.L.v === 2 && !S.L.film, () => setFilm(null))))
-  for (const g of ['负片', '电影卷', '反转片']) {
+  for (const g of ['富士模拟', '负片', '电影卷', '反转片']) {
     const grid = el('div', { className: 'grid2' })
     for (const f of S.st.films.filter(f => f.group === g)) {
-      const look = { ...ver, film: f.id, ev: S.L && S.L.ev || 0, mm: S.L && S.L.mm || 35, ...mine, scan: f.positive }
+      const look = f.sim ? { ...ver, film: f.id, sim: true, ev: S.L && S.L.ev || 0, ...mine } : { ...ver, film: f.id, ev: S.L && S.L.ev || 0, mm: S.L && S.L.mm || 35, ...mine, scan: f.positive }
       grid.append(card(look, f.name, f.note, S.L && f.id === S.L.film, () => setFilm(f.id), rank(f.id) ? el('span', { className: 'rank', textContent: 'AI ' + rank(f.id) }) : null))
     }
-    box.append(el('h2', { textContent: '胶片 · ' + g }), grid)
+    if (grid.children.length) box.append(el('h2', { textContent: g === '富士模拟' ? '富士 Film Simulation（官方 LUT）' : '胶片 · ' + g }), grid)          // the simulations are there only when their LUT files are
   }
   box.scrollTop = top
 }
